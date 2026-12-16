@@ -4,5 +4,8 @@
 - name: Make sure that the database is up and running
   include_tasks: mariadb-playbook.yaml
 
+- name: Make sure that PostgreSQL is up and running
+  include_tasks: postgres-playbook.yaml
+
 - name: Make sure that step-ca is up and running
   include_tasks: step-ca-playbook.yaml

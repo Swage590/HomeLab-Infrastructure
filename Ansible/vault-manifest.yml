@@ -9,6 +9,7 @@ groups:
     certificates_ca_address_or_ip: "op://Home Lab/Step-CA/url"
     certificates_fingerprint: "op://Home Lab/Step-CA/SmallStep Info/X.509 Root Fingerprint"
     MARIADB_ROOT_PASSWORD: "op://Home Lab/MARIADB_ROOT_PASSWORD/password"
+    AUTHENTIK_PG_PASSWORD: "op://Home Lab/Authentik/pg_password"
     DISCORD_CHANNEL_ID_TOKEN: "op://Home Lab/Watchtower_Discord_Webhook_Token/password"
     k3s_datastore_endpoint: "op://Home Lab/K3s/password"
     k3s_token: "op://Home Lab/K3s Node Token/password"

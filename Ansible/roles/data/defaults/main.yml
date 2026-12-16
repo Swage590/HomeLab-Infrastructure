@@ -9,3 +9,7 @@ docker_projects:
     files:
       - src: "files/[MariaDB] docker-compose.yaml.j2"
         dest: docker-compose.yaml
+  - name: PostgreSQL
+    files:
+      - src: "files/[PostgreSQL] docker-compose.yaml.j2"
+        dest: docker-compose.yaml
