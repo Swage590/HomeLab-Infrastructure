@@ -167,11 +167,11 @@
     owner: vault
     group: vault
     mode: "0755"
-    creates: "{{ vault_plugin_dir }}/vault-plugin-secrets-onepassword"
+    creates: "{{ vault_plugin_dir }}/{{ vault_onepassword_plugin_binary }}"
 
 - name: Ensure vault-plugin-secrets-onepassword ownership and capabilities
   ansible.builtin.file:
-    path: "{{ vault_plugin_dir }}/vault-plugin-secrets-onepassword"
+    path: "{{ vault_plugin_dir }}/{{ vault_onepassword_plugin_binary }}"
     owner: vault
     group: vault
     mode: "0755"
@@ -179,7 +179,7 @@
 
 - name: Grant ipc_lock capability to vault-plugin-secrets-onepassword
   community.general.capabilities:
-    path: "{{ vault_plugin_dir }}/vault-plugin-secrets-onepassword"
+    path: "{{ vault_plugin_dir }}/{{ vault_onepassword_plugin_binary }}"
     capability: cap_ipc_lock=+ep
     state: present
   when: not ansible_check_mode
