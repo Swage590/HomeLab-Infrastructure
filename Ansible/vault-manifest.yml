@@ -43,7 +43,7 @@ groups:
 
   # Scoped to tavern (1Password Connect server outside k3s)
   onepassword_connect:
-    op_connect_credentials_json: "op://Hermes/1Password Connect/1password-credentials.json"
+    op_connect_credentials_json: "op://Hermes/Homelab Credentials File/1password-credentials.json"
 
 # Host variables template: applied to each host discovered in the inventory
 hosts:
