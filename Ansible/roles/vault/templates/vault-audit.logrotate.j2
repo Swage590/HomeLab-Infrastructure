@@ -1,0 +1,12 @@
+{{ vault_audit_log_dir }}/audit.log {
+    daily
+    rotate 30
+    compress
+    delaycompress
+    missingok
+    notifempty
+    create 0640 vault vault
+    postrotate
+        /bin/kill -HUP $(pidof vault) 2>/dev/null || true
+    endscript
+}

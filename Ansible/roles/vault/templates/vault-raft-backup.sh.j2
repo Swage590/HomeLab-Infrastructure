@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Managed by Ansible (roles/vault)
+# Takes an encrypted Vault Raft snapshot from the active leader and writes it to CephFS.
+
+set -euo pipefail
+
+export VAULT_ADDR="https://127.0.0.1:8200"
+export VAULT_CACERT="{{ vault_tls_dir }}/ca.crt"
+
+BACKUP_DIR="{{ vault_backup_dir }}"
+TOKEN_FILE="{{ vault_backup_token_file }}"
+RETENTION_DAYS="{{ vault_backup_retention_days }}"
+
+# Only run on the active Raft leader (HTTP 200 from /v1/sys/health)
+HTTP_CODE="$(curl -s --cacert "$VAULT_CACERT" --max-time 5 -o /dev/null -w '%{http_code}' "${VAULT_ADDR}/v1/sys/health" || echo '000')"
+if [[ "$HTTP_CODE" != "200" ]]; then
+  echo "Node is not the active unsealed Raft leader (HTTP ${HTTP_CODE}); skipping snapshot."
+  exit 0
+fi
+
+if [[ ! -r "$TOKEN_FILE" ]]; then
+  echo "Snapshot token file ${TOKEN_FILE} not found (provision in Phase 2); skipping snapshot."
+  exit 0
+fi
+
+VAULT_TOKEN="$(tr -d '[:space:]' < "$TOKEN_FILE")"
+export VAULT_TOKEN
+
+mkdir -p "$BACKUP_DIR"
+STAMP="$(date +%Y%m%d-%H%M%S)"
+OUT_FILE="${BACKUP_DIR}/vault-raft-${STAMP}.snap"
+TMP_FILE="${OUT_FILE}.tmp"
+
+vault operator raft snapshot save "$TMP_FILE"
+chmod 600 "$TMP_FILE"
+mv "$TMP_FILE" "$OUT_FILE"
+
+echo "Saved Vault Raft snapshot to ${OUT_FILE}"
+
+# Prune old snapshots
+find "$BACKUP_DIR" -maxdepth 1 -name 'vault-raft-*.snap' -type f -mtime "+${RETENTION_DAYS}" -delete

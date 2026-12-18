@@ -1,6 +1,6 @@
 terraform {
   backend "local" {
-    path = "/mnt/sharedrive/terraform/terraform.tfstate"
+    path = "/mnt/sharedrive/Lab/terraform/terraform.tfstate"
   }
   required_providers {
     proxmox = {
