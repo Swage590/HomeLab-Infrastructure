@@ -1,5 +1,7 @@
 ---
 collections:
   - name: community.docker # For Docker-Compose Modules mainly
+  - name: community.general # For UFW, capabilities, and general system modules
+  - name: ansible.posix # For sysctl and POSIX system modules
   - name: vladgh.samba # Samba Server Deployment
   - name: kewlfft.aur # For AUR Packages on Arch

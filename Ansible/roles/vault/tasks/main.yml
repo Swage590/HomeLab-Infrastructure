@@ -1,0 +1,305 @@
+---
+- name: Install Vault role prerequisites
+  ansible.builtin.apt:
+    name:
+      - curl
+      - gnupg
+      - jq
+      - keepalived
+      - libcap2-bin
+      - openssl
+      - python3-debian
+      - ufw
+      - unzip
+    state: present
+    update_cache: true
+
+- name: Add HashiCorp official apt repository
+  ansible.builtin.deb822_repository:
+    name: hashicorp
+    types:
+      - deb
+    uris:
+      - https://apt.releases.hashicorp.com
+    suites:
+      - "{{ ansible_facts['distribution_release'] }}"
+    components:
+      - main
+    signed_by: https://apt.releases.hashicorp.com/gpg
+    state: present
+
+- name: Install HashiCorp Vault
+  ansible.builtin.apt:
+    name: vault
+    state: present
+    update_cache: true
+
+- name: Allow binding to Keepalived floating VIP before it is assigned
+  ansible.posix.sysctl:
+    name: net.ipv4.ip_nonlocal_bind
+    value: "1"
+    sysctl_set: true
+    state: present
+    reload: true
+
+- name: Ensure Vault directories exist with strict ownership
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: vault
+    group: vault
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ vault_data_dir }}", mode: "0750" }
+    - { path: "{{ vault_tls_dir }}", mode: "0750" }
+    - { path: "{{ vault_plugin_dir }}", mode: "0755" }
+    - { path: "{{ vault_audit_log_dir }}", mode: "0750" }
+
+- name: Ensure sharedrive Vault backup directory exists
+  ansible.builtin.file:
+    path: "{{ vault_backup_dir }}"
+    state: directory
+    mode: "0750"
+
+# --- Bootstrap TLS CA & Cluster Cert (replaced by Vault PKI in Phase 3) ---
+- name: Check if Vault TLS certificate already exists
+  ansible.builtin.stat:
+    path: "{{ vault_tls_dir }}/vault.crt"
+  register: vault_tls_cert_stat
+
+- name: Generate bootstrap CA and cluster TLS cert on Vault-1 (initial setup only)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    cd "{{ vault_tls_dir }}"
+    if [ ! -f ca.crt ]; then
+      openssl genrsa -out ca.key 4096
+      openssl req -x509 -new -nodes -key ca.key -sha256 -days 365 \
+        -subj "/CN=Swage Vault Bootstrap CA" -out ca.crt
+    fi
+    cat > san.cnf <<'EOF'
+    [req]
+    distinguished_name = req_distinguished_name
+    req_extensions = v3_req
+    prompt = no
+    [req_distinguished_name]
+    CN = {{ vault_fqdn }}
+    [v3_req]
+    keyUsage = critical, digitalSignature, keyEncipherment
+    extendedKeyUsage = serverAuth, clientAuth
+    subjectAltName = @alt_names
+    [alt_names]
+    DNS.1 = {{ vault_fqdn }}
+    {% for peer in vault_cluster_nodes %}
+    DNS.{{ loop.index + 1 }} = {{ peer.fqdn }}
+    {% endfor %}
+    IP.1 = {{ vault_vip }}
+    IP.2 = 127.0.0.1
+    {% for peer in vault_cluster_nodes %}
+    IP.{{ loop.index + 2 }} = {{ peer.ip }}
+    {% endfor %}
+    EOF
+    openssl genrsa -out vault.key 4096
+    openssl req -new -key vault.key -out vault.csr -config san.cnf
+    openssl x509 -req -in vault.csr -CA ca.crt -CAkey ca.key -CAcreateserial \
+      -out vault.crt -days 365 -sha256 -extensions v3_req -extfile san.cnf
+    rm -f vault.csr san.cnf
+    chown vault:vault ca.key ca.crt vault.key vault.crt
+    chmod 0600 ca.key vault.key
+    chmod 0644 ca.crt vault.crt
+  args:
+    executable: /bin/bash
+    creates: "{{ vault_tls_dir }}/vault.crt"
+  delegate_to: "{{ groups['vault'][0] }}"
+  run_once: true
+  when: not ansible_check_mode
+
+- name: Slurp bootstrap TLS bundle from Vault-1 for peer nodes
+  ansible.builtin.slurp:
+    src: "{{ vault_tls_dir }}/{{ item }}"
+  loop:
+    - ca.crt
+    - vault.crt
+    - vault.key
+  register: vault_bootstrap_tls_slurp
+  delegate_to: "{{ groups['vault'][0] }}"
+  run_once: true
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Distribute bootstrap TLS bundle to Vault peer nodes (only if missing)
+  ansible.builtin.copy:
+    content: "{{ item.content | b64decode }}"
+    dest: "{{ vault_tls_dir }}/{{ item.item }}"
+    owner: vault
+    group: vault
+    mode: "{{ '0600' if item.item == 'vault.key' else '0644' }}"
+  loop: "{{ vault_bootstrap_tls_slurp.results | default([]) }}"
+  no_log: true
+  when:
+    - not ansible_check_mode
+    - not vault_tls_cert_stat.stat.exists
+  notify: Restart vault
+
+# --- GCP Cloud KMS Auto-Unseal Credentials ---
+- name: Deploy GCP Cloud KMS service account credentials
+  ansible.builtin.copy:
+    content: "{{ vault_gcp_kms_credentials_json }}"
+    dest: /etc/vault.d/gcp-kms-creds.json
+    owner: vault
+    group: vault
+    mode: "0600"
+  no_log: true
+  notify: Restart vault
+
+# --- 1Password Connect Secrets Engine Plugin (v1.1.2) ---
+- name: Download vault-plugin-secrets-onepassword archive with SHA256 verification
+  ansible.builtin.get_url:
+    url: "{{ vault_onepassword_plugin_url }}"
+    dest: "/tmp/vault-plugin-secrets-onepassword-{{ vault_onepassword_plugin_version }}.zip"
+    checksum: "sha256:{{ vault_onepassword_plugin_zip_sha256 }}"
+    mode: "0644"
+
+- name: Extract vault-plugin-secrets-onepassword into Vault plugin directory
+  ansible.builtin.unarchive:
+    src: "/tmp/vault-plugin-secrets-onepassword-{{ vault_onepassword_plugin_version }}.zip"
+    dest: "{{ vault_plugin_dir }}"
+    remote_src: true
+    owner: vault
+    group: vault
+    mode: "0755"
+    creates: "{{ vault_plugin_dir }}/vault-plugin-secrets-onepassword"
+
+- name: Ensure vault-plugin-secrets-onepassword ownership and capabilities
+  ansible.builtin.file:
+    path: "{{ vault_plugin_dir }}/vault-plugin-secrets-onepassword"
+    owner: vault
+    group: vault
+    mode: "0755"
+  when: not ansible_check_mode
+
+- name: Grant ipc_lock capability to vault-plugin-secrets-onepassword
+  community.general.capabilities:
+    path: "{{ vault_plugin_dir }}/vault-plugin-secrets-onepassword"
+    capability: cap_ipc_lock=+ep
+    state: present
+  when: not ansible_check_mode
+
+# --- Vault Server Configuration ---
+- name: Deploy Vault HCL configuration
+  ansible.builtin.template:
+    src: vault.hcl.j2
+    dest: /etc/vault.d/vault.hcl
+    owner: vault
+    group: vault
+    mode: "0640"
+  notify: Restart vault
+
+- name: Configure logrotate for Vault audit logs
+  ansible.builtin.template:
+    src: vault-audit.logrotate.j2
+    dest: /etc/logrotate.d/vault-audit
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Enable and start Vault service
+  ansible.builtin.systemd:
+    name: vault
+    enabled: true
+    state: started
+    daemon_reload: true
+
+# --- Keepalived Floating VIP (vault.swage -> 10.59.20.230) ---
+- name: Deploy Keepalived Vault health check script
+  ansible.builtin.template:
+    src: check-vault-health.sh.j2
+    dest: /usr/local/bin/check-vault-health.sh
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Deploy Keepalived configuration
+  ansible.builtin.template:
+    src: keepalived.conf.j2
+    dest: /etc/keepalived/keepalived.conf
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  notify: Restart keepalived
+
+- name: Enable and start Keepalived service
+  ansible.builtin.systemd:
+    name: keepalived
+    enabled: true
+    state: started
+    daemon_reload: true
+
+# --- Daily Encrypted Raft Snapshot Backups ---
+- name: Deploy Vault Raft snapshot backup script
+  ansible.builtin.template:
+    src: vault-raft-backup.sh.j2
+    dest: /usr/local/bin/vault-raft-backup.sh
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Deploy Vault Raft backup systemd service
+  ansible.builtin.template:
+    src: vault-raft-backup.service.j2
+    dest: /etc/systemd/system/vault-raft-backup.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+
+- name: Deploy Vault Raft backup systemd timer
+  ansible.builtin.template:
+    src: vault-raft-backup.timer.j2
+    dest: /etc/systemd/system/vault-raft-backup.timer
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+
+- name: Enable and start Vault Raft backup timer
+  ansible.builtin.systemd:
+    name: vault-raft-backup.timer
+    enabled: true
+    state: started
+    daemon_reload: true
+
+# --- UFW Firewall ---
+- name: Allow SSH before enabling UFW
+  community.general.ufw:
+    rule: allow
+    port: "22"
+    proto: tcp
+
+- name: Allow Vault API/UI (8200/tcp) from internal homelab subnets
+  community.general.ufw:
+    rule: allow
+    port: "8200"
+    proto: tcp
+    src: "10.59.0.0/16"
+
+- name: Allow Vault Raft cluster replication (8201/tcp) strictly between Vault peers
+  community.general.ufw:
+    rule: allow
+    port: "8201"
+    proto: tcp
+    src: "{{ item.ip }}"
+  loop: "{{ vault_cluster_nodes }}"
+
+- name: Allow VRRP (Keepalived) strictly between Vault peers
+  community.general.ufw:
+    rule: allow
+    proto: vrrp
+    src: "{{ item.ip }}"
+  loop: "{{ vault_cluster_nodes }}"
+
+- name: Enable UFW with default deny incoming
+  community.general.ufw:
+    state: enabled
+    policy: deny
+    direction: incoming

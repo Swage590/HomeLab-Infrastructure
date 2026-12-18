@@ -1,0 +1,9 @@
+[Unit]
+Description=HashiCorp Vault Encrypted Raft Snapshot Backup
+After=network-online.target vault.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/local/bin/vault-raft-backup.sh

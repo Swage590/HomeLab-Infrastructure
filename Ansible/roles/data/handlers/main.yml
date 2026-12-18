@@ -28,6 +28,18 @@
   args:
     chdir: "/home/{{ ansible_facts['user_id'] }}/step-ca"
 
+- name: Restart 1Password Connect
+  ansible.builtin.command:
+    cmd: docker compose -f docker-compose.yaml up -d --force-recreate
+  args:
+    chdir: "/home/{{ ansible_facts['user_id'] }}/1password-connect"
+
+- name: Apply 1Password Connect firewall
+  ansible.builtin.systemd:
+    name: 1password-connect-firewall.service
+    state: restarted
+    daemon_reload: true
+
 - name: Reload systemd
   ansible.builtin.systemd:
     daemon_reload: yes

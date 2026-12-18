@@ -1,0 +1,56 @@
+# Managed by Ansible (roles/vault) — floating VIP for HashiCorp Vault Raft cluster.
+
+global_defs {
+  router_id {{ inventory_hostname | upper }}
+  enable_script_security
+  script_user root
+}
+
+vrrp_script chk_vault_active {
+  script "/usr/local/bin/check-vault-health.sh active"
+  interval 2
+  timeout 2
+  fall 2
+  rise 2
+  weight 50
+}
+
+vrrp_script chk_vault_up {
+  script "/usr/local/bin/check-vault-health.sh up"
+  interval 3
+  timeout 2
+  fall 2
+  rise 2
+  weight 20
+}
+
+vrrp_instance VAULT_VIP {
+  state BACKUP
+  interface {{ ansible_default_ipv4.interface }}
+  virtual_router_id {{ vault_keepalived_vrid }}
+  priority {{ vault_keepalived_priority }}
+  advert_int 1
+
+  unicast_src_ip {{ ansible_default_ipv4.address }}
+  unicast_peer {
+{% for peer in vault_cluster_nodes %}
+{% if peer.ip != ansible_default_ipv4.address %}
+    {{ peer.ip }}
+{% endif %}
+{% endfor %}
+  }
+
+  authentication {
+    auth_type PASS
+    auth_pass {{ vault_keepalived_auth_pass[:8] }}
+  }
+
+  virtual_ipaddress {
+    {{ vault_vip }}/24
+  }
+
+  track_script {
+    chk_vault_active
+    chk_vault_up
+  }
+}

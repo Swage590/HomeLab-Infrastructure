@@ -1,0 +1,29 @@
+---
+vault_vip: "10.59.20.230"
+vault_fqdn: "vault.swage"
+vault_keepalived_vrid: 59
+vault_keepalived_priority: 100
+
+vault_cluster_nodes:
+  - name: "vault-1"
+    fqdn: "vault-1.swage"
+    ip: "10.59.20.231"
+  - name: "vault-2"
+    fqdn: "vault-2.swage"
+    ip: "10.59.20.232"
+  - name: "vault-3"
+    fqdn: "vault-3.swage"
+    ip: "10.59.20.233"
+
+vault_data_dir: "/opt/vault/data"
+vault_tls_dir: "/opt/vault/tls"
+vault_plugin_dir: "/opt/vault/plugins"
+vault_audit_log_dir: "/var/log/vault"
+
+vault_onepassword_plugin_version: "1.1.2"
+vault_onepassword_plugin_url: "https://github.com/1Password/vault-plugin-secrets-onepassword/releases/download/v{{ vault_onepassword_plugin_version }}/vault-plugin-secrets-onepassword_{{ vault_onepassword_plugin_version }}_linux_amd64.zip"
+vault_onepassword_plugin_zip_sha256: "fd955de1266a7edc56d184de1871990baa1e16f294f324d4968787858ac78190"
+
+vault_backup_dir: "/mnt/sharedrive/Backups/vault"
+vault_backup_retention_days: 30
+vault_backup_token_file: "/etc/vault.d/backup-token"

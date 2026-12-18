@@ -7,5 +7,6 @@ Ansible/.vscode/
 .ansible/.lock
 Ansible/host_vars/
 Ansible/group_vars/all/
+Ansible/group_vars/*/vault.yml
 __pycache__/
 *.pyc

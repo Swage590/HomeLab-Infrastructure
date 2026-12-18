@@ -6,4 +6,7 @@ vms = {
   Prince           = { name = "Prince", node_name = "knight", cpu = 2, memory = 8, mac = "02:00:00:0a:15:05", ip = "10.59.20.5" }
   Tavern           = { name = "Tavern", node_name = "warrior", cpu = 2, memory = 8, mac = "02:00:00:0a:15:06", ip = "10.59.20.7" }
   Storehouse       = { name = "Storehouse", node_name = "barbarian", cpu = 2, memory = 2, mac = "02:00:00:0a:15:07", ip = "10.59.20.20" }
+  Vault-1          = { name = "Vault-1", node_name = "knight", cpu = 2, memory = 4, mac = "02:00:00:0a:15:08", ip = "10.59.20.231", ha = false }
+  Vault-2          = { name = "Vault-2", node_name = "warrior", cpu = 2, memory = 4, mac = "02:00:00:0a:15:09", ip = "10.59.20.232", ha = false }
+  Vault-3          = { name = "Vault-3", node_name = "paladin", cpu = 2, memory = 4, mac = "02:00:00:0a:15:0a", ip = "10.59.20.233", ha = false }
 }

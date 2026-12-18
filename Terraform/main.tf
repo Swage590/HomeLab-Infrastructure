@@ -116,6 +116,26 @@ resource "unifi_user" "client" {
   local_dns_record = "${each.value.name}.${var.domain}"
 }
 
+# Floating Keepalived VIP DNS record for the 3-node HashiCorp Vault Raft cluster
+resource "unifi_dns_record" "vault_vip" {
+  name        = "vault.${lower(var.domain)}"
+  enabled     = true
+  port        = 0
+  record_type = "A"
+  ttl         = 300
+  value       = "10.59.20.230"
+}
+
+# Internal DNS record for 1Password Connect running on tavern (outside k3s)
+resource "unifi_dns_record" "onepassword_connect" {
+  name        = "connect.${lower(var.domain)}"
+  enabled     = true
+  port        = 0
+  record_type = "A"
+  ttl         = 300
+  value       = var.vms["Tavern"].ip
+}
+
 # Cloud-Init Snippet
 resource "proxmox_virtual_environment_file" "user_data" {
   for_each     = var.vms

@@ -9,3 +9,6 @@
 
 - name: Make sure that step-ca is up and running
   include_tasks: step-ca-playbook.yaml
+
+- name: Make sure that 1Password Connect is up and running
+  include_tasks: onepassword-connect-playbook.yaml

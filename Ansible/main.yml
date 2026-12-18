@@ -25,7 +25,7 @@
       tags: docker
     
 
-- hosts: storage, general, client-machines
+- hosts: storage, general, client-machines, vault
   roles:
     - role: sharedrive
       become: true
@@ -78,3 +78,9 @@
   roles:
     - role: rtxserver
       tags: rtxserver
+
+- hosts: vault
+  roles:
+    - role: vault
+      become: true
+      tags: vault

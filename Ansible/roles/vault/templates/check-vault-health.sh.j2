@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Managed by Ansible (roles/vault)
+# Modes:
+#   active -> exits 0 only when this node is the active Raft leader (HTTP 200)
+#   up     -> exits 0 when Vault is listening (active 200, standby 429, or uninit 501)
+
+set -euo pipefail
+
+MODE="${1:-active}"
+HTTP_CODE="$(curl -ks --max-time 2 -o /dev/null -w '%{http_code}' https://127.0.0.1:8200/v1/sys/health || echo '000')"
+
+case "$MODE" in
+  active)
+    [[ "$HTTP_CODE" == "200" ]]
+    ;;
+  up)
+    [[ "$HTTP_CODE" == "200" || "$HTTP_CODE" == "429" || "$HTTP_CODE" == "501" ]]
+    ;;
+  *)
+    echo "Unknown mode: $MODE" >&2
+    exit 2
+    ;;
+esac

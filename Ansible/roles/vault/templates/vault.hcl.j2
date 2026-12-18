@@ -1,0 +1,41 @@
+# Managed by Ansible (roles/vault) — do not edit manually.
+
+ui = true
+disable_mlock = true
+plugin_directory = "{{ vault_plugin_dir }}"
+
+api_addr = "https://{{ inventory_hostname | lower }}.swage:8200"
+cluster_addr = "https://{{ ansible_default_ipv4.address }}:8201"
+
+storage "raft" {
+  path    = "{{ vault_data_dir }}"
+  node_id = "{{ inventory_hostname | lower }}"
+{% for peer in vault_cluster_nodes %}
+
+  retry_join {
+    leader_api_addr         = "https://{{ peer.ip }}:8200"
+    leader_tls_servername   = "{{ vault_fqdn }}"
+    leader_ca_cert_file     = "{{ vault_tls_dir }}/ca.crt"
+  }
+{% endfor %}
+}
+
+listener "tcp" {
+  address         = "0.0.0.0:8200"
+  cluster_address = "0.0.0.0:8201"
+  tls_cert_file   = "{{ vault_tls_dir }}/vault.crt"
+  tls_key_file    = "{{ vault_tls_dir }}/vault.key"
+  tls_min_version = "tls13"
+}
+
+seal "gcpckms" {
+  credentials = "/etc/vault.d/gcp-kms-creds.json"
+  project     = "{{ vault_gcp_kms_project }}"
+  region      = "{{ vault_gcp_kms_region }}"
+  key_ring    = "{{ vault_gcp_kms_key_ring }}"
+  crypto_key  = "{{ vault_gcp_kms_crypto_key }}"
+}
+
+telemetry {
+  disable_hostname = true
+}

@@ -32,6 +32,19 @@ groups:
     smb_share_name: "op://Home Lab/Samba Server/name"
     smb_share_comment: "op://Home Lab/Samba Server/comment"
 
+  # Scoped to the 3-node HashiCorp Vault Raft cluster (Vault-1, Vault-2, Vault-3)
+  vault:
+    vault_gcp_kms_project: "op://Home Lab/Vault GCP KMS/project"
+    vault_gcp_kms_region: "op://Home Lab/Vault GCP KMS/region"
+    vault_gcp_kms_key_ring: "op://Home Lab/Vault GCP KMS/key_ring"
+    vault_gcp_kms_crypto_key: "op://Home Lab/Vault GCP KMS/crypto_key"
+    vault_gcp_kms_credentials_json: "op://Home Lab/Vault GCP KMS/credentials_json"
+    vault_keepalived_auth_pass: "op://Home Lab/Vault Cluster/keepalived_auth_pass"
+
+  # Scoped to tavern (1Password Connect server outside k3s)
+  onepassword_connect:
+    op_connect_credentials_json: "op://Home Lab/1Password Connect/1password-credentials.json"
+
 # Host variables template: applied to each host discovered in the inventory
 hosts:
   vault: "Ansible"
