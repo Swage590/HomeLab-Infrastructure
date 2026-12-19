@@ -28,8 +28,21 @@ if [[ -z "${OP_SERVICE_ACCOUNT_TOKEN:-}" && -f "$HOME/.hermes/.env" ]]; then
 fi
 
 op_field() {
-  op item get "$OP_ITEM" --vault "$OP_VAULT" --fields "label=$1" --reveal --format json \
-    | python3 -c 'import json,sys; print(json.load(sys.stdin)["fields"][0]["value"])'
+  # NOTE: with --format json, op returns a FLAT object for one field filter and a
+  # BARE ARRAY for multiple — never wrapped in {"fields": ...}. Handle all shapes.
+  local out
+  if ! out="$(op item get "$OP_ITEM" --vault "$OP_VAULT" --fields "label=$1" --reveal --format json 2>&1)"; then
+    printf 'op failed: %s\n' "$out" >&2
+    return 1
+  fi
+  printf '%s' "$out" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+if isinstance(d, list):
+    d = next((f for f in d if f.get("id") == sys.argv[1]), None)
+if not isinstance(d, dict) or "value" not in d:
+    sys.exit("field '"'"'$1'"'"' not found on item")
+print(d["value"], end="")' "$1"
 }
 
 log "Reading OIDC client credentials from $OP_VAULT/$OP_ITEM"
