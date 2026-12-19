@@ -11,6 +11,9 @@
 - name: Install Google Cloud CLI
   ansible.builtin.include_tasks: gcloud-playbook.yaml
 
+- name: Install Vault CLI + bootstrap CA
+  ansible.builtin.include_tasks: vault-playbook.yaml
+
 - name: Configure Git
   ansible.builtin.include_tasks: configure-git.yaml
   args:

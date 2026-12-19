@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# Phase 2 Vault bootstrap: swage-admin policy + Authentik OIDC auth method.
+#
+# Run from a jumpbox host (rtxserver / overflow) provisioned by the Ansible
+# `jumpbox` role, which installs the vault CLI and trusts the cluster's
+# bootstrap CA. Idempotent: safe to re-run.
+#
+# The Vault root token is prompted for once, kept only in this shell's
+# environment, and never written to disk. 1Password client credentials are
+# read from the Hermes vault (service-account token or an interactive signin).
+set -euo pipefail
+
+VAULT_ADDR="${VAULT_ADDR:-https://10.59.20.230:8200}"
+export VAULT_ADDR
+OIDC_ISSUER="https://auth.swages.net/application/o/vault/"
+OP_VAULT="Hermes"
+OP_ITEM="Vault OIDC Client"
+
+log()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
+fail() { printf '\033[1;31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
+
+command -v vault >/dev/null 2>&1 || fail "vault CLI not found — run the jumpbox Ansible role first"
+command -v op    >/dev/null 2>&1 || fail "1Password CLI (op) not found — run the jumpbox Ansible role first"
+
+# Non-interactive 1Password access when the Hermes service-account token is available
+if [[ -z "${OP_SERVICE_ACCOUNT_TOKEN:-}" && -f "$HOME/.hermes/.env" ]]; then
+  set -a; source "$HOME/.hermes/.env"; set +a
+fi
+
+op_field() {
+  op item get "$OP_ITEM" --vault "$OP_VAULT" --fields "label=$1" --reveal --format json \
+    | python3 -c 'import json,sys; print(json.load(sys.stdin)["fields"][0]["value"])'
+}
+
+log "Reading OIDC client credentials from $OP_VAULT/$OP_ITEM"
+CID="$(op_field client_id)"    || fail "could not read client_id — run 'op signin' or load the Hermes env"
+CSEC="$(op_field client_secret)" || fail "could not read client_secret"
+
+log "Checking Vault at $VAULT_ADDR"
+if ! vault status >/dev/null 2>&1; then
+  vault status || true
+  fail "Vault not usable — check TLS trust (bootstrap CA) and network"
+fi
+
+read -rsp "Vault root token (hidden, kept only in this shell): " ROOT_TOKEN; echo
+[[ -n "$ROOT_TOKEN" ]] || fail "empty token"
+export VAULT_TOKEN="$ROOT_TOKEN"
+trap 'unset VAULT_TOKEN ROOT_TOKEN CID CSEC' EXIT
+
+vault token lookup >/dev/null 2>&1 || fail "root token rejected by Vault"
+
+log "Writing policy swage-admin"
+vault policy write swage-admin - <<'EOF'
+path "*" {
+  capabilities = ["sudo", "read", "list", "create", "update", "delete", "patch", "wrap"]
+}
+EOF
+
+if vault auth list 2>/dev/null | awk '{print $1}' | grep -qx 'oidc/'; then
+  log "OIDC auth method already enabled"
+else
+  log "Enabling OIDC auth method"
+  vault auth enable oidc || fail "'vault auth enable oidc' failed"
+fi
+
+log "Configuring OIDC auth method (issuer: $OIDC_ISSUER)"
+vault write auth/oidc/config \
+  oidc_discovery_url="$OIDC_ISSUER" \
+  bound_issuer="$OIDC_ISSUER" \
+  oidc_client_id="$CID" \
+  oidc_client_secret="$CSEC" \
+  || fail "auth/oidc/config write failed"
+
+log "Creating role swage-admin (user_claim=preferred_username, bound_subjects=swage)"
+vault write auth/oidc/role/swage-admin \
+  user_claim="preferred_username" \
+  bound_subjects="swage" \
+  bound_audiences="$CID" \
+  allowed_redirect_uris="https://vault.swage:8200/ui/vault/auth/oidc/oidc/callback,https://vault.swages.net/ui/vault/auth/oidc/oidc/callback,http://localhost:8250/oidc/callback" \
+  groups_claim="groups" \
+  token_policies="swage-admin" \
+  || fail "auth/oidc/role/swage-admin write failed"
+
+log "Bootstrap complete. Next steps:"
+cat <<'NEXT'
+  1. Browser UI login: https://vault.swage:8200/ui/  -> choose OIDC, log in as 'swage'
+  2. CLI login:        vault login -method=oidc
+  3. Verify identity:  vault token lookup
+  4. Once OIDC login works from your account, revoke the root token
+     (Access -> Tokens -> revoke, or 'vault token revoke' with the root
+     accessor). Recovery keys stay in your personal 1Password vault.
+
+  Note: only subjects bound in the role can obtain tokens; 'akadmin' and any
+  other Authentik user will be rejected by bound_subjects=swage.
+NEXT
