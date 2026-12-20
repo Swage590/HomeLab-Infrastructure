@@ -184,6 +184,18 @@
     state: present
   when: not ansible_check_mode
 
+# Vault's plugin catalog looks up binaries by the REGISTERED name
+# (lstat <plugin_dir>/<name>), so the unversioned canonical name must exist.
+# Symlink to the versioned file: same inode, so sha256 and file capabilities
+# carry over unchanged.
+- name: Symlink plugin binary to its canonical catalog name
+  ansible.builtin.file:
+    src: "{{ vault_plugin_dir }}/{{ vault_onepassword_plugin_binary }}"
+    dest: "{{ vault_plugin_dir }}/vault-plugin-secrets-onepassword"
+    state: link
+    owner: vault
+    group: vault
+
 # --- Vault Server Configuration ---
 - name: Deploy Vault HCL configuration
   ansible.builtin.template:

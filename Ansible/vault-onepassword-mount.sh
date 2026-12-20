@@ -41,26 +41,38 @@ print(fields[0].get("value", ""))
 [ -n "$CRED" ] || fail "Could not read 'credential' from 1Password item '${OP_TOKEN_ITEM}' (vault '${OP_VAULT}')"
 log "Read Connect access token from 1Password (${#CRED} chars)"
 
-# --- plugin sha256 from the binary on the first Vault node -------------
-SHA=$(ssh -o ConnectTimeout=8 "$VAULT_FIRST_NODE" \
-  "sha256sum /opt/vault/plugins/${PLUGIN_NAME}_v${PLUGIN_VERSION} | awk '{print \$1}'") \
-  || fail "Could not compute plugin sha256 on ${VAULT_FIRST_NODE}"
-log "Plugin binary sha256: ${SHA:0:12}..."
-
-# --- register (idempotent) ----------------------------------------------
-if vault plugin info "$PLUGIN_NAME" >/dev/null 2>&1; then
-  log "Plugin '${PLUGIN_NAME}' already registered — skipping"
+# --- plugin sha256 + catalog name from the binary on the first Vault node --
+# Vault's catalog looks up <plugin_dir>/<registered name>, so the name we
+# register must match a file that exists. Prefer the canonical unversioned
+# name (created by the vault role); fall back to the versioned upstream
+# filename until the role re-apply lands it.
+PLUGIN_FILE=$(ssh -o ConnectTimeout=8 "$VAULT_FIRST_NODE" "bash -s" <<'EOS'
+if [ -e /opt/vault/plugins/vault-plugin-secrets-onepassword ]; then
+  echo vault-plugin-secrets-onepassword
 else
-  vault plugin register -sha256="$SHA" secret "$PLUGIN_NAME" >/dev/null \
+  echo vault-plugin-secrets-onepassword_v1.1.2
+fi
+EOS
+) || fail "Could not reach ${VAULT_FIRST_NODE} to inspect plugin directory"
+SHA=$(ssh -o ConnectTimeout=8 "$VAULT_FIRST_NODE" \
+  "sha256sum /opt/vault/plugins/${PLUGIN_FILE} | awk '{print \$1}'") \
+  || fail "Could not compute plugin sha256 on ${VAULT_FIRST_NODE}"
+log "Plugin binary: ${PLUGIN_FILE} (sha256 ${SHA:0:12}...)"
+
+# --- register (idempotent) --------------------------------------------------
+if vault plugin info "$PLUGIN_FILE" >/dev/null 2>&1; then
+  log "Plugin '${PLUGIN_FILE}' already registered — skipping"
+else
+  vault plugin register -sha256="$SHA" secret "$PLUGIN_FILE" >/dev/null \
     || fail "vault plugin register failed"
-  log "Registered plugin '${PLUGIN_NAME}' (v${PLUGIN_VERSION})"
+  log "Registered plugin '${PLUGIN_FILE}' (v${PLUGIN_VERSION})"
 fi
 
 # --- mount (idempotent) --------------------------------------------------
 if vault secrets list -format=json | python3 -c "import sys,json; sys.exit(0 if '${MOUNT_PATH}/' in json.load(sys.stdin) else 1)"; then
   log "Secrets engine already mounted at '${MOUNT_PATH}/' — skipping"
 else
-  vault secrets enable -path="$MOUNT_PATH" "$PLUGIN_NAME" >/dev/null \
+  vault secrets enable -path="$MOUNT_PATH" "$PLUGIN_FILE" >/dev/null \
     || fail "vault secrets enable failed"
   log "Enabled secrets engine at '${MOUNT_PATH}/'"
 fi
