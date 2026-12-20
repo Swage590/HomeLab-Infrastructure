@@ -104,7 +104,10 @@ vault write auth/oidc/role/swage-admin \
 log "Bootstrap complete. Next steps:"
 cat <<'NEXT'
   1. Browser UI login: https://vault.swage:8200/ui/  -> choose OIDC, log in as 'swage'
-  2. CLI login:        vault login -method=oidc
+  2. CLI login:        export VAULT_ADDR=https://vault.swage:8200
+                       vault login -method=oidc
+                       (headless host: it prints an auth URL — open it in any
+                       browser, then paste the localhost:8250 redirect URL back)
   3. Verify identity:  vault token lookup
   4. Once OIDC login works from your account, revoke the root token
      (Access -> Tokens -> revoke, or 'vault token revoke' with the root

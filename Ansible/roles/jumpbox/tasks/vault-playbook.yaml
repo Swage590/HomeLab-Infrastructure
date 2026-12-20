@@ -51,3 +51,12 @@
 - name: Refresh system CA trust store
   ansible.builtin.command: update-ca-certificates
   when: vault_bootstrap_ca_copy.changed
+
+- name: Default VAULT_ADDR to the cluster VIP for all shell sessions
+  ansible.builtin.copy:
+    dest: /etc/profile.d/vault.sh
+    content: |
+      export VAULT_ADDR="{{ vault_addr | default('https://10.59.20.230:8200') }}"
+    owner: root
+    group: root
+    mode: "0644"
