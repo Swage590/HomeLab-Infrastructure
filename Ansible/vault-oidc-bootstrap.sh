@@ -65,7 +65,7 @@ vault token lookup >/dev/null 2>&1 || fail "root token rejected by Vault"
 log "Writing policy swage-admin"
 vault policy write swage-admin - <<'EOF'
 path "*" {
-  capabilities = ["sudo", "read", "list", "create", "update", "delete", "patch", "wrap"]
+  capabilities = ["sudo", "read", "list", "create", "update", "delete", "patch"]
 }
 EOF
 
