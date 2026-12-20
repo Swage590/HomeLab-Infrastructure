@@ -84,15 +84,19 @@ vault write auth/oidc/config \
   oidc_client_secret="$CSEC" \
   || fail "auth/oidc/config write failed"
 
-log "Creating role swage-admin (user_claim=preferred_username, bound_subjects=swage)"
+log "Creating role swage-admin (user_claim=sub — always present; provider sub_mode=user_username makes it equal the username)"
 vault write auth/oidc/role/swage-admin \
-  user_claim="preferred_username" \
+  user_claim="sub" \
   bound_subjects="swage" \
   bound_audiences="$CID" \
   allowed_redirect_uris="https://vault.swage:8200/ui/vault/auth/oidc/oidc/callback,https://vault.swages.net/ui/vault/auth/oidc/oidc/callback,http://localhost:8250/oidc/callback" \
-  groups_claim="groups" \
   token_policies="swage-admin" \
   || fail "auth/oidc/role/swage-admin write failed"
+# NOTE: groups_claim intentionally unset — Authentik's profile/groups claims are
+# scope-gated (UserInfoView.get_claims filters by granted scopes) and Vault's
+# login request did not carry the profile scope (observed: no preferred_username
+# in the ID token), so those claims never reach it; Vault hard-fails on a missing
+# configured claim. Re-add once a custom openid-scope mapping emits groups.
 
 log "Bootstrap complete. Next steps:"
 cat <<'NEXT'
