@@ -1,2 +1,118 @@
-- name: Ensure host has signed certificates, and auto-renew is on
-  include_tasks: certificate-playbook.yaml
+---
+# ============================================================================
+# Phase 3: Vault-based certificate management
+# ============================================================================
+# Replaces the step-ca provisioner model:
+#   * Trust anchors (root + intermediate) are distributed from Vault PKI
+#   * Host SSH certificates are signed on the CONTROL NODE by the playbook
+#     `vault-host-certs.yml` (hosts never hold signing credentials)
+#   * TrustedUserCAKeys enables short-lived user certs from the client CA
+#   * step-ca artifacts (provisioner password, renewal timer) are removed
+#
+# Requires: authenticated `vault` CLI on the control node (rtxserver).
+
+# --- Fetch CA material from Vault on the control node (once per run) --------
+- name: Fetch Vault PKI + SSH CA material (control node)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    export VAULT_ADDR="{{ vault_pki_addr }}"
+    export VAULT_CACERT="{{ vault_ca_cert_path }}"
+    umask 077
+    vault read -field=certificate pki_root/cert/ca            > /tmp/vault-pki-root.crt
+    vault read -field=certificate pki_int/cert/ca             > /tmp/vault-pki-int.crt
+    # NOTE: config/ca, not public_key — the latter serves raw text on Vault 2.x
+    vault read -field=public_key ssh-client-signer/config/ca > /tmp/vault-user-ca.pub
+  become: false   # control-node fetch as invoking user; root+sudo.ws has a hostile /tmp view here
+  delegate_to: localhost
+  run_once: true
+  changed_when: false
+
+# --- OS trust store distribution --------------------------------------------
+- name: Trust anchors (Debian/Ubuntu)
+  when: ansible_facts['os_family'] == "Debian"
+  block:
+    - name: Install Swage root CA cert
+      ansible.builtin.copy:
+        src: /tmp/vault-pki-root.crt
+        dest: /usr/local/share/ca-certificates/swage-root-ca.crt
+        owner: root
+        group: root
+        mode: "0644"
+      notify: update-ca-certificates
+
+    - name: Install Swage intermediate CA cert
+      ansible.builtin.copy:
+        src: /tmp/vault-pki-int.crt
+        dest: /usr/local/share/ca-certificates/swage-intermediate-ca.crt
+        owner: root
+        group: root
+        mode: "0644"
+      notify: update-ca-certificates
+
+- name: Trust anchors (Arch)
+  when: ansible_facts['os_family'] == "Archlinux"
+  block:
+    - name: Install Swage root CA cert (arch anchor)
+      ansible.builtin.copy:
+        src: /tmp/vault-pki-root.crt
+        dest: /etc/ca-certificates/trust-source/anchors/swage-root-ca.crt
+        owner: root
+        group: root
+        mode: "0644"
+      notify: update-ca-trust
+
+    - name: Install Swage intermediate CA cert (arch anchor)
+      ansible.builtin.copy:
+        src: /tmp/vault-pki-int.crt
+        dest: /etc/ca-certificates/trust-source/anchors/swage-intermediate-ca.crt
+        owner: root
+        group: root
+        mode: "0644"
+      notify: update-ca-trust
+
+# --- TrustedUserCAKeys (short-lived user certs from the client CA) ----------
+- name: Configure TrustedUserCAKeys
+  when: ansible_facts['os_family'] in ["Debian", "Archlinux"]
+  block:
+    - name: Install SSH client CA public key
+      ansible.builtin.copy:
+        src: /tmp/vault-user-ca.pub
+        dest: /etc/ssh/trusted_user_ca_keys
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Enable TrustedUserCAKeys in sshd config
+      ansible.builtin.copy:
+        content: "TrustedUserCAKeys /etc/ssh/trusted_user_ca_keys\n"
+        dest: /etc/ssh/sshd_config.d/20-trusted-user-ca.conf
+        owner: root
+        group: root
+        mode: "0644"
+      notify: reload sshd
+
+# --- step-ca cleanup (provisioner model retired) ----------------------------
+- name: Remove step-ca provisioner artifacts
+  when: ansible_facts['os_family'] in ["Debian", "Archlinux"]
+  block:
+    - name: Remove provisioner password file
+      ansible.builtin.file:
+        path: /root/.provisioner-password
+        state: absent
+
+    - name: Stop and disable step renewal timer
+      ansible.builtin.systemd:
+        name: step-ssh-renew.timer
+        state: stopped
+        enabled: false
+      failed_when: false
+
+    - name: Stop and disable step renewal service
+      ansible.builtin.systemd:
+        name: step-ssh-renew.service
+        state: stopped
+        enabled: false
+      failed_when: false
+
+    # NOTE: the step CLI binary itself is left installed for now; it gets
+    # purged in the step-ca decommission phase after full cutover is verified.

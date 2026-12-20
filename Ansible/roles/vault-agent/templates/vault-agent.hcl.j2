@@ -1,0 +1,47 @@
+# Vault Agent — AppRole auto-auth + SSH host cert via template rendering.
+# Managed by Ansible (roles/vault-agent). Do not edit on hosts.
+#
+# Flow: agent logs in via AppRole, the template block calls the SSH signer
+# backend with the host public key (inlined by Ansible — Vault Agent
+# templates cannot read local files), writes the signed cert, and reloads
+# sshd. The agent re-renders on every token renewal, so certs stay fresh.
+
+vault {
+  address = "{{ vault_agent_vault_addr }}"
+  ca_cert = "/etc/vault-agent/ca.crt"
+  retry {
+    num_retries = 5
+  }
+}
+
+auto_auth {
+  method "approle" {
+    mount_path = "auth/approle"
+    config = {
+      role_id_file_path   = "/etc/vault-agent/role_id"
+      secret_id_file_path = "/etc/vault-agent/secret_id"
+      remove_secret_id_file_after_reading = false
+    }
+  }
+
+  sink "file" {
+    config = {
+      path = "/opt/vault-agent/token"
+      mode = 0600
+    }
+  }
+}
+
+template {
+{% raw %}
+  contents = <<EOT
+{{- with secret "ssh-host-signer/sign/host" "public_key={% endraw %}{{ host_pubkey_content }}{% raw %}" "cert_type=host" "valid_principals={% endraw %}{{ [inventory_hostname | lower, (inventory_hostname ~ '.swage') | lower] | join(',') }}{% raw %}" -}}
+{{ .Data.signed_key }}
+{{- end -}}
+EOT
+{% endraw %}
+  destination = "/etc/ssh/ssh_host_ecdsa_key-cert.pub"
+  command = "/usr/sbin/sshd -t && /bin/systemctl reload ssh"
+  perms = 0644
+  backup = false
+}

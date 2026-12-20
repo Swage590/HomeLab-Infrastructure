@@ -1,0 +1,8 @@
+---
+vault_agent_version: "2.2.2"
+vault_agent_vault_addr: "https://vault.swage:8200"
+vault_agent_ca_cert_src: "~/.vault-ca.crt"
+# Path to the host key whose public half the agent certifies. sshd points
+# HostCertificate at <key>-cert.pub, which is what the agent writes.
+vault_agent_host_pubkey: "/etc/ssh/ssh_host_ecdsa_key.pub"
+vault_agent_client_user: "swage"

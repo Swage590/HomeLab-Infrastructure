@@ -1,0 +1,54 @@
+---
+# Rotate AppRole secret_ids for all fleet hosts.
+# Run periodically (e.g. monthly) or on-demand after suspected compromise.
+#
+# Usage:
+#   ansible-playbook vault-approle-rotate.yml
+
+- name: Rotate AppRole secret_ids
+  hosts: localhost
+  gather_facts: false
+  connection: local
+
+  tasks:
+    - name: Load Vault CLI env
+      ansible.builtin.shell: |
+        set -a; source ~/.hermes/.env >/dev/null 2>&1; set +a
+        export VAULT_ADDR=https://vault.swage:8200 VAULT_CACERT="$HOME/.vault-ca.crt"
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+    - name: List AppRole roles
+      ansible.builtin.command:
+        argv:
+          - vault
+          - list
+          - auth/approle/role
+      environment:
+        VAULT_ADDR: https://vault.swage:8200
+        VAULT_CACERT: "/home/swage/.vault-ca.crt"
+      register: roles_out
+      changed_when: false
+
+    - name: Rotate each role's secret_id
+      ansible.builtin.command:
+        argv:
+          - vault
+          - write
+          - -force
+          - -field=secret_id
+          - "auth/approle/role/{{ item }}/secret-id"
+      environment:
+        VAULT_ADDR: https://vault.swage:8200
+        VAULT_CACERT: "/home/swage/.vault-ca.crt"
+      loop: "{{ roles_out.stdout_lines }}"
+      loop_control:
+        label: "{{ item }}"
+      register: rotate_out
+      changed_when: true
+      no_log: true
+
+    - name: Report
+      ansible.builtin.debug:
+        msg: "Rotated secret_id for {{ rotate_out.results | length }} roles. Redeploy vault-agent-deploy.yml to push new creds to hosts."

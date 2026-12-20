@@ -1,0 +1,19 @@
+---
+# Deploy Vault Agent to Linux hosts for SSH cert auto-renewal.
+# Run against specific hosts or all Linux nodes.
+#
+# Prereqs:
+#   - Vault AppRole role '<hostname>' exists (created via vault-approle-setup.sh)
+#   - Host already has initial Vault-signed cert from vault-host-certs.yml
+#
+# Usage:
+#   ansible-playbook vault-agent-deploy.yml -l rtxserver
+#   ansible-playbook vault-agent-deploy.yml -l all:!windows,!ios
+
+- name: Deploy Vault Agent to Linux hosts
+  hosts: all:!vault_cluster:!k3s_nodes
+  gather_facts: true
+  become: true
+
+  roles:
+    - vault-agent
