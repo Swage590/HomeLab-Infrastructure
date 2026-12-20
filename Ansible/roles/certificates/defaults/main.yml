@@ -1,4 +1,22 @@
-certificates_ca_address_or_ip: 127.0.0.1
-certificates_fingerprint: YOUR_FINGERPRINT_HERE
-certificates_provisioner_password: password
-cert_authority_key: ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBOyTirJkcPzrAGHmX1+0La837KDfoF5Kh1hS1NY4kp28zBdj0oJwLtWTCC9iY4C6UZ0zbSM2GA4MD3JhhixSP+U=
+---
+# Vault PKI address (control node reaches it over TLS)
+vault_pki_addr: "https://vault.swage:8200"
+
+# Control-node Vault CA cert used for the API TLS handshake.
+# The vault CLI on the control node must be authenticated (ambient login or
+# VAULT_TOKEN env). Hosts never hold Vault credentials — this is the point
+# of the Phase 3 redesign (replaces the step-ca provisioner-password model).
+vault_ca_cert_path: "{{ lookup('env', 'HOME') }}/.vault-ca.crt"
+
+# SSH host key that gets certified (ECDSA P-256, matches existing convention)
+ssh_host_key_path: "/etc/ssh/ssh_host_ecdsa_key"
+
+# Host certificate TTL + renewal threshold
+host_cert_ttl: "8760h"          # 1 year
+renew_before_days: 30           # re-sign when < 30 days remain
+
+# Domain suffix for principal SANs: <short-name> and <short-name>.<dns_suffix>
+dns_suffix: "swage"
+
+# SSH user used by the control node to fetch host public keys / stage certs
+control_ssh_user: "swage"

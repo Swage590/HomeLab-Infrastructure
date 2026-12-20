@@ -1,0 +1,257 @@
+---
+# ============================================================================
+# Vault-signed SSH host certificates — control-node-driven issuance
+# ============================================================================
+# Hosts never hold Vault credentials. This playbook runs entirely from the
+# control node (rtxserver):
+#   1. Probe each target host: current cert expiry + which CA signed it
+#      (marker file /etc/ssh/.vault-host-cert-ca, written on install)
+#   2. Re-sign ONLY hosts whose cert is missing, step-CA-signed (migration),
+#      or expires within renew_before_days — idempotent, cheap monthly runs
+#   3. Distribute + activate the signed certs (sshd -t validated reload)
+#   4. Point the control user's known_hosts at the Vault host CA
+#
+# Usage:
+#   ansible-playbook vault-host-certs.yml                 # default group: ubuntu
+#   ansible-playbook vault-host-certs.yml -e target_group=vault
+#
+# Requires: authenticated `vault` CLI on the control node (VAULT_TOKEN env or
+# ambient login), ssh access to targets as control_ssh_user.
+
+- name: Probe + sign host keys with the Vault SSH CA
+  hosts: localhost
+  gather_facts: false
+  vars:
+    target_group: ubuntu            # overridden via -e target_group=<group>
+    target_hosts: []                # or an explicit list via -e target_hosts=[...]
+    vault_addr: "https://vault.swage:8200"
+    vault_cacert: "{{ lookup('env', 'HOME') }}/.vault-ca.crt"
+    control_ssh_user: swage
+    dns_suffix: swage
+    ssh_host_key_path: /etc/ssh/ssh_host_ecdsa_key
+    ca_marker_path: /etc/ssh/.vault-host-cert-ca
+    host_cert_ttl: "8760h"          # 1 year
+    renew_before_days: 30
+    staging_dir: /tmp/vault-host-certs-staging
+
+  tasks:
+    - name: Resolve target host list
+      ansible.builtin.set_fact:
+        resolved_hosts: "{{ target_hosts if target_hosts | length > 0 else groups[target_group] | default([]) }}"
+
+    - name: Reset staging directory (avoid stale certs from previous runs)
+      ansible.builtin.file:
+        path: "{{ staging_dir }}"
+        state: absent
+      # followed by recreation below
+
+    - name: Create staging directory
+      ansible.builtin.file:
+        path: "{{ staging_dir }}"
+        state: directory
+        mode: "0700"
+
+    - name: Read Vault SSH host CA key material (control node)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        export VAULT_ADDR="{{ vault_addr }}"
+        export VAULT_CACERT="{{ vault_cacert }}"
+        # NOTE: the public_key endpoint serves raw text on Vault 2.x (CLI-unparseable);
+        # config/ca returns JSON.
+        vault read -field=public_key ssh-host-signer/config/ca
+      args:
+        executable: /bin/bash
+      register: host_ca_pub_raw
+      changed_when: false
+      no_log: true
+
+    - name: Normalize CA public key line
+      ansible.builtin.set_fact:
+        host_ca_pub_line: "{{ host_ca_pub_raw.stdout | trim }}"
+
+    - name: Compute CA fingerprint via ssh-keygen
+      ansible.builtin.shell: |
+        printf '%s\n' '{{ host_ca_pub_line }}' | ssh-keygen -lf - | awk '{print $2}'
+      args:
+        executable: /bin/bash
+      register: ca_fp_check
+      changed_when: false
+
+    - name: Set CA facts
+      ansible.builtin.set_fact:
+        host_ca_fp: "{{ ca_fp_check.stdout | trim }}"
+
+    - name: Probe current host certificate state
+      ansible.builtin.shell: |
+        set -uo pipefail
+        OUT=$(ssh -o BatchMode=yes -o ConnectTimeout=8 \
+              {{ control_ssh_user }}@{{ item | lower }}.{{ dns_suffix }} \
+              'echo __OK__; cat {{ ca_marker_path }} 2>/dev/null || echo __NOMARK__; ssh-keygen -L -f {{ ssh_host_key_path }}-cert.pub 2>/dev/null || echo __NOCERT__' 2>/dev/null)
+        case "$OUT" in
+          *__OK__*) ;;
+          *) echo UNREACHABLE; exit 0 ;;
+        esac
+        case "$OUT" in
+          *__NOCERT__*) echo MISSING; exit 0 ;;
+        esac
+        MARK=$(printf '%s\n' "$OUT" | awk '/^SHA256:/{print $1; exit}')
+        if [ "$MARK" != "{{ host_ca_fp }}" ]; then
+          echo MIGRATE   # cert present but signed by a different (e.g. step) CA
+          exit 0
+        fi
+        END=$(printf '%s\n' "$OUT" | awk '/Valid:/{print $5; exit}')
+        [ -z "$END" ] && { echo MISSING; exit 0; }
+        END_E=$(date -d "$END" +%s 2>/dev/null || echo 0)
+        NOW_E=$(date +%s)
+        if [ $((END_E - NOW_E)) -lt $(( {{ renew_before_days }} * 86400 )) ]; then
+          echo EXPIRING
+        else
+          echo FRESH
+        fi
+      args:
+        executable: /bin/bash
+      loop: "{{ resolved_hosts }}"
+      loop_control:
+        label: "{{ item }}"
+      register: cert_probe
+      changed_when: false
+      failed_when: false
+
+    - name: Report probe results
+      ansible.builtin.debug:
+        msg: "{{ item.item }}: {{ item.stdout | trim }}"
+      loop: "{{ cert_probe.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Select hosts needing a new certificate
+      ansible.builtin.set_fact:
+        needs_signing: "{{ cert_probe.results | selectattr('stdout', 'search', 'MIGRATE|MISSING|EXPIRING') | map(attribute='item') | list }}"
+
+    - name: Sign host keys with Vault SSH CA (control node)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        export VAULT_ADDR="{{ vault_addr }}"
+        export VAULT_CACERT="{{ vault_cacert }}"
+        SHORT="{{ item | lower }}"
+        PUB="{{ staging_dir }}/${SHORT}-host-ecdsa.pub"
+        CERT="{{ staging_dir }}/${SHORT}-host-cert.pub"
+        ssh -o BatchMode=yes {{ control_ssh_user }}@${SHORT}.{{ dns_suffix }} \
+          'cat {{ ssh_host_key_path }}.pub' > "$PUB"
+        vault write -format=json ssh-host-signer/sign/host \
+          "public_key=@$PUB" \
+          "valid_principals=${SHORT},${SHORT}.{{ dns_suffix }}" \
+          cert_type=host ttl={{ host_cert_ttl }} \
+          | jq -r .data.signed_key > "$CERT"
+        test -s "$CERT"
+        rm -f "$PUB"
+      args:
+        executable: /bin/bash
+      loop: "{{ needs_signing }}"
+      loop_control:
+        label: "{{ item }}"
+      register: signing
+      no_log: true  # signed_key material stays out of logs
+
+    - name: Show signing summary
+      ansible.builtin.debug:
+        msg: >-
+          Signed {{ needs_signing | length }} host certificate(s):
+          {{ needs_signing | join(', ') if needs_signing else '(none — all fresh)' }}
+
+- name: Distribute and activate host certificates
+  hosts: "{{ target_group | default('ubuntu') }}"
+  become: true
+  gather_facts: false   # no fact-dependent tasks; keeps unreachable hosts from failing the play
+  vars:
+    dns_suffix: swage
+    ssh_host_key_path: /etc/ssh/ssh_host_ecdsa_key
+    ca_marker_path: /etc/ssh/.vault-host-cert-ca
+    staging_dir: /tmp/vault-host-certs-staging
+    control_ssh_user: swage
+    control_ssh_home: "/home/{{ control_ssh_user }}"
+
+  tasks:
+    - name: Check for a freshly staged certificate (control node)
+      ansible.builtin.stat:
+        path: "{{ staging_dir }}/{{ inventory_hostname | lower }}-host-cert.pub"
+      delegate_to: localhost
+      register: staged_cert
+
+    - name: Skip host (certificate already fresh or host unreachable)
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }}: no staged certificate — nothing to install this run"
+      when: not staged_cert.stat.exists
+
+    - name: Install Vault-signed host certificate
+      ansible.builtin.copy:
+        src: "{{ staging_dir }}/{{ inventory_hostname | lower }}-host-cert.pub"
+        dest: "{{ ssh_host_key_path }}-cert.pub"
+        owner: root
+        group: root
+        mode: "0644"
+        backup: true
+      when: staged_cert.stat.exists
+      notify: Validate and reload sshd
+
+    - name: Record signing CA fingerprint (migration marker)
+      ansible.builtin.copy:
+        content: "{{ hostvars['localhost']['host_ca_fp'] }}\n"
+        dest: "{{ ca_marker_path }}"
+        owner: root
+        group: root
+        mode: "0644"
+      when: staged_cert.stat.exists
+
+    - name: Point control user's known_hosts at the Vault host CA
+      when: staged_cert.stat.exists
+      block:
+        - name: Ensure .ssh directory exists
+          ansible.builtin.file:
+            path: "{{ control_ssh_home }}/.ssh"
+            state: directory
+            owner: "{{ control_ssh_user }}"
+            group: "{{ control_ssh_user }}"
+            mode: "0700"
+
+        - name: Remove legacy step-CA @cert-authority line
+          ansible.builtin.lineinfile:
+            path: "{{ control_ssh_home }}/.ssh/known_hosts"
+            state: absent
+            regexp: '^@cert-authority \* ecdsa-sha2-nistp256 '
+            create: false
+
+        - name: Add Vault host CA @cert-authority line
+          ansible.builtin.lineinfile:
+            path: "{{ control_ssh_home }}/.ssh/known_hosts"
+            line: "@cert-authority * {{ hostvars['localhost']['host_ca_pub_line'] }}"
+            regexp: '^@cert-authority \* ssh-ed25519 '
+            state: present
+            create: true
+            owner: "{{ control_ssh_user }}"
+            group: "{{ control_ssh_user }}"
+            mode: "0600"
+
+    - name: Show installed certificate summary
+      ansible.builtin.shell: |
+        ssh-keygen -L -f {{ ssh_host_key_path }}-cert.pub 2>/dev/null \
+          | awk '/Valid:|Principals:/{print}' | head -4
+      args:
+        executable: /bin/bash
+      when: staged_cert.stat.exists
+      register: cert_summary
+      changed_when: false
+
+    - name: Show certificate summary
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }}:\n{{ cert_summary.stdout | default('(skipped)') }}"
+      when: staged_cert.stat.exists
+
+  handlers:
+    # NOTE: single-task handler — this ansible build does not resolve
+    # block-style handlers ("requested handler ... was not found").
+    - name: Validate and reload sshd
+      ansible.builtin.shell: sshd -t && systemctl reload ssh
+      args:
+        executable: /bin/bash
+      changed_when: true
