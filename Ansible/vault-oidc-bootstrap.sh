@@ -84,7 +84,10 @@ vault write auth/oidc/config \
   oidc_client_secret="$CSEC" \
   || fail "auth/oidc/config write failed"
 
-log "Creating role swage-admin (user_claim=sub — always present; provider sub_mode=user_username makes it equal the username)"
+log "Writing role swage-admin (delete+create — Vault role writes MERGE fields, so a stale groups_claim would persist)"
+# Delete first so any fields from an older revision (e.g. groups_claim) are gone;
+# a plain `vault write` would keep them. Missing role on first run is fine.
+vault delete auth/oidc/role/swage-admin >/dev/null 2>&1 || true
 vault write auth/oidc/role/swage-admin \
   user_claim="sub" \
   bound_subjects="swage" \
