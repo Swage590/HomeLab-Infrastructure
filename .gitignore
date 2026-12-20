@@ -10,3 +10,4 @@ Ansible/group_vars/all/
 Ansible/group_vars/*/vault.yml
 __pycache__/
 *.pyc
+.vault-tls-staged/
