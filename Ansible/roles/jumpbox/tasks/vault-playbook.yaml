@@ -1,0 +1,62 @@
+---
+# Vault admin tooling for jumpbox hosts: HashiCorp Vault CLI + the cluster's
+# bootstrap TLS CA in the system trust store, so `vault` / `curl` can talk to
+# https://10.59.20.230:8200 (VIP) and https://vault.swage:8200 without -k.
+- name: Install prerequisite packages for HashiCorp Vault CLI
+  ansible.builtin.apt:
+    name:
+      - curl
+      - gnupg
+      - python3-debian
+    state: present
+    update_cache: true
+
+- name: Add HashiCorp official apt repository
+  ansible.builtin.deb822_repository:
+    name: hashicorp
+    types:
+      - deb
+    uris:
+      - https://apt.releases.hashicorp.com
+    suites:
+      - "{{ ansible_facts['distribution_release'] }}"
+    components:
+      - main
+    signed_by: https://apt.releases.hashicorp.com/gpg
+    state: present
+
+- name: Install HashiCorp Vault CLI
+  ansible.builtin.apt:
+    name: vault
+    state: present
+    update_cache: true
+
+- name: Slurp Vault bootstrap TLS CA from first Vault node
+  ansible.builtin.slurp:
+    src: /opt/vault/tls/ca.crt
+  delegate_to: "{{ groups['vault'][0] }}"
+  become: true
+  run_once: true
+  register: vault_bootstrap_ca
+
+- name: Install Vault bootstrap CA into system trust store
+  ansible.builtin.copy:
+    content: "{{ vault_bootstrap_ca.content | b64decode }}"
+    dest: /usr/local/share/ca-certificates/swage-vault-bootstrap-ca.crt
+    owner: root
+    group: root
+    mode: "0644"
+  register: vault_bootstrap_ca_copy
+
+- name: Refresh system CA trust store
+  ansible.builtin.command: update-ca-certificates
+  when: vault_bootstrap_ca_copy.changed
+
+- name: Default VAULT_ADDR to the cluster VIP for all shell sessions
+  ansible.builtin.copy:
+    dest: /etc/profile.d/vault.sh
+    content: |
+      export VAULT_ADDR="{{ vault_addr | default('https://10.59.20.230:8200') }}"
+    owner: root
+    group: root
+    mode: "0644"
