@@ -68,7 +68,7 @@
       become: true
       tags: data
 
-- hosts: overflow
+- hosts: overflow, rtxserver
   roles:
     - role: jumpbox
       become: true

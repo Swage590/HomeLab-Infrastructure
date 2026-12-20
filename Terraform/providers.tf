@@ -26,10 +26,12 @@ provider "proxmox" {
   api_token = "${local.proxmox_token_id}=${local.proxmox_secret}"
   insecure  = true
 
+  # SSH is only used for snippet (cloud-init user-data) uploads; VM ops use the API.
+  # The private key is supplied via PROXMOX_VE_SSH_PRIVATE_KEY by Terraform/tf.sh,
+  # which reads it from 1Password ("Ansible" vault -> "Terraform Proxmox SSH").
+  # No ssh-agent or on-disk key required. Run terraform through ./tf.sh.
   ssh {
-    agent        = true
-    username     = "root"
-    agent_socket = "/home/swage/.1password/agent.sock"
+    username = "root"
   }
 }
 
