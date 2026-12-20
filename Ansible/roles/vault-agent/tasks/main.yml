@@ -1,0 +1,149 @@
+---
+# Install + configure HashiCorp Vault Agent for SSH cert auto-renewal.
+# Prereq: Vault AppRole '<inventory_hostname>' exists with policy
+# ssh-host-cert-signer; host key pair already on the host.
+
+- name: Check if vault-agent.hcl already exists
+  ansible.builtin.stat:
+    path: /etc/vault-agent/vault-agent.hcl
+  register: agent_config
+
+- name: Create vault-agent directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  loop:
+    - /etc/vault-agent
+    - /opt/vault-agent
+
+- name: Check if vault binary exists
+  ansible.builtin.stat:
+    path: /usr/local/bin/vault
+  register: vault_bin
+
+- name: Install Vault Agent binary
+  when: not vault_bin.stat.exists
+  block:
+    - name: Download Vault
+      ansible.builtin.get_url:
+        url: "https://releases.hashicorp.com/vault/{{ vault_agent_version }}/vault_{{ vault_agent_version }}_linux_amd64.zip"
+        dest: /tmp/vault.zip
+        mode: '0644'
+
+    - name: Unpack Vault (via python zipfile)
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - |
+            import zipfile, os, stat
+            with zipfile.ZipFile('/tmp/vault.zip') as z:
+                z.extract('vault', '/usr/local/bin')
+            os.chmod('/usr/local/bin/vault', 0o755)
+      args:
+        creates: /usr/local/bin/vault
+
+    - name: Cleanup
+      ansible.builtin.file:
+        path: /tmp/vault.zip
+        state: absent
+
+- name: Copy Vault CA cert to host
+  ansible.builtin.copy:
+    src: "{{ vault_agent_ca_cert_src }}"
+    dest: /etc/vault-agent/ca.crt
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Read host SSH public key
+  ansible.builtin.slurp:
+    src: "{{ vault_agent_host_pubkey }}"
+  register: host_pubkey_raw
+
+- name: Set host pubkey content fact
+  ansible.builtin.set_fact:
+    host_pubkey_content: "{{ host_pubkey_raw.content | b64decode | trim }}"
+
+- name: Generate AppRole role_id on control node
+  ansible.builtin.command:
+    argv:
+      - vault
+      - read
+      - -field=role_id
+      - "auth/approle/role/{{ inventory_hostname }}/role-id"
+  delegate_to: localhost
+  become: false
+  environment:
+    VAULT_ADDR: https://vault.swage:8200
+    VAULT_CACERT: "/home/swage/.vault-ca.crt"
+  register: role_id_out
+  changed_when: false
+  when: not agent_config.stat.exists
+
+- name: Generate secret_id on control node
+  ansible.builtin.command:
+    argv:
+      - vault
+      - write
+      - -force
+      - -field=secret_id
+      - "auth/approle/role/{{ inventory_hostname }}/secret-id"
+  delegate_to: localhost
+  become: false
+  environment:
+    VAULT_ADDR: https://vault.swage:8200
+    VAULT_CACERT: "/home/swage/.vault-ca.crt"
+  register: secret_id_out
+  changed_when: false
+  no_log: true
+  when: not agent_config.stat.exists
+
+- name: Store role_id on host
+  ansible.builtin.copy:
+    content: "{{ role_id_out.stdout }}\n"
+    dest: /etc/vault-agent/role_id
+    owner: root
+    group: root
+    mode: '0600'
+  when: not agent_config.stat.exists
+
+- name: Store secret_id on host
+  ansible.builtin.copy:
+    content: "{{ secret_id_out.stdout }}\n"
+    dest: /etc/vault-agent/secret_id
+    owner: root
+    group: root
+    mode: '0600'
+  when: not agent_config.stat.exists
+  no_log: true
+
+- name: Render vault-agent.hcl
+  ansible.builtin.template:
+    src: vault-agent.hcl.j2
+    dest: /etc/vault-agent/vault-agent.hcl
+    owner: root
+    group: root
+    mode: '0644'
+  notify: Restart vault-agent
+
+- name: Install vault-agent systemd unit
+  ansible.builtin.template:
+    src: vault-agent.service.j2
+    dest: /etc/systemd/system/vault-agent.service
+    owner: root
+    group: root
+    mode: '0644'
+  notify:
+    - Reload systemd
+    - Restart vault-agent
+
+- name: Enable + start vault-agent
+  ansible.builtin.systemd:
+    name: vault-agent
+    enabled: true
+    state: started
+    daemon_reload: true
