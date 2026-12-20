@@ -1,0 +1,160 @@
+---
+# Deploy Vault PKI-issued TLS certificates, replacing the bootstrap self-signed CA.
+# Prereqs: vault-pki-bootstrap.sh run + certs staged at .vault-tls-staged/
+#
+# Usage: ./run-ansible.sh --limit=vault --skip-sync
+# Or standalone with proper flags from run-ansible.sh
+
+- name: Vault TLS Certificate Swap (PKI-issued)
+  hosts: vault
+  become: true
+  serial: 1  # Rolling: one node at a time
+  vars:
+    vault_tls_dir: /opt/vault/tls
+    staged_dir: "{{ playbook_dir }}/.vault-tls-staged"
+
+  tasks:
+    # --- Gather staged certs from control node ---
+    - name: Read staged root CA certificate
+      ansible.builtin.slurp:
+        src: "{{ staged_dir }}/root-ca.crt"
+      delegate_to: localhost
+      run_once: true
+      register: staged_root_ca
+
+    - name: Read staged leaf certificate
+      ansible.builtin.slurp:
+        src: "{{ staged_dir }}/leaf.crt"
+      delegate_to: localhost
+      run_once: true
+      register: staged_leaf
+
+    - name: Read staged intermediate certificate
+      ansible.builtin.slurp:
+        src: "{{ staged_dir }}/intermediate.crt"
+      delegate_to: localhost
+      run_once: true
+      register: staged_intermediate
+
+    - name: Read staged private key
+      ansible.builtin.slurp:
+        src: "{{ staged_dir }}/vault.key"
+      delegate_to: localhost
+      run_once: true
+      register: staged_key
+      no_log: true
+
+    # --- Deploy to each node ---
+    - name: Ensure TLS directory exists with correct ownership
+      ansible.builtin.file:
+        path: "{{ vault_tls_dir }}"
+        state: directory
+        owner: vault
+        group: vault
+        mode: "0750"
+
+    - name: Deploy root CA as ca.crt (replaces bootstrap CA for raft peer TLS)
+      ansible.builtin.copy:
+        content: "{{ staged_root_ca.content | b64decode }}"
+        dest: "{{ vault_tls_dir }}/ca.crt"
+        owner: vault
+        group: vault
+        mode: "0644"
+      notify: Restart vault
+
+    - name: Deploy fullchain (leaf + intermediate) as vault.crt
+      ansible.builtin.copy:
+        content: |
+          {{ staged_leaf.content | b64decode }}
+          {{ staged_intermediate.content | b64decode }}
+        dest: "{{ vault_tls_dir }}/vault.crt"
+        owner: vault
+        group: vault
+        mode: "0644"
+      notify: Restart vault
+
+    - name: Deploy private key as vault.key
+      ansible.builtin.copy:
+        content: "{{ staged_key.content | b64decode }}"
+        dest: "{{ vault_tls_dir }}/vault.key"
+        owner: vault
+        group: vault
+        mode: "0600"
+      notify: Restart vault
+
+    # --- Post-deploy verification (runs per-node after certs are placed) ---
+    - name: Verify certificate chain on this node
+      ansible.builtin.shell: |
+        set -euo pipefail
+        TMP=$(mktemp)
+        printf '%s' '{{ staged_leaf.content | b64decode }}' > "$TMP"
+        openssl verify \
+          -CAfile {{ vault_tls_dir }}/ca.crt \
+          -untrusted {{ vault_tls_dir }}/vault.crt \
+          "$TMP"
+        rm -f "$TMP"
+      args:
+        executable: /bin/bash
+      register: chain_verify
+      changed_when: false
+
+    - name: Show chain verification result
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }}: {{ chain_verify.stdout | trim }}"
+
+    # --- Restart and health check (only if certs changed) ---
+    - name: Check if any cert tasks reported changes
+      ansible.builtin.set_fact:
+        certs_changed: >-
+          ansible_play_batch | map('extract', hostvars) |
+          selectattr('chain_verify', 'defined') | list | length > 0
+
+    - name: Flush handlers (restart vault if certs changed)
+      ansible.builtin.meta: flush_handlers
+
+    - name: Wait for vault to become healthy after restart
+      ansible.builtin.shell: |
+        for i in $(seq 1 45); do
+          CODE=$(curl -ks --max-time 2 -o /dev/null -w '%{http_code}' https://127.0.0.1:8200/v1/sys/health || echo '000')
+          if [[ "$CODE" == "200" || "$CODE" == "429" ]]; then
+            echo "{{ inventory_hostname }}: Vault healthy (HTTP $CODE) after ${i}s"
+            exit 0
+          fi
+          sleep 1
+        done
+        echo "{{ inventory_hostname }}: ERROR - Vault not healthy within 45s"
+        exit 1
+      args:
+        executable: /bin/bash
+      register: health_check
+      retries: 3
+      delay: 5
+
+    - name: Show health check result
+      ansible.builtin.debug:
+        msg: "{{ health_check.stdout | trim }}"
+
+    - name: Gather raft cluster status from this node
+      ansible.builtin.shell: |
+        curl -ks --max-time 5 https://127.0.0.1:8200/v1/sys/health 2>/dev/null | python3 -c "
+        import sys,json
+        d=json.load(sys.stdin)
+        print(f'  leader: {d.get(\"leader_address\",\"unknown\")}')
+        print(f'  sealed: {d.get(\"sealed\",\"unknown\")}')
+        ha=d.get('ha_configuration',{})
+        if ha: print(f'  raft_index: {ha.get(\"raft_index\",\"n/a\")}')
+        " 2>/dev/null || echo "  (parse skipped)"
+      args:
+        executable: /bin/bash
+      register: raft_info
+      changed_when: false
+
+    - name: Show raft status
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }}:\n{{ raft_info.stdout }}"
+
+  handlers:
+    - name: Restart vault
+      ansible.builtin.systemd:
+        name: vault
+        state: restarted
