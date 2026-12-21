@@ -1,0 +1,31 @@
+---
+# ============================================================================
+# Phase 5B: dedicated `hermes` OS user (Hermes identity isolation)
+# ============================================================================
+# Provisions the hermes service account across the fleet.
+# SSH access is certificate-only: sshd trusts the Vault client CA
+# (distributed by the `certificates` role), and Vault signs short-lived
+# user certs with principal=hermes (ssh-client-signer/roles/user).
+# No authorized_keys and no password auth required.
+#
+# Privilege escalation: hermes joins the `sudo` group — password REQUIRED
+# (no NOPASSWD). The password is brokered from the 1Password Ansible vault
+# when needed, matching the existing swage/sudo.ws flow.
+
+- name: Provision hermes user (Linux only)
+  when: ansible_facts['os_family'] in ["Debian", "Archlinux"]
+  block:
+    - name: Ensure hermes group exists
+      ansible.builtin.group:
+        name: "{{ hermes_user_group }}"
+        state: present
+
+    - name: Ensure hermes user exists (locked password — cert-only auth)
+      ansible.builtin.user:
+        name: "{{ hermes_user_name }}"
+        group: "{{ hermes_user_group }}"
+        groups: "{{ hermes_user_groups }}"
+        home: "{{ hermes_user_home }}"
+        shell: "{{ hermes_user_shell }}"
+        password_lock: true
+        state: present

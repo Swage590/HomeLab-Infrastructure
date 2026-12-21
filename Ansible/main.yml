@@ -84,3 +84,19 @@
     - role: vault
       become: true
       tags: vault
+
+# Phase 5B: dedicated hermes OS user — Vault SSH client cert principal=hermes.
+# Play patterns exclude the decommissioned `overflow` VM; Windows client PCs
+# (RTX-Greed / x1-carbon) are outside the `ubuntu` group and skipped.
+
+- hosts: ubuntu:!overflow
+  roles:
+    - role: hermes-user
+      become: true
+      tags: hermes-user
+
+- hosts: rtxserver
+  roles:
+    - role: hermes-user
+      become: true
+      tags: hermes-user
