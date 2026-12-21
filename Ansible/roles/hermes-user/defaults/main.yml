@@ -1,0 +1,11 @@
+---
+# Phase 5B — dedicated hermes OS user (Hermes identity isolation)
+hermes_user_name: hermes
+hermes_user_group: hermes
+hermes_user_home: /home/hermes
+hermes_user_shell: /bin/bash
+# Secondary groups for the hermes user. `sudo` = password-required escalation
+# (standard %sudo ALL=(ALL:ALL) ALL); the password is brokered from the 1Password
+# Ansible vault when needed — NO NOPASSWD drop-in by design (Swage, 2026-12-21).
+hermes_user_groups:
+  - sudo
