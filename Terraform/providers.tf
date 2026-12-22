@@ -1,29 +1,40 @@
+# 1Password provider is retained ONLY for the resource "onepassword_item"."_1pass_vm_entry"
+# in main.tf (it creates/updates the per-VM login items). All *credential* data sources
+# (proxmox_creds / unifi_creds / dead proxmox_ssh_creds) were removed in Phase 5C:
+# Proxmox + UniFi service creds are now brokered through Vault KV (kv/homelab/hermes-*)
+# and injected as TF_VAR_* by Terraform/tf.sh (dual-path: interactive OIDC or Hermes AppRole).
 provider "onepassword" {
 }
 
-data "onepassword_item" "unifi_creds" {
-  vault = "Home Lab"        # name or UUID of the vault
-  title = "Terraform Unifi" # title of the item in 1Password
+# --- Vault-brokered service credentials (set by tf.sh from Vault KV; never committed) ---
+variable "proxmox_api_token" {
+  description = "PVE API token (user@realm!tokenid=secret) for hermes@pve, from kv/homelab/hermes-proxmox"
+  type        = string
+  sensitive   = true
 }
 
-data "onepassword_item" "proxmox_creds" {
-  vault = "Home Lab"          # name or UUID of the vault
-  title = "Terraform Proxmox" # title of the item in 1Password
+variable "unifi_username" {
+  description = "UniFi admin username (hermes), from kv/homelab/hermes-unifi"
+  type        = string
+  sensitive   = true
 }
 
-data "onepassword_item" "proxmox_ssh_creds" {
-  vault = "Home Lab" # name or UUID of the vault
-  title = "Proxmox"  # title of the item in 1Password
+variable "unifi_password" {
+  description = "UniFi admin password (hermes), from kv/homelab/hermes-unifi"
+  type        = string
+  sensitive   = true
 }
 
-locals {
-  proxmox_token_id = [for s in data.onepassword_item.proxmox_creds.section : [for f in s.field : f.value if f.label == "Token ID"]][0][0]
-  proxmox_secret   = [for s in data.onepassword_item.proxmox_creds.section : [for f in s.field : f.value if f.label == "Secret"]][0][0]
+variable "unifi_api_url" {
+  description = "UniFi controller base URL, from kv/homelab/hermes-unifi endpoint"
+  type        = string
 }
 
 provider "proxmox" {
+  # Endpoint is stable and non-secret; the bpg provider appends /api2/json itself,
+  # so this stays the bare base URL (NOT the KV's .../api2/json API path).
   endpoint  = "https://knight.swage:8006/"
-  api_token = "${local.proxmox_token_id}=${local.proxmox_secret}"
+  api_token = var.proxmox_api_token
   insecure  = true
 
   # SSH is only used for snippet (cloud-init user-data) uploads; VM ops use the API.
@@ -36,9 +47,9 @@ provider "proxmox" {
 }
 
 provider "unifi" {
-  username = data.onepassword_item.unifi_creds.username
-  password = data.onepassword_item.unifi_creds.password
-  api_url  = data.onepassword_item.unifi_creds.url
+  username = var.unifi_username
+  password = var.unifi_password
+  api_url  = var.unifi_api_url
 
   allow_insecure = true
 }
