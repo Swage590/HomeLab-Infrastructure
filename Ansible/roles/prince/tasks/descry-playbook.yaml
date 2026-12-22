@@ -1,8 +1,8 @@
 - name: Launch Descry Installer/Update Script
   ansible.builtin.script: ./descry.sh
   args:
-    chdir: "/home/{{ ansible_facts['user_id'] }}/"
-    creates: "/home/{{ ansible_facts['user_id'] }}/descry.tech"
+    chdir: "/opt/"
+    creates: "/opt/descry.tech"
 
 - name: Run my local container with Watchtower disabled
   become: true

@@ -1,12 +1,12 @@
 - name: Ensure PostgreSQL project directory exists
   ansible.builtin.file:
-    path: "/home/{{ ansible_facts['user_id'] }}/PostgreSQL/"
+    path: "/opt/PostgreSQL/"
     state: directory
     mode: "0755"
 
 - name: Ensure PostgreSQL data directory exists
   ansible.builtin.file:
-    path: "/home/{{ ansible_facts['user_id'] }}/PostgreSQL/data"
+    path: "/opt/PostgreSQL/data"
     state: directory
     mode: "0755"
 
@@ -19,7 +19,7 @@
 - name: Copy docker-compose.yaml for PostgreSQL
   ansible.builtin.template:
     src: "files/[PostgreSQL] docker-compose.yaml.j2"
-    dest: "/home/{{ ansible_facts['user_id'] }}/PostgreSQL/docker-compose.yaml"
+    dest: "/opt/PostgreSQL/docker-compose.yaml"
     owner: "{{ ansible_facts['user_id'] }}"
     group: "{{ ansible_facts['user_id'] }}"
     mode: "0600"
@@ -27,7 +27,7 @@
 
 - name: Ensure PostgreSQL Docker Compose project is running
   community.docker.docker_compose_v2:
-    project_src: "/home/{{ ansible_facts['user_id'] }}/PostgreSQL/"
+    project_src: "/opt/PostgreSQL/"
     state: present
     pull: always
 
