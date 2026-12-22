@@ -1,19 +1,19 @@
 - name: Ensure MariaDB project directory exists
   ansible.builtin.file:
-    path: "/home/{{ ansible_facts['user_id'] }}/MariaDB/"
+    path: "/opt/MariaDB/"
     state: directory
     mode: "0755"
 
 - name: Ensure MariaDB data directory exists
   ansible.builtin.file:
-    path: "/home/{{ ansible_facts['user_id'] }}/MariaDB/data"
+    path: "/opt/MariaDB/data"
     state: directory
     mode: "0755"
 
 - name: Copy docker-compose.yaml for MariaDB
   ansible.builtin.template:
     src: "files/[MariaDB] docker-compose.yaml.j2"
-    dest: "/home/{{ ansible_facts['user_id'] }}/MariaDB/docker-compose.yaml"
+    dest: "/opt/MariaDB/docker-compose.yaml"
     owner: "{{ ansible_facts['user_id'] }}"
     group: "{{ ansible_facts['user_id'] }}"
     mode: "0644"
@@ -21,7 +21,7 @@
 
 - name: Ensure MariaDB Docker Compose project is running
   community.docker.docker_compose_v2:
-    project_src: "/home/{{ ansible_facts['user_id'] }}/MariaDB/"
+    project_src: "/opt/MariaDB/"
     state: present
     pull: always
 

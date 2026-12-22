@@ -60,6 +60,7 @@
     # - role: obsidian
     #   tags: obsidian
     - role: n8n
+      become: true
       tags: n8n
 
 - hosts: tavern
@@ -77,6 +78,7 @@
 - hosts: rtxserver
   roles:
     - role: rtxserver
+      become: true
       tags: rtxserver
 
 - hosts: vault

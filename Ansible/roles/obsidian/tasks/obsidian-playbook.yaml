@@ -1,12 +1,12 @@
 - name: Ensure obsidian project directory exists
   ansible.builtin.file:
-    path: "/home/{{ ansible_facts['user_id'] }}/obsidian/"
+    path: "/opt/obsidian/"
     state: directory
     mode: "0755"
 
 - name: Ensure .obsidian config directory exists
   ansible.builtin.file:
-    path: "/home/{{ ansible_facts['user_id'] }}/obsidian/config/Obsidian Vault/.obsidian"
+    path: "/opt/obsidian/config/Obsidian Vault/.obsidian"
     state: directory
     mode: "0755"
     owner: "{{ ansible_facts['user_id'] }}"
@@ -14,7 +14,7 @@
 
 - name: Create community-plugins.json file
   ansible.builtin.copy:
-    dest: "/home/{{ ansible_facts['user_id'] }}/obsidian/config/Obsidian Vault/.obsidian/community-plugins.json"
+    dest: "/opt/obsidian/config/Obsidian Vault/.obsidian/community-plugins.json"
     content: |
       [
         "obsidian-livesync"
@@ -25,7 +25,7 @@
 
 - name: Create app.json to bypass trust prompt (Restricted Mode off)
   ansible.builtin.copy:
-    dest: "/home/{{ ansible_facts['user_id'] }}/obsidian/config/Obsidian Vault/.obsidian/app.json"
+    dest: "/opt/obsidian/config/Obsidian Vault/.obsidian/app.json"
     content: |
       {
         "unsafeMode": true,
@@ -37,7 +37,7 @@
 
 - name: Ensure global obsidian config directory exists
   ansible.builtin.file:
-    path: "/home/{{ ansible_facts['user_id'] }}/obsidian/config/.config/obsidian"
+    path: "/opt/obsidian/config/.config/obsidian"
     state: directory
     mode: "0755"
     owner: "{{ ansible_facts['user_id'] }}"
@@ -45,7 +45,7 @@
 
 - name: Create global obsidian.json to bypass quickstart
   ansible.builtin.copy:
-    dest: "/home/{{ ansible_facts['user_id'] }}/obsidian/config/.config/obsidian/obsidian.json"
+    dest: "/opt/obsidian/config/.config/obsidian/obsidian.json"
     content: |
       {
         "vaults": {
@@ -63,7 +63,7 @@
 - name: Copy docker-compose.yaml for obsidian
   ansible.builtin.template:
     src: "files/[obsidian] docker-compose.yaml.j2"
-    dest: "/home/{{ ansible_facts['user_id'] }}/obsidian/docker-compose.yaml"
+    dest: "/opt/obsidian/docker-compose.yaml"
     owner: "{{ ansible_facts['user_id'] }}"
     group: "{{ ansible_facts['user_id'] }}"
     mode: "0644"
@@ -71,7 +71,7 @@
 
 - name: Ensure obsidian-livesync plugin directory exists
   ansible.builtin.file:
-    path: "/home/{{ ansible_facts['user_id'] }}/obsidian/config/Obsidian Vault/.obsidian/plugins/obsidian-livesync"
+    path: "/opt/obsidian/config/Obsidian Vault/.obsidian/plugins/obsidian-livesync"
     state: directory
     mode: "0755"
     owner: "{{ ansible_facts['user_id'] }}"
@@ -88,7 +88,7 @@
 - name: Download obsidian-livesync main.js
   ansible.builtin.get_url:
     url: "https://github.com/vrtmrz/obsidian-livesync/releases/download/{{ livesync_release.json.tag_name }}/main.js"
-    dest: "/home/{{ ansible_facts['user_id'] }}/obsidian/config/Obsidian Vault/.obsidian/plugins/obsidian-livesync/main.js"
+    dest: "/opt/obsidian/config/Obsidian Vault/.obsidian/plugins/obsidian-livesync/main.js"
     owner: "{{ ansible_facts['user_id'] }}"
     group: "{{ ansible_facts['user_id'] }}"
     mode: "0644"
@@ -96,7 +96,7 @@
 - name: Download obsidian-livesync manifest.json
   ansible.builtin.get_url:
     url: "https://github.com/vrtmrz/obsidian-livesync/releases/download/{{ livesync_release.json.tag_name }}/manifest.json"
-    dest: "/home/{{ ansible_facts['user_id'] }}/obsidian/config/Obsidian Vault/.obsidian/plugins/obsidian-livesync/manifest.json"
+    dest: "/opt/obsidian/config/Obsidian Vault/.obsidian/plugins/obsidian-livesync/manifest.json"
     owner: "{{ ansible_facts['user_id'] }}"
     group: "{{ ansible_facts['user_id'] }}"
     mode: "0644"
@@ -104,7 +104,7 @@
 - name: Download obsidian-livesync styles.css
   ansible.builtin.get_url:
     url: "https://github.com/vrtmrz/obsidian-livesync/releases/download/{{ livesync_release.json.tag_name }}/styles.css"
-    dest: "/home/{{ ansible_facts['user_id'] }}/obsidian/config/Obsidian Vault/.obsidian/plugins/obsidian-livesync/styles.css"
+    dest: "/opt/obsidian/config/Obsidian Vault/.obsidian/plugins/obsidian-livesync/styles.css"
     owner: "{{ ansible_facts['user_id'] }}"
     group: "{{ ansible_facts['user_id'] }}"
     mode: "0644"
@@ -113,13 +113,13 @@
 - name: Copy vaulted obsidian-livesync data.json
   ansible.builtin.copy:
     src: "files/obsidian-livesync-data.json"
-    dest: "/home/{{ ansible_facts['user_id'] }}/obsidian/config/Obsidian Vault/.obsidian/plugins/obsidian-livesync/data.json"
+    dest: "/opt/obsidian/config/Obsidian Vault/.obsidian/plugins/obsidian-livesync/data.json"
     owner: "{{ ansible_facts['user_id'] }}"
     group: "{{ ansible_facts['user_id'] }}"
     mode: "0644"
 
 - name: Ensure obsidian Docker Compose project is running
   community.docker.docker_compose_v2:
-    project_src: "/home/{{ ansible_facts['user_id'] }}/obsidian/"
+    project_src: "/opt/obsidian/"
     state: present
     pull: always
