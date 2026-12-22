@@ -1,17 +1,18 @@
 ---
-# ============================================================================
-# Phase 5B: dedicated `hermes` OS user (Hermes identity isolation)
-# ============================================================================
-# Provisions the hermes service account across the fleet.
-# SSH access is certificate-only: sshd trusts the Vault client CA
-# (distributed by the `certificates` role), and Vault signs short-lived
-# user certs with principal=hermes (ssh-client-signer/roles/user).
-# No authorized_keys and no password auth required.
+# Provision the dedicated `hermes` service/admin user across the fleet.
 #
-# Privilege escalation: hermes joins the `sudo` group — password REQUIRED
-# (no NOPASSWD). The password is brokered from the 1Password Ansible vault
-# when needed, matching the existing swage/sudo.ws flow.
-
+# Identity-isolation goal (Phase 5B): Hermes automation gets its own Linux
+# account + Vault-signed SSH cert (principal=hermes) instead of riding on
+# swage's shared account/key.
+#
+# Privilege escalation (Phase 5C, 2026-12-22): hermes joins the `sudo` group
+# AND gets a NOPASSWD drop-in (/etc/sudoers.d/hermes) so Hermes automation can
+# sudo without a password (hermes password stays locked). swage remains
+# password-required via sudo.ws; the 1P-brokered become password is no longer
+# used for hermes.
+#
+# Idempotent + safe: no destructive ops, no package installs, no service
+# restarts. Skips non-Linux hosts (Windows clients) via the `when` guard.
 - name: Provision hermes user (Linux only)
   when: ansible_facts['os_family'] in ["Debian", "Archlinux"]
   block:
@@ -29,3 +30,17 @@
         shell: "{{ hermes_user_shell }}"
         password_lock: true
         state: present
+
+    # Phase 5C: NOPASSWD sudo for Hermes automation (visudo-validated).
+    # Only hermes gets this drop-in; swage stays password-required. hermes's
+    # password stays locked, so this is the sole non-interactive sudo path.
+    # The drop-in is parsed after the %sudo group rule (via @includedir at the
+    # end of /etc/sudoers), so NOPASSWD wins for hermes.
+    - name: Ensure hermes NOPASSWD sudoers drop-in
+      ansible.builtin.copy:
+        dest: "/etc/sudoers.d/{{ hermes_user_name }}"
+        content: "{{ hermes_user_name }} ALL=(ALL) NOPASSWD: ALL\n"
+        owner: root
+        group: root
+        mode: '0440'
+        validate: 'visudo -cf %s'
