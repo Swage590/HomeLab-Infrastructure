@@ -1,0 +1,47 @@
+[Unit]
+Description=llama.cpp Worker - Qwen4-35B-A3B (RTX 5070 Ti 16GB + 64GB DDR5)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory={{ llama_worker_bin_dir }}
+Environment="LD_LIBRARY_PATH={{ llama_worker_bin_dir }}"
+ExecStart={{ llama_worker_bin_dir }}/llama-server \
+  --model {{ llama_worker_model_path }} \
+  --mmproj {{ llama_worker_mmproj_path }} \
+  --no-mmproj-offload \
+  --alias {{ llama_worker_model_alias }} \
+  --host {{ llama_worker_host }} \
+  --port {{ llama_worker_port }} \
+  --ctx-size {{ llama_worker_ctx_size }} \
+  --parallel {{ llama_worker_parallel }} \
+  -b 2048 \
+  -ub 512 \
+  --flash-attn on \
+  --cache-type-k q8_0 \
+  --cache-type-v q8_0 \
+  --load-mode mmap \
+  -ot per_layer_token_embd=CPU \
+  --fit off \
+  -ngl 99 \
+  -ncmoe {{ llama_worker_ncmoe }} \
+  --moe-cache-mib {{ llama_worker_moe_cache_mib }} \
+  --spec-type draft-mtp \
+  --no-reasoning-preserve \
+  --temp 0.6 \
+  --top-p 0.95 \
+  --top-k 20 \
+  --min-p 0.05 \
+  --presence-penalty 0.2 \
+  --repeat-last-n 256 \
+  --reasoning-budget 8192 \
+  --reasoning-budget-message "[Thinking budget reached — concluding now.]" \
+  --n-predict 12288
+Restart=on-failure
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

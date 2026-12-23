@@ -1,0 +1,6 @@
+[Unit]
+Description=Check RTX-Greed GPU availability for Hermes llama-server worker
+
+[Service]
+Type=oneshot
+ExecStart={{ llama_worker_dir }}/llama-worker-guard.sh
