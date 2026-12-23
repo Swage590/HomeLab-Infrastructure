@@ -6,5 +6,5 @@
   tasks:
     - name: Ensure private key is deleted
       ansible.builtin.file:
-        path: /home/swage/private_key
+        path: "{{ lookup('env', 'HOME') }}/private_key"
         state: absent
