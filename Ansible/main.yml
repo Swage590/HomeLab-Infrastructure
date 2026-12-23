@@ -80,6 +80,15 @@
     - role: rtxserver
       become: true
       tags: rtxserver
+    - role: hermes
+      become: true
+      tags: hermes
+
+- hosts: RTX-Greed
+  roles:
+    - role: llama-worker
+      become: true
+      tags: llama-worker
 
 - hosts: vault
   roles:

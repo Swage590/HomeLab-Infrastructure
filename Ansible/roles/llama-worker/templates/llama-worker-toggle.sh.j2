@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Manual pause/resume/status toggle for RTX-Greed llama-server worker.
+# Bind to an Omarchy/Hyprland keybind or run directly from terminal.
+set -euo pipefail
+
+SERVICE="llama-server.service"
+PAUSE_FILE="$HOME/.cache/llama-worker.paused"
+FREE_SINCE_FILE="$HOME/.cache/llama-worker.free_since"
+
+cmd="${1:-toggle}"
+case "$cmd" in
+  pause)
+    mkdir -p "$HOME/.cache"
+    touch "$PAUSE_FILE"
+    rm -f "$FREE_SINCE_FILE"
+    systemctl --user stop "$SERVICE" || true
+    echo "llama-worker: PAUSED (RTX-Greed removed from llm.swage pool)"
+    ;;
+  resume)
+    rm -f "$PAUSE_FILE"
+    systemctl --user start "$SERVICE"
+    echo "llama-worker: RESUMED (RTX-Greed rejoining llm.swage pool)"
+    ;;
+  toggle)
+    if [ -f "$PAUSE_FILE" ] || ! systemctl --user is-active --quiet "$SERVICE"; then
+      exec "$0" resume
+    else
+      exec "$0" pause
+    fi
+    ;;
+  status)
+    echo "service: $(systemctl --user is-active "$SERVICE" 2>/dev/null || true)"
+    echo "paused:  $([ -f "$PAUSE_FILE" ] && echo yes || echo no)"
+    curl -sf --max-time 2 "http://127.0.0.1:{{ llama_worker_port }}/health" && echo "" || echo "health: down"
+    ;;
+  *)
+    echo "Usage: llama-worker-toggle [pause|resume|toggle|status]" >&2
+    exit 2
+    ;;
+esac

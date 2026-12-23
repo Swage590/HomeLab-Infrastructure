@@ -1,0 +1,5 @@
+---
+- name: Reload llama-worker systemd
+  ansible.builtin.command:
+    argv: "{{ _lw_runuser_prefix + ['systemctl', '--user', 'daemon-reload'] }}"
+  changed_when: true

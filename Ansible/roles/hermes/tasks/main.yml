@@ -1,0 +1,239 @@
+---
+# Configure Hermes Kanban orchestration (Gemini 4 Neon orchestrator + pooled
+# local-worker + Traefik-reachable llama-server + dynamic obsidian-kanban-bridge)
+# on rtxserver.
+#
+# Idempotent and safe under --check --diff:
+# - Never overwrites ~/.hermes/.env or full root ~/.hermes/config.yaml.
+# - Surgically merges only the declarative kanban/profile keys via helper script.
+# - Uses `runuser -u` under root `become: true` to avoid Ansible's unprivileged
+#   `become_user` ACL requirement when connecting as the `hermes` Ansible user.
+
+- name: Resolve hermes owner UID for systemd --user bus
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ hermes_owner }}"
+
+- name: Set owner UID and user-bus env facts
+  ansible.builtin.set_fact:
+    _hermes_uid: "{{ ansible_facts.getent_passwd[hermes_owner][1] }}"
+    _hermes_runuser_prefix:
+      - runuser
+      - -u
+      - "{{ hermes_owner }}"
+      - --
+      - env
+      - "HOME=/home/{{ hermes_owner }}"
+      - "HERMES_HOME={{ hermes_home }}"
+      - "XDG_RUNTIME_DIR=/run/user/{{ ansible_facts.getent_passwd[hermes_owner][1] }}"
+      - "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{{ ansible_facts.getent_passwd[hermes_owner][1] }}/bus"
+
+- name: Ensure helper script directory exists
+  ansible.builtin.file:
+    path: "{{ hermes_homelab_dir }}/ansible-helpers"
+    state: directory
+    owner: "{{ hermes_owner }}"
+    group: "{{ hermes_owner }}"
+    mode: "0755"
+
+- name: Deploy idempotent Hermes config.yaml merge helper
+  ansible.builtin.copy:
+    src: patch_hermes_config.py
+    dest: "{{ hermes_homelab_dir }}/ansible-helpers/patch_hermes_config.py"
+    owner: "{{ hermes_owner }}"
+    group: "{{ hermes_owner }}"
+    mode: "0755"
+
+- name: Check whether patch helper script already exists on target
+  ansible.builtin.stat:
+    path: "{{ hermes_homelab_dir }}/ansible-helpers/patch_hermes_config.py"
+  register: _patch_helper_stat
+
+- name: Check whether kanban-orchestrator and local-worker profiles exist
+  ansible.builtin.stat:
+    path: "{{ hermes_home }}/profiles/{{ item }}/config.yaml"
+  loop:
+    - "{{ hermes_orchestrator_profile }}"
+    - "{{ hermes_worker_profile }}"
+  register: _hermes_profile_stats
+
+- name: Bootstrap missing Hermes Kanban profiles via `hermes profile create --clone`
+  ansible.builtin.command:
+    argv: "{{ _hermes_runuser_prefix + [hermes_bin, 'profile', 'create', item.item, '--clone', '--no-alias', '--description', (hermes_orchestrator_description if item.item == hermes_orchestrator_profile else hermes_worker_description)] }}"
+  loop: "{{ _hermes_profile_stats.results }}"
+  when: not item.stat.exists
+  changed_when: true
+
+- name: Ensure profile descriptions match Ansible inventory
+  ansible.builtin.command:
+    argv: "{{ _hermes_runuser_prefix + [hermes_bin, 'profile', 'describe', item.name, '--text', item.desc] }}"
+  loop:
+    - name: "{{ hermes_orchestrator_profile }}"
+      desc: "{{ hermes_orchestrator_description }}"
+    - name: "{{ hermes_worker_profile }}"
+      desc: "{{ hermes_worker_description }}"
+  when: not ansible_check_mode
+  changed_when: false
+
+- name: Patch root ~/.hermes/config.yaml kanban orchestration keys
+  vars:
+    _root_patch:
+      kanban:
+        dispatch_in_gateway: true
+        dispatch_interval_seconds: "{{ hermes_kanban_dispatch_interval_seconds | int }}"
+        auto_decompose: false
+        auto_promote_children: true
+        auto_subscribe_on_create: false
+        orchestrator_profile: "{{ hermes_orchestrator_profile }}"
+        default_assignee: "{{ hermes_orchestrator_profile }}"
+        review_dispatch: false
+        max_in_progress: "{{ hermes_kanban_max_in_progress | int }}"
+        failure_limit: "{{ hermes_kanban_failure_limit | int }}"
+    _helper_script: "{{ (hermes_homelab_dir ~ '/ansible-helpers/patch_hermes_config.py') if _patch_helper_stat.stat.exists else (role_path ~ '/files/patch_hermes_config.py') }}"
+  ansible.builtin.command:
+    argv: "{{ _hermes_runuser_prefix + ['/usr/bin/python3', _helper_script, '--config', hermes_home ~ '/config.yaml', '--patch-json', (_root_patch | to_json)] + (['--check'] if ansible_check_mode else []) }}"
+  check_mode: false
+  register: _root_cfg_patch
+  changed_when: "'CHANGED' in _root_cfg_patch.stdout"
+  notify: Restart hermes-gateway
+
+- name: Patch kanban-orchestrator profile config.yaml (Gemini 4 Neon + local aux)
+  vars:
+    _local_aux:
+      provider: custom
+      base_url: "{{ hermes_llm_pool_url }}"
+      model: "{{ hermes_local_llama_model_alias }}"
+      max_concurrency: 1
+      extra_body:
+        chat_template_kwargs:
+          enable_thinking: false
+    _orch_patch:
+      model:
+        default: "{{ hermes_orchestrator_model }}"
+        provider: "{{ hermes_orchestrator_provider }}"
+        base_url: "{{ hermes_orchestrator_base_url }}"
+      agent:
+        reasoning_effort: "{{ hermes_orchestrator_reasoning_effort }}"
+        reasoning_overrides:
+          gemini-4-neon: "{{ hermes_orchestrator_reasoning_effort }}"
+        max_turns: "{{ hermes_orchestrator_max_turns | int }}"
+        clarify_timeout: 0
+      auxiliary:
+        compression: "{{ _local_aux }}"
+        title_generation: "{{ _local_aux }}"
+        session_search: "{{ _local_aux }}"
+        web_extract: "{{ _local_aux }}"
+        vision: "{{ _local_aux }}"
+        background_review: "{{ _local_aux }}"
+      platform_toolsets:
+        cli: "{{ hermes_orchestrator_toolsets }}"
+      platforms:
+        api_server:
+          enabled: false
+        homeassistant:
+          enabled: false
+      webapp:
+        enabled: false
+      hooks: {}
+    _helper_script: "{{ (hermes_homelab_dir ~ '/ansible-helpers/patch_hermes_config.py') if _patch_helper_stat.stat.exists else (role_path ~ '/files/patch_hermes_config.py') }}"
+  ansible.builtin.command:
+    argv: "{{ _hermes_runuser_prefix + ['/usr/bin/python3', _helper_script, '--config', hermes_home ~ '/profiles/' ~ hermes_orchestrator_profile ~ '/config.yaml', '--patch-json', (_orch_patch | to_json)] + (['--check'] if ansible_check_mode else []) }}"
+  when: not (ansible_check_mode and not _hermes_profile_stats.results[0].stat.exists)
+  check_mode: false
+  register: _orch_cfg_patch
+  changed_when: "'CHANGED' in _orch_cfg_patch.stdout"
+
+- name: Patch local-worker profile config.yaml (Traefik http://llm.swage/v1 pool)
+  vars:
+    _worker_aux:
+      provider: main
+      model: "{{ hermes_local_llama_model_alias }}"
+      max_concurrency: 1
+      extra_body:
+        chat_template_kwargs:
+          enable_thinking: false
+    _worker_patch:
+      model:
+        default: "{{ hermes_local_llama_model_alias }}"
+        provider: custom
+        base_url: "{{ hermes_llm_pool_url }}"
+      agent:
+        reasoning_effort: high
+        reasoning_overrides:
+          qwen4-35b-a3b: high
+        max_turns: "{{ hermes_worker_max_turns | int }}"
+        clarify_timeout: 0
+      auxiliary:
+        compression: "{{ _worker_aux }}"
+        title_generation: "{{ _worker_aux }}"
+        session_search: "{{ _worker_aux }}"
+        web_extract: "{{ _worker_aux }}"
+        vision: "{{ _worker_aux }}"
+        background_review: "{{ _worker_aux }}"
+      platforms:
+        api_server:
+          enabled: false
+        homeassistant:
+          enabled: false
+      webapp:
+        enabled: false
+      hooks: {}
+    _helper_script: "{{ (hermes_homelab_dir ~ '/ansible-helpers/patch_hermes_config.py') if _patch_helper_stat.stat.exists else (role_path ~ '/files/patch_hermes_config.py') }}"
+  ansible.builtin.command:
+    argv: "{{ _hermes_runuser_prefix + ['/usr/bin/python3', _helper_script, '--config', hermes_home ~ '/profiles/' ~ hermes_worker_profile ~ '/config.yaml', '--patch-json', (_worker_patch | to_json)] + (['--check'] if ansible_check_mode else []) }}"
+  when: not (ansible_check_mode and not _hermes_profile_stats.results[1].stat.exists)
+  check_mode: false
+  register: _worker_cfg_patch
+  changed_when: "'CHANGED' in _worker_cfg_patch.stdout"
+
+- name: Template SOUL.md for kanban-orchestrator and local-worker
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ hermes_home }}/profiles/{{ item.profile }}/SOUL.md"
+    owner: "{{ hermes_owner }}"
+    group: "{{ hermes_owner }}"
+    mode: "0600"
+  loop:
+    - src: kanban-orchestrator-SOUL.md.j2
+      profile: "{{ hermes_orchestrator_profile }}"
+      exists: "{{ _hermes_profile_stats.results[0].stat.exists }}"
+    - src: local-worker-SOUL.md.j2
+      profile: "{{ hermes_worker_profile }}"
+      exists: "{{ _hermes_profile_stats.results[1].stat.exists }}"
+  when: not (ansible_check_mode and not item.exists)
+
+- name: Template llama-server.service (LAN-reachable for Traefik llm.swage pool)
+  ansible.builtin.template:
+    src: llama-server.service.j2
+    dest: "/home/{{ hermes_owner }}/.config/systemd/user/llama-server.service"
+    owner: "{{ hermes_owner }}"
+    group: "{{ hermes_owner }}"
+    mode: "0644"
+  notify: Restart llama-server
+
+- name: Template obsidian-kanban-bridge/bridge.py (orchestrator routing + dynamic pool scaling)
+  ansible.builtin.template:
+    src: obsidian-kanban-bridge.py.j2
+    dest: "{{ hermes_homelab_dir }}/obsidian-kanban-bridge/bridge.py"
+    owner: "{{ hermes_owner }}"
+    group: "{{ hermes_owner }}"
+    mode: "0755"
+  notify: Restart obsidian-kanban-bridge
+
+- name: Check UFW status before touching firewall rules
+  ansible.builtin.command: ufw status
+  register: _ufw_status
+  changed_when: false
+  failed_when: false
+
+- name: Allow k3s cluster & LAN access to rtxserver llama-server if UFW is active
+  community.general.ufw:
+    rule: allow
+    port: "{{ hermes_local_llama_port | string }}"
+    proto: tcp
+    from_ip: "{{ item }}"
+    comment: "llama-server for Traefik llm.swage pool"
+  loop:
+    - 10.59.20.0/24
+    - 10.42.0.0/16
+  when: "'Status: active' in (_ufw_status.stdout | default(''))"

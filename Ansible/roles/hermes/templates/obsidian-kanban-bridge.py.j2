@@ -1,0 +1,1154 @@
+#!/usr/bin/env python3
+"""Two-way bridge between /mnt/obsidian/Hermes Queue/ and Hermes native Kanban.
+
+Managed by Ansible (HomeLab-Infrastructure/Ansible/roles/hermes).
+
+- Outbound (Obsidian -> Kanban):
+  Watches Markdown notes in /mnt/obsidian/Hermes Queue/ with YAML frontmatter
+  `status: ready` (or `status: deferred`) after a short settle debounce so
+  `ob sync --continuous` never triggers mid-keystroke.
+  * Defaults new notes to `kanban-orchestrator` (Gemini 4 Neon) so every project
+    starts with a clarification pass before fanning out to `local-worker` DAGs.
+    Notes explicitly setting `model: local` or `assignee: local-worker` target
+    local execution directly (and defer only while local slots are saturated).
+  * If `kanban_id` is empty: creates a Hermes Kanban card via `hermes kanban create`,
+    stamps `kanban_id` + `status: queued` into the note.
+  * If `kanban_id` exists and the card is in review/blocked/todo/scheduled: posts any
+    text under `## Reply` as a Kanban comment and unblocks/reopens/promotes the card.
+
+- Inbound (Kanban -> Obsidian):
+  Monitors ~/.hermes/kanban.db (read-only) for status/result updates on linked cards,
+  updates frontmatter `status:` (`queued`/`running`/`review`/`blocked`/`done`), writes
+  a clean `## Hermes Result` section back into the note, and triggers Home Assistant
+  notifications via ~/.hermes/agent-hooks/hermes-ha-notify.sh on terminal transitions.
+  Root cards parked in `todo` via `kanban_block(kind="dependency")` display as
+  `running` (with subtask completion progress) and never trigger false HA alerts.
+
+- Dynamic Multi-Host Pool Scaling & Triage Routing:
+  * Probes `RTX_GREED_HEALTH_URL` (debounced 2 ticks) and atomically updates
+    `kanban.max_in_progress_per_profile` in `~/.hermes/config.yaml` (1 when only
+    rtxserver is online, 2 when RTX-Greed is healthy) — picked up live by Hermes
+    1.0.8 on the next dispatcher tick with zero gateway restart.
+  * Optionally promotes Webapp/UI `triage` cards to `ready` assigned to
+    `kanban-orchestrator` so Triage triggers the Clarification Loop everywhere.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import re
+import signal
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+# --- Configuration -----------------------------------------------------------
+
+QUEUE_DIR = Path(os.environ.get("OBSIDIAN_QUEUE_DIR", "/mnt/obsidian/Hermes Queue"))
+HERMES_HOME = Path(os.environ.get("HERMES_HOME", "{{ hermes_home }}"))
+HERMES_BIN = os.environ.get("HERMES_BIN", "{{ hermes_bin }}")
+HERMES_CONFIG_FILE = HERMES_HOME / "config.yaml"
+KANBAN_DB = HERMES_HOME / "kanban.db"
+GATEWAY_STATE_FILE = HERMES_HOME / "gateway_state.json"
+STATE_FILE = HERMES_HOME / "state" / "obsidian-kanban-bridge.json"
+HA_NOTIFY_HOOK = HERMES_HOME / "agent-hooks" / "hermes-ha-notify.sh"
+
+POLL_SECONDS = float(os.environ.get("BRIDGE_POLL_SECONDS", "3"))
+SETTLE_SECONDS = float(os.environ.get("BRIDGE_SETTLE_SECONDS", "3"))
+DEFER_LOCAL_WHEN_BUSY = (
+    os.environ.get("BRIDGE_DEFER_LOCAL", "1").strip().lower()
+    not in {"0", "false", "no", "off"}
+)
+IDLE_COOLDOWN_SECONDS = float(os.environ.get("BRIDGE_IDLE_COOLDOWN_SECONDS", "15"))
+LLAMA_SLOTS_URL = os.environ.get(
+    "BRIDGE_LLAMA_SLOTS_URL", "http://127.0.0.1:{{ hermes_local_llama_port }}/slots"
+).strip()
+
+RTX_GREED_HEALTH_URL = os.environ.get(
+    "BRIDGE_RTX_GREED_HEALTH_URL", "{{ hermes_rtx_greed_health_url }}"
+).strip()
+POOL_PROBE_INTERVAL_SECONDS = float(os.environ.get("BRIDGE_POOL_PROBE_SECONDS", "10"))
+PER_PROFILE_SOLO = int(os.environ.get("BRIDGE_PER_PROFILE_SOLO", "{{ hermes_kanban_per_profile_solo }}"))
+PER_PROFILE_POOLED = int(os.environ.get("BRIDGE_PER_PROFILE_POOLED", "{{ hermes_kanban_per_profile_pooled }}"))
+
+AUTO_PROMOTE_TRIAGE = (
+    os.environ.get(
+        "BRIDGE_AUTO_PROMOTE_TRIAGE",
+        "{{ '1' if hermes_kanban_auto_promote_triage else '0' }}",
+    ).strip().lower()
+    not in {"0", "false", "no", "off"}
+)
+
+DEFAULT_MAX_RUNTIME = "60m"
+DEFAULT_MAX_RETRIES = 1
+DEFAULT_ASSIGNEE = "{{ hermes_orchestrator_profile }}"
+ORCHESTRATOR_PROFILE = "{{ hermes_orchestrator_profile }}"
+LOCAL_WORKER_PROFILE = "{{ hermes_worker_profile }}"
+
+RESULT_START = "<!-- hermes-result:start -->"
+RESULT_END = "<!-- hermes-result:end -->"
+REPLY_HEADING_RE = re.compile(r"(?m)^##\s+Reply\s*$")
+REPLY_PLACEHOLDER = "<!-- Write your follow-up or approval below, then set status: ready -->"
+
+REPO_ALIASES: dict[str, str] = {
+    "homelab": "dir:/home/swage/HomeLab-Infrastructure",
+    "homelab-infrastructure": "dir:/home/swage/HomeLab-Infrastructure",
+    "flux": "dir:/home/swage/Kubernetes-Flux",
+    "kubernetes-flux": "dir:/home/swage/Kubernetes-Flux",
+    "k8s": "dir:/home/swage/Kubernetes-Flux",
+    "hermes": "dir:/home/swage/hermes-homelab",
+    "hermes-homelab": "dir:/home/swage/hermes-homelab",
+    "home": "dir:/home/swage",
+    "default": "dir:/home/swage",
+}
+
+MODEL_ALIASES: dict[str, tuple[str | None, str | None]] = {
+    "orchestrator": (None, None),
+    "local": (None, None),
+    "qwen": (None, None),
+    "qwen4": (None, None),
+    "qwen4-35b-a3b": (None, None),
+    "neon": ("gemini-4-neon", "gemini"),
+    "gemini-pro": ("gemini-4-neon", "gemini"),
+    "gemini-4-neon": ("gemini-4-neon", "gemini"),
+    "hydrogen": ("gemini-4-hydrogen", "gemini"),
+    "gemini": ("gemini-4-hydrogen", "gemini"),
+    "gemini-4-hydrogen": ("gemini-4-hydrogen", "gemini"),
+    "carbon": ("gemini-4-carbon", "gemini"),
+    "gemini-heavy": ("gemini-4-carbon", "gemini"),
+    "gemini-4-carbon": ("gemini-4-carbon", "gemini"),
+    "flash": ("gemini-3.8-flash", "gemini"),
+    "gemini-flash": ("gemini-3.8-flash", "gemini"),
+    "gemini-3.8-flash": ("gemini-3.8-flash", "gemini"),
+}
+
+KANBAN_TO_NOTE_STATUS: dict[str, str] = {
+    "triage": "queued",
+    "todo": "queued",
+    "ready": "queued",
+    "scheduled": "queued",
+    "running": "running",
+    "review": "review",
+    "blocked": "blocked",
+    "done": "done",
+    "archived": "archived",
+}
+
+AUTONOMOUS_FOOTER = """
+
+---
+*Autonomous Kanban Queue Note Rules:*
+- Follow all mandatory safety rules in `.hermes.md` and `homelab-ops` (no unapproved mutating `terraform apply`, real `ansible-playbook`, or `kubectl apply/delete` — open draft PRs or run `--check --diff` / `plan` instead unless explicitly approved in this note).
+- Never block waiting on interactive `clarify` prompts. If you need a design decision or approval before mutating infrastructure, summarize your findings, options, and recommendation clearly, post a `kanban_comment`, and call `kanban_block(kind="needs_input")`.
+"""
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+    stream=sys.stdout,
+)
+log = logging.getLogger("obsidian-kanban-bridge")
+
+_STOP = False
+_DEFER_RUNTIME: dict[str, Any] = {
+    "last_busy_at": 0.0,
+    "logged_reasons": {},
+}
+_POOL_RUNTIME: dict[str, Any] = {
+    "last_probe_at": 0.0,
+    "greed_online": False,
+    "streak_state": None,
+    "streak_count": 0,
+    "last_applied_cap": None,
+}
+
+
+def _handle_signal(signum: int, _frame: Any) -> None:
+    global _STOP
+    log.info("Received signal %s, shutting down cleanly...", signum)
+    _STOP = True
+
+
+# --- Frontmatter & File Helpers ---------------------------------------------
+
+
+def split_frontmatter(text: str) -> tuple[dict[str, Any], str]:
+    norm = text.replace("\r\n", "\n")
+    if not norm.startswith("---\n"):
+        return {}, norm
+    end = norm.find("\n---\n", 4)
+    if end == -1:
+        if norm.endswith("\n---"):
+            end = len(norm) - 4
+            body = ""
+        else:
+            return {}, norm
+    else:
+        body = norm[end + 5 :]
+    raw_yaml = norm[4:end]
+    try:
+        parsed = yaml.safe_load(raw_yaml)
+        if not isinstance(parsed, dict):
+            parsed = {}
+    except Exception as exc:
+        log.warning("YAML parse warning: %s", exc)
+        parsed = {}
+    return parsed, body
+
+
+def render_note(fm: dict[str, Any], body: str) -> str:
+    preferred = [
+        "status",
+        "assignee",
+        "repo",
+        "workspace",
+        "skills",
+        "model",
+        "provider",
+        "priority",
+        "goal",
+        "goal_max_turns",
+        "triage",
+        "max_runtime",
+        "max_retries",
+        "kanban_id",
+        "updated",
+        "tags",
+    ]
+    ordered: dict[str, Any] = {}
+    for k in preferred:
+        if k in fm:
+            ordered[k] = fm[k]
+    for k, v in fm.items():
+        if k not in ordered:
+            ordered[k] = v
+    yaml_str = yaml.safe_dump(
+        ordered, sort_keys=False, allow_unicode=True, default_flow_style=False
+    ).strip()
+    clean_body = body.lstrip("\n")
+    return f"---\n{yaml_str}\n---\n\n{clean_body.rstrip()}\n"
+
+
+def atomic_write(path: Path, content: str, mode: int = 0o664) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(content)
+        os.chmod(tmp_name, mode)
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def is_queue_note(path: Path) -> bool:
+    if not path.is_file() or path.suffix.lower() != ".md":
+        return False
+    name = path.name
+    if name.startswith((".", "_")):
+        return False
+    if name.lower() in {"readme.md", "template.md", "index.md"}:
+        return False
+    return True
+
+
+def extract_title(path: Path, body: str) -> str:
+    for line in body.splitlines():
+        m = re.match(r"^#\s+(.+?)\s*$", line)
+        if m:
+            return m.group(1).strip()
+    return path.stem
+
+
+def strip_managed_sections(body: str) -> str:
+    cleaned = re.sub(
+        re.escape(RESULT_START) + r".*?" + re.escape(RESULT_END),
+        "",
+        body,
+        flags=re.S,
+    )
+    m = REPLY_HEADING_RE.search(cleaned)
+    if m:
+        cleaned = cleaned[: m.start()]
+    return cleaned.strip()
+
+
+def extract_and_consume_reply(body: str) -> tuple[str, str]:
+    matches = list(REPLY_HEADING_RE.finditer(body))
+    if not matches:
+        return "", body
+    last = matches[-1]
+    raw_reply = body[last.end() :]
+    visible = re.sub(r"<!--.*?-->", "", raw_reply, flags=re.S).strip()
+    if not visible:
+        return "", body
+    ts = datetime.now().strftime("%Y-%m-%d %H:%M")
+    archived = (
+        body[: last.start()].rstrip()
+        + f"\n\n### Sent Reply ({ts})\n\n{visible}\n"
+    )
+    return visible, archived
+
+
+def upsert_result_block(
+    body: str,
+    status: str,
+    result_text: str,
+    run_info: str,
+    include_reply_box: bool,
+) -> str:
+    badge_map = {
+        "done": "✅ Done",
+        "review": "👀 Ready for Review",
+        "blocked": "⚠️ Blocked / Needs Input",
+        "running": "⚙️ Running",
+        "queued": "⏳ Queued",
+    }
+    badge = badge_map.get(status, status)
+    ts = datetime.now().strftime("%Y-%m-%d %H:%M")
+
+    parts = [
+        RESULT_START,
+        "---",
+        "",
+        f"## Hermes Result ({badge})",
+        f"*{ts}{(' · ' + run_info) if run_info else ''}*",
+        "",
+        result_text.strip() if result_text.strip() else "*(No output recorded yet.)*",
+        RESULT_END,
+    ]
+    block = "\n".join(parts)
+
+    if RESULT_START in body and RESULT_END in body:
+        new_body = re.sub(
+            re.escape(RESULT_START) + r".*?" + re.escape(RESULT_END),
+            block,
+            body,
+            flags=re.S,
+        )
+    else:
+        m = REPLY_HEADING_RE.search(body)
+        if m:
+            before = body[: m.start()].rstrip()
+            after = body[m.start() :]
+            new_body = f"{before}\n\n{block}\n\n{after}"
+        else:
+            new_body = f"{body.rstrip()}\n\n{block}\n"
+
+    if include_reply_box and not REPLY_HEADING_RE.search(new_body):
+        new_body = new_body.rstrip() + f"\n\n## Reply\n\n{REPLY_PLACEHOLDER}\n"
+    return new_body
+
+
+# --- Dynamic Pool Concurrency & Triage Promotion ----------------------------
+
+
+def _probe_http_health(url: str, timeout: float = 1.5) -> bool:
+    if not url:
+        return False
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as resp:
+            return 200 <= getattr(resp, "status", 200) < 300
+    except Exception:
+        return False
+
+
+def _update_per_profile_cap(target_cap: int) -> None:
+    """Atomically update `kanban.max_in_progress_per_profile` in ~/.hermes/config.yaml.
+
+    Hermes 1.0.8 re-reads this key live on every dispatcher tick (5s) with no restart.
+    """
+    if not HERMES_CONFIG_FILE.exists():
+        return
+    try:
+        cfg = yaml.safe_load(HERMES_CONFIG_FILE.read_text(encoding="utf-8"))
+        if not isinstance(cfg, dict):
+            return
+        kcfg = cfg.setdefault("kanban", {})
+        if not isinstance(kcfg, dict):
+            return
+        current = kcfg.get("max_in_progress_per_profile")
+        if current == target_cap:
+            _POOL_RUNTIME["last_applied_cap"] = target_cap
+            return
+        kcfg["max_in_progress_per_profile"] = target_cap
+        serialized = yaml.safe_dump(
+            cfg, sort_keys=False, allow_unicode=True, default_flow_style=False
+        )
+        atomic_write(HERMES_CONFIG_FILE, serialized, mode=0o600)
+        _POOL_RUNTIME["last_applied_cap"] = target_cap
+        log.info(
+            "Updated kanban.max_in_progress_per_profile: %s -> %s (RTX-Greed online=%s)",
+            current,
+            target_cap,
+            _POOL_RUNTIME["greed_online"],
+        )
+    except Exception as exc:
+        log.warning("Failed updating max_in_progress_per_profile: %s", exc)
+
+
+def sync_pool_concurrency(now: float) -> None:
+    if not RTX_GREED_HEALTH_URL:
+        return
+    if (now - float(_POOL_RUNTIME["last_probe_at"])) < POOL_PROBE_INTERVAL_SECONDS:
+        return
+    _POOL_RUNTIME["last_probe_at"] = now
+
+    healthy = _probe_http_health(RTX_GREED_HEALTH_URL, timeout=1.5)
+    if _POOL_RUNTIME["streak_state"] == healthy:
+        _POOL_RUNTIME["streak_count"] += 1
+    else:
+        _POOL_RUNTIME["streak_state"] = healthy
+        _POOL_RUNTIME["streak_count"] = 1
+
+    # Require 2 consecutive matching probes before toggling to avoid flapping
+    if _POOL_RUNTIME["streak_count"] >= 2 or _POOL_RUNTIME["last_applied_cap"] is None:
+        if _POOL_RUNTIME["greed_online"] != healthy or _POOL_RUNTIME["last_applied_cap"] is None:
+            _POOL_RUNTIME["greed_online"] = healthy
+            desired = PER_PROFILE_POOLED if healthy else PER_PROFILE_SOLO
+            _update_per_profile_cap(desired)
+
+
+def promote_triage_cards() -> None:
+    """Route Webapp/CLI Triage cards to kanban-orchestrator in `ready` status."""
+    if not AUTO_PROMOTE_TRIAGE or not KANBAN_DB.exists():
+        return
+    conn = None
+    try:
+        conn = sqlite3.connect(f"file:{KANBAN_DB}?mode=ro", uri=True, timeout=2.0)
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            "SELECT id, assignee FROM tasks WHERE status = 'triage' ORDER BY created_at ASC LIMIT 5"
+        ).fetchall()
+    except Exception:
+        return
+    finally:
+        if conn is not None:
+            conn.close()
+
+    for row in rows:
+        tid = row["id"]
+        assignee = (row["assignee"] or "").strip()
+        if assignee in {"", "default"}:
+            aproc = run_hermes(["kanban", "assign", tid, ORCHESTRATOR_PROFILE])
+            if aproc.returncode != 0:
+                log.warning("Failed assigning triage card %s -> %s: %s", tid, ORCHESTRATOR_PROFILE, aproc.stderr.strip())
+                continue
+        pproc = run_hermes(["kanban", "promote", tid])
+        if pproc.returncode == 0:
+            log.info("Auto-routed triage card %s -> ready (%s)", tid, assignee or ORCHESTRATOR_PROFILE)
+        else:
+            log.warning("Failed promoting triage card %s: %s", tid, pproc.stderr.strip())
+
+
+# --- State & External Integrations ------------------------------------------
+
+
+def load_state() -> dict[str, Any]:
+    try:
+        if STATE_FILE.exists():
+            return json.loads(STATE_FILE.read_text(encoding="utf-8"))
+    except Exception as exc:
+        log.warning("Failed reading state file: %s", exc)
+    return {"tasks": {}}
+
+
+def save_state(state: dict[str, Any]) -> None:
+    STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(STATE_FILE, json.dumps(state, indent=2, sort_keys=True) + "\n")
+
+
+def notify_ha(status: str, task_id: str, title: str) -> None:
+    if not HA_NOTIFY_HOOK.exists():
+        return
+    if status == "blocked":
+        mode = "waiting"
+        payload = json.dumps({"extra": {"kind": "kanban_blocked", "task_id": task_id, "title": title}})
+    elif status in {"review", "done"}:
+        mode = "notify"
+        payload = json.dumps({"extra": {"source": "kanban", "status": status, "task_id": task_id, "title": title}})
+    else:
+        return
+    try:
+        subprocess.run(
+            [str(HA_NOTIFY_HOOK), mode],
+            input=payload,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        log.info("Triggered HA notification (%s) for %s (%s)", mode, task_id, status)
+    except Exception as exc:
+        log.warning("HA notify hook failed for %s: %s", task_id, exc)
+
+
+def run_hermes(args: list[str], timeout: int = 60) -> subprocess.CompletedProcess[str]:
+    cmd = [HERMES_BIN, *args]
+    return subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+    )
+
+
+def parse_json_from_cli(stdout: str) -> dict[str, Any]:
+    idx = stdout.find("{")
+    if idx == -1:
+        raise ValueError(f"No JSON object found in CLI output: {stdout[:300]!r}")
+    return json.loads(stdout[idx:])
+
+
+def query_kanban_task(task_id: str) -> dict[str, Any] | None:
+    if not KANBAN_DB.exists():
+        return None
+    conn = sqlite3.connect(f"file:{KANBAN_DB}?mode=ro", uri=True, timeout=5.0)
+    conn.row_factory = sqlite3.Row
+    try:
+        row = conn.execute(
+            """
+            SELECT id, title, status, assignee, result, last_failure_error,
+                   started_at, completed_at, consecutive_failures,
+                   model_override, provider_override, block_kind
+            FROM tasks WHERE id = ?
+            """,
+            (task_id,),
+        ).fetchone()
+        if not row:
+            return None
+        info = dict(row)
+
+        runs = conn.execute(
+            """
+            SELECT id, status, outcome, summary, error, started_at, ended_at
+            FROM task_runs WHERE task_id = ? ORDER BY id DESC LIMIT 1
+            """,
+            (task_id,),
+        ).fetchone()
+        info["latest_run"] = dict(runs) if runs else None
+
+        run_count = conn.execute(
+            "SELECT COUNT(*) FROM task_runs WHERE task_id = ?", (task_id,)
+        ).fetchone()[0]
+        info["run_count"] = run_count
+
+        # Linked prerequisite cards (for root cards parked via kind='dependency')
+        deps = conn.execute(
+            """
+            SELECT t.id, t.status
+            FROM task_links l
+            JOIN tasks t ON t.id = l.parent_id
+            WHERE l.child_id = ?
+            """,
+            (task_id,),
+        ).fetchall()
+        info["dep_total"] = len(deps)
+        info["dep_done"] = sum(1 for d in deps if d["status"] in {"done", "archived"})
+
+        comments = conn.execute(
+            """
+            SELECT id, author, body, created_at
+            FROM task_comments
+            WHERE task_id = ? AND LOWER(COALESCE(author, '')) NOT IN ('swage', 'user')
+            ORDER BY id ASC
+            """,
+            (task_id,),
+        ).fetchall()
+        info["agent_comments"] = [dict(c) for c in comments]
+        info["latest_agent_comment"] = info["agent_comments"][-1] if info["agent_comments"] else None
+        return info
+    finally:
+        conn.close()
+
+
+# --- Core Sync Logic ---------------------------------------------------------
+
+
+def resolve_workspace(fm: dict[str, Any]) -> str:
+    raw = str(fm.get("workspace") or fm.get("repo") or "").strip()
+    if not raw:
+        return "dir:/home/swage"
+    lower = raw.lower()
+    if lower in REPO_ALIASES:
+        return REPO_ALIASES[lower]
+    if raw.startswith(("dir:", "worktree:", "scratch", "worktree")):
+        return raw
+    if raw.startswith("/"):
+        return f"dir:{raw}"
+    return "dir:/home/swage"
+
+
+def resolve_assignee(fm: dict[str, Any]) -> str:
+    explicit = str(fm.get("assignee") or "").strip()
+    if explicit:
+        return explicit
+    raw_model = str(fm.get("model") or "").strip().lower()
+    if raw_model in {"local", "qwen", "qwen4", "qwen4-35b-a3b"}:
+        return LOCAL_WORKER_PROFILE
+    return DEFAULT_ASSIGNEE
+
+
+def resolve_model(fm: dict[str, Any]) -> tuple[str | None, str | None]:
+    raw_model = str(fm.get("model") or "").strip()
+    raw_provider = str(fm.get("provider") or "").strip() or None
+    if not raw_model:
+        return None, None
+    if raw_model.lower() in MODEL_ALIASES:
+        return MODEL_ALIASES[raw_model.lower()]
+    return raw_model, raw_provider
+
+
+def resolve_skills(fm: dict[str, Any]) -> list[str]:
+    raw = fm.get("skills")
+    if not raw:
+        return []
+    if isinstance(raw, list):
+        return [str(s).strip() for s in raw if str(s).strip()]
+    return [s.strip() for s in str(raw).split(",") if s.strip()]
+
+
+def is_local_model_spec(
+    model_override: str | None,
+    provider_override: str | None,
+    assignee: str | None = None,
+) -> bool:
+    if (assignee or "").strip() == ORCHESTRATOR_PROFILE:
+        return False
+    model = (model_override or "").strip()
+    provider = (provider_override or "").strip().lower()
+    if not model:
+        return True
+    if provider:
+        return provider in {"custom", "local", "ollama", "llama", "llama-server", "llamacpp"}
+    alias = MODEL_ALIASES.get(model.lower())
+    if alias is not None:
+        alias_model, alias_provider = alias
+        return alias_model is None or (alias_provider or "").lower() in {"custom", "local"}
+    lower = model.lower()
+    if any(tok in lower for tok in ("gemini", "claude", "gpt-", "o1-", "o3-", "o4-")):
+        return False
+    return True
+
+
+def uses_local_model(fm: dict[str, Any], db_task: dict[str, Any] | None = None) -> bool:
+    if db_task is not None:
+        return is_local_model_spec(
+            db_task.get("model_override"),
+            db_task.get("provider_override"),
+            db_task.get("assignee"),
+        )
+    assignee = resolve_assignee(fm)
+    model_override, provider_override = resolve_model(fm)
+    return is_local_model_spec(model_override, provider_override, assignee)
+
+
+def _pid_is_live_gateway(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    try:
+        cmdline = Path(f"/proc/{pid}/cmdline").read_bytes().lower()
+        return b"hermes" in cmdline or b"gateway" in cmdline
+    except OSError:
+        return True
+
+
+def _gateway_busy_reason() -> str | None:
+    if not GATEWAY_STATE_FILE.exists():
+        return None
+    try:
+        data = json.loads(GATEWAY_STATE_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if not isinstance(data, dict) or data.get("gateway_state") != "running":
+        return None
+    try:
+        pid = int(data.get("pid") or 0)
+    except (TypeError, ValueError):
+        pid = 0
+    if not _pid_is_live_gateway(pid):
+        return None
+    try:
+        active_agents = int(data.get("active_agents") or 0)
+    except (TypeError, ValueError):
+        active_agents = 0
+    if active_agents > 0:
+        return f"gateway active_agents={active_agents}"
+    api_metrics = ((data.get("platforms") or {}).get("api_server") or {}).get("metrics") or {}
+    try:
+        api_active = int(api_metrics.get("active_runs") or 0)
+    except (TypeError, ValueError):
+        api_active = 0
+    if api_active > 0:
+        return f"gateway api_server active_runs={api_active}"
+    return None
+
+
+def _kanban_local_busy_reason() -> str | None:
+    if not KANBAN_DB.exists():
+        return None
+    conn = None
+    try:
+        conn = sqlite3.connect(f"file:{KANBAN_DB}?mode=ro", uri=True, timeout=2.0)
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            """
+            SELECT id, status, assignee, model_override, provider_override
+            FROM tasks
+            WHERE status IN ('running', 'ready')
+            """
+        ).fetchall()
+        local_active = [
+            row["id"]
+            for row in rows
+            if is_local_model_spec(row["model_override"], row["provider_override"], row["assignee"])
+        ]
+        capacity = PER_PROFILE_POOLED if _POOL_RUNTIME["greed_online"] else PER_PROFILE_SOLO
+        if len(local_active) >= capacity:
+            return f"kanban local pool at capacity ({len(local_active)}/{capacity})"
+    except Exception:
+        return None
+    finally:
+        if conn is not None:
+            conn.close()
+    return None
+
+
+def _llama_server_busy_reason() -> str | None:
+    if _POOL_RUNTIME["greed_online"]:
+        return None  # RTX-Greed is available in the pool; don't block on rtxserver slot alone
+    if not LLAMA_SLOTS_URL:
+        return None
+    try:
+        with urllib.request.urlopen(LLAMA_SLOTS_URL, timeout=1.0) as resp:
+            slots = json.loads(resp.read().decode("utf-8", errors="replace"))
+        if isinstance(slots, list) and any(
+            isinstance(slot, dict) and slot.get("is_processing") for slot in slots
+        ):
+            return "llama-server slot busy"
+    except Exception:
+        return None
+    return None
+
+
+def local_llm_busy_reason() -> str | None:
+    return (
+        _gateway_busy_reason()
+        or _kanban_local_busy_reason()
+        or _llama_server_busy_reason()
+    )
+
+
+def _priority_sort_key(fm: dict[str, Any], st_mtime: float, name: str) -> tuple[float, float, str]:
+    try:
+        prio = float(fm.get("priority") or 0)
+    except (TypeError, ValueError):
+        prio = 0.0
+    return (-prio, st_mtime, name)
+
+
+def ingest_new_note(path: Path, fm: dict[str, Any], body: str, state: dict[str, Any]) -> bool:
+    title = extract_title(path, body)
+    task_body = strip_managed_sections(body) + AUTONOMOUS_FOOTER
+    workspace = resolve_workspace(fm)
+    assignee = resolve_assignee(fm)
+    model_override, provider_override = resolve_model(fm)
+    skills = resolve_skills(fm)
+    priority = fm.get("priority", 0)
+    max_runtime = str(fm.get("max_runtime") or DEFAULT_MAX_RUNTIME).strip()
+    max_retries = fm.get("max_retries", DEFAULT_MAX_RETRIES)
+    goal = bool(fm.get("goal", False))
+    goal_max_turns = fm.get("goal_max_turns")
+    triage = bool(fm.get("triage", False))
+
+    st = path.stat()
+    idem_seed = f"{path.name}:{int(st.st_ctime)}"
+    idem_key = "obsidian:" + hashlib.sha256(idem_seed.encode()).hexdigest()[:16]
+
+    fd, body_file = tempfile.mkstemp(prefix="kanban-body-", suffix=".md")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(task_body)
+
+        cmd = [
+            "kanban",
+            "create",
+            title,
+            "--body-file",
+            body_file,
+            "--assignee",
+            assignee,
+            "--workspace",
+            workspace,
+            "--idempotency-key",
+            idem_key,
+            "--max-runtime",
+            max_runtime,
+            "--max-retries",
+            str(max_retries),
+            "--created-by",
+            "obsidian",
+            "--json",
+        ]
+        if priority not in (None, "", 0, "0"):
+            cmd.extend(["--priority", str(priority)])
+        for sk in skills:
+            cmd.extend(["--skill", sk])
+        if model_override and assignee != ORCHESTRATOR_PROFILE:
+            cmd.extend(["--model", model_override])
+            if provider_override:
+                cmd.extend(["--provider", provider_override])
+        if goal:
+            cmd.append("--goal")
+            if goal_max_turns:
+                cmd.extend(["--goal-max-turns", str(goal_max_turns)])
+        if triage:
+            cmd.append("--triage")
+
+        proc = run_hermes(cmd)
+        if proc.returncode != 0:
+            log.error(
+                "kanban create failed for %s (rc=%d): %s %s",
+                path.name,
+                proc.returncode,
+                proc.stdout.strip(),
+                proc.stderr.strip(),
+            )
+            return False
+
+        data = parse_json_from_cli(proc.stdout)
+        task_id = data.get("id") or data.get("task", {}).get("id")
+        if not task_id:
+            log.error("Could not extract task id from kanban create output: %s", data)
+            return False
+
+        fm["kanban_id"] = task_id
+        fm["assignee"] = assignee
+        fm["status"] = "queued"
+        fm["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+        atomic_write(path, render_note(fm, body))
+
+        state["tasks"][task_id] = {
+            "file": path.name,
+            "last_synced_status": "queued",
+            "last_result_sig": "",
+            "last_notified_sig": "",
+        }
+        save_state(state)
+        log.info("Ingested %s -> kanban task %s (assignee=%s, workspace=%s)", path.name, task_id, assignee, workspace)
+        return True
+    finally:
+        try:
+            os.unlink(body_file)
+        except OSError:
+            pass
+
+
+def handle_followup_reply(
+    path: Path, fm: dict[str, Any], body: str, task_id: str, db_task: dict[str, Any], state: dict[str, Any]
+) -> bool:
+    db_status = db_task["status"]
+    if db_status in {"running", "ready", "triage"}:
+        mapped = KANBAN_TO_NOTE_STATUS.get(db_status, "queued")
+        if fm.get("status") != mapped:
+            fm["status"] = mapped
+            fm["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+            atomic_write(path, render_note(fm, body))
+        return False
+
+    reply_text, updated_body = extract_and_consume_reply(body)
+    if reply_text:
+        cproc = run_hermes(["kanban", "comment", task_id, "--author", "swage", reply_text])
+        if cproc.returncode != 0:
+            log.error("kanban comment failed for %s: %s", task_id, cproc.stderr.strip())
+            return False
+        log.info("Posted Obsidian reply (%d chars) to %s", len(reply_text), task_id)
+
+    reason = "Follow-up reply from Obsidian" if reply_text else "Re-queued from Obsidian"
+    if db_status == "review":
+        rproc = run_hermes(["kanban", "reopen-review", task_id, "--reason", reason])
+    elif db_status in {"blocked", "scheduled"}:
+        rproc = run_hermes(["kanban", "unblock", task_id, "--reason", reason])
+    elif db_status == "todo":
+        # If parked waiting on open child tasks, don't force-promote prematurely
+        if db_task.get("dep_total", 0) > db_task.get("dep_done", 0):
+            fm["status"] = "running"
+            fm["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+            atomic_write(path, render_note(fm, updated_body))
+            return False
+        rproc = run_hermes(["kanban", "promote", task_id])
+    elif db_status == "done":
+        log.info("Task %s is already done; skipping re-queue", task_id)
+        fm["status"] = "done"
+        fm["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+        atomic_write(path, render_note(fm, updated_body))
+        return False
+    else:
+        return False
+
+    if rproc.returncode != 0:
+        log.error("Failed resuming task %s from %s: %s", task_id, db_status, rproc.stderr.strip())
+        return False
+
+    fm["status"] = "queued"
+    fm["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+    atomic_write(path, render_note(fm, updated_body))
+
+    tstate = state["tasks"].setdefault(task_id, {"file": path.name})
+    tstate["last_synced_status"] = "queued"
+    save_state(state)
+    log.info("Resumed %s (%s -> queued)", task_id, db_status)
+    return True
+
+
+def sync_inbound_from_kanban(
+    path: Path, fm: dict[str, Any], body: str, task_id: str, db_task: dict[str, Any], state: dict[str, Any]
+) -> None:
+    db_status = db_task["status"]
+    dep_total = int(db_task.get("dep_total") or 0)
+    dep_done = int(db_task.get("dep_done") or 0)
+    waiting_on_children = db_status == "todo" and dep_total > 0 and dep_done < dep_total
+
+    if waiting_on_children:
+        note_status = "running"
+    else:
+        note_status = KANBAN_TO_NOTE_STATUS.get(db_status, db_status)
+
+    tstate = state["tasks"].setdefault(
+        task_id,
+        {
+            "file": path.name,
+            "last_synced_status": "",
+            "last_result_sig": "",
+            "last_notified_sig": "",
+        },
+    )
+    tstate["file"] = path.name
+
+    run = db_task.get("latest_run") or {}
+    agent_comments = db_task.get("agent_comments") or []
+    result_chunks: list[str] = []
+    if db_task.get("result"):
+        result_chunks.append(str(db_task["result"]).strip())
+    elif run.get("summary"):
+        result_chunks.append(str(run["summary"]).strip())
+
+    run_started = run.get("started_at")
+    if run_started is not None:
+        relevant_comments = [
+            c for c in agent_comments
+            if c.get("created_at") is None or c["created_at"] >= run_started
+        ]
+    else:
+        relevant_comments = agent_comments[-1:] if agent_comments else []
+
+    if not result_chunks and not relevant_comments and agent_comments:
+        relevant_comments = agent_comments[-1:]
+
+    for comment in relevant_comments:
+        cbody = str(comment.get("body") or "").strip()
+        if cbody and cbody not in "\n\n".join(result_chunks):
+            result_chunks.append(cbody)
+
+    err_text = db_task.get("last_failure_error") or run.get("error")
+    if err_text and db_status in {"blocked", "review"} and str(err_text).strip() not in "\n\n".join(result_chunks):
+        result_chunks.append(f"**Error / Blocker:**\n```\n{str(err_text).strip()[:1500]}\n```")
+
+    result_text = "\n\n".join(c for c in result_chunks if c)
+    result_sig = hashlib.sha256(
+        f"{db_status}|{dep_done}/{dep_total}|{db_task.get('run_count', 0)}|{result_text}".encode()
+    ).hexdigest()[:16]
+
+    elapsed_str = ""
+    if run.get("started_at") and run.get("ended_at"):
+        secs = max(0, int(run["ended_at"] - run["started_at"]))
+        mins, rem = divmod(secs, 60)
+        elapsed_str = f"{mins}m {rem}s" if mins else f"{rem}s"
+    run_parts = [f"task `{task_id}`", f"runs: {db_task.get('run_count', 0)}"]
+    if dep_total > 0:
+        run_parts.append(f"subtasks: {dep_done}/{dep_total} done")
+    if elapsed_str:
+        run_parts.append(f"elapsed: {elapsed_str}")
+    if db_task.get("model_override"):
+        run_parts.append(f"model: `{db_task['model_override']}`")
+    run_info = " · ".join(run_parts)
+
+    needs_write = False
+    new_body = body
+
+    if fm.get("status") != note_status:
+        fm["status"] = note_status
+        needs_write = True
+
+    is_terminal = db_status in {"review", "blocked", "done"}
+    should_render_block = is_terminal or waiting_on_children
+    if should_render_block and result_sig != tstate.get("last_result_sig"):
+        new_body = upsert_result_block(
+            body,
+            note_status,
+            result_text,
+            run_info,
+            include_reply_box=(db_status in {"review", "blocked"}),
+        )
+        tstate["last_result_sig"] = result_sig
+        needs_write = True
+
+    if needs_write:
+        fm["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+        atomic_write(path, render_note(fm, new_body))
+        tstate["last_synced_status"] = note_status
+        save_state(state)
+        log.info("Synced %s -> %s (status=%s)", task_id, path.name, note_status)
+
+    # Only ping HA on real human-actionable states (never on dependency-wait `todo`)
+    if is_terminal and result_sig != tstate.get("last_notified_sig"):
+        notify_ha(note_status, task_id, db_task.get("title") or path.stem)
+        tstate["last_notified_sig"] = result_sig
+        save_state(state)
+
+
+def tick(state: dict[str, Any]) -> None:
+    now = time.time()
+    sync_pool_concurrency(now)
+    promote_triage_cards()
+
+    if not QUEUE_DIR.exists():
+        return
+
+    effective_busy_reason: str | None = None
+    if DEFER_LOCAL_WHEN_BUSY:
+        raw_busy = local_llm_busy_reason()
+        if raw_busy:
+            _DEFER_RUNTIME["last_busy_at"] = now
+            effective_busy_reason = raw_busy
+        else:
+            last_busy = float(_DEFER_RUNTIME.get("last_busy_at") or 0.0)
+            if last_busy > 0 and (now - last_busy) < IDLE_COOLDOWN_SECONDS:
+                remaining = max(1, int(IDLE_COOLDOWN_SECONDS - (now - last_busy) + 0.999))
+                effective_busy_reason = f"idle cooldown ({remaining}s remaining)"
+
+    outbound_candidates: list[tuple[tuple[float, float, str], Path, os.stat_result, dict[str, Any], str, str, str]] = []
+    inbound_candidates: list[tuple[Path, dict[str, Any], str, str]] = []
+
+    for path in sorted(QUEUE_DIR.iterdir()):
+        if not is_queue_note(path):
+            continue
+        try:
+            st = path.stat()
+            text = path.read_text(encoding="utf-8", errors="replace")
+            fm, body = split_frontmatter(text)
+            note_status = str(fm.get("status") or "").strip().lower()
+            task_id = str(fm.get("kanban_id") or "").strip()
+
+            if note_status in {"ready", "deferred"}:
+                outbound_candidates.append(
+                    (_priority_sort_key(fm, st.st_mtime, path.name), path, st, fm, body, note_status, task_id)
+                )
+            else:
+                _DEFER_RUNTIME["logged_reasons"].pop(path.name, None)
+                if task_id:
+                    inbound_candidates.append((path, fm, body, task_id))
+        except Exception as exc:
+            log.exception("Error reading %s: %s", path.name, exc)
+
+    dispatched_local_this_tick = False
+    for _, path, st, fm, body, note_status, task_id in sorted(outbound_candidates, key=lambda item: item[0]):
+        try:
+            if (now - st.st_mtime) < SETTLE_SECONDS:
+                continue
+
+            db_task: dict[str, Any] | None = None
+            if task_id:
+                db_task = query_kanban_task(task_id)
+                if not db_task:
+                    continue
+                if db_task["status"] in {"running", "ready", "triage", "done"}:
+                    _DEFER_RUNTIME["logged_reasons"].pop(path.name, None)
+                    handle_followup_reply(path, fm, body, task_id, db_task, state)
+                    continue
+
+            is_local = uses_local_model(fm, db_task)
+            if DEFER_LOCAL_WHEN_BUSY and is_local:
+                reason = (
+                    "another local task dispatched this tick"
+                    if dispatched_local_this_tick
+                    else effective_busy_reason
+                )
+                if reason:
+                    if note_status != "deferred":
+                        fm["status"] = "deferred"
+                        fm["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+                        atomic_write(path, render_note(fm, body))
+                    logged_reason = "idle cooldown" if reason.startswith("idle cooldown") else reason
+                    if _DEFER_RUNTIME["logged_reasons"].get(path.name) != logged_reason:
+                        log.info("Deferred %s (local model) — %s", path.name, reason)
+                        _DEFER_RUNTIME["logged_reasons"][path.name] = logged_reason
+                    continue
+
+            _DEFER_RUNTIME["logged_reasons"].pop(path.name, None)
+            if not task_id:
+                dispatched = ingest_new_note(path, fm, body, state)
+            else:
+                dispatched = handle_followup_reply(path, fm, body, task_id, db_task, state)
+
+            if dispatched and is_local:
+                dispatched_local_this_tick = True
+                _DEFER_RUNTIME["last_busy_at"] = time.time()
+        except Exception as exc:
+            log.exception("Error processing outbound note %s: %s", path.name, exc)
+
+    for path, fm, body, task_id in inbound_candidates:
+        try:
+            db_task = query_kanban_task(task_id)
+            if db_task:
+                sync_inbound_from_kanban(path, fm, body, task_id, db_task, state)
+        except Exception as exc:
+            log.exception("Error syncing %s: %s", path.name, exc)
+
+
+def main() -> int:
+    signal.signal(signal.SIGINT, _handle_signal)
+    signal.signal(signal.SIGTERM, _handle_signal)
+    QUEUE_DIR.mkdir(parents=True, exist_ok=True)
+    state = load_state()
+    log.info(
+        "Started obsidian-kanban-bridge: queue=%s db=%s default_assignee=%s greed_health=%s auto_promote_triage=%s",
+        QUEUE_DIR,
+        KANBAN_DB,
+        DEFAULT_ASSIGNEE,
+        RTX_GREED_HEALTH_URL,
+        AUTO_PROMOTE_TRIAGE,
+    )
+    while not _STOP:
+        tick(state)
+        for _ in range(int(POLL_SECONDS * 2)):
+            if _STOP:
+                break
+            time.sleep(0.5)
+    log.info("Bridge stopped cleanly.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

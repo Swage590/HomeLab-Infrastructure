@@ -1,0 +1,43 @@
+---
+# Remote llama.cpp inference worker for Omarchy / Arch Linux workstation (RTX-Greed)
+# Hardware target: Ryzen 9800X3D + 64 GB DDR5 + NVIDIA RTX 5070 Ti (16 GB GDDR7)
+#
+# Pooled behind Traefik http://llm.swage/v1 alongside rtxserver.
+# Stops automatically whenever a game or heavy GPU app claims VRAM, and
+# resumes after an idle cooldown.
+
+llama_worker_owner: swage
+llama_worker_dir: "/home/{{ llama_worker_owner }}/llama-worker"
+llama_worker_bin_dir: "{{ llama_worker_dir }}/llama-cpp/current"
+llama_worker_model_dir: "{{ llama_worker_dir }}/models/Qwen4-35B-A3B"
+llama_worker_model_path: "{{ llama_worker_model_dir }}/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+llama_worker_mmproj_path: "{{ llama_worker_model_dir }}/mmproj-BF16.gguf"
+llama_worker_model_alias: "qwen4-35b-a3b"
+
+llama_worker_host: "0.0.0.0"
+llama_worker_port: 11435
+
+# Tuned for RTX 5070 Ti (16 GB VRAM) + 64 GB DDR5 RAM:
+# - Strictly 1 slot at full 131K q8_0 KV cache (~5-6 GB VRAM)
+# - Entire 31 GB GGUF stays hot in 64 GB DDR5 (no --lazy-mode NVMe paging)
+# - Lower -ncmoe (18 vs 30 on 3060) + 4 GiB MoE cache keeps far more experts on GDDR7
+llama_worker_ctx_size: 131072
+llama_worker_parallel: 1
+llama_worker_ncmoe: 18
+llama_worker_moe_cache_mib: 4096
+
+# Idle / GPU-usage guard (yields 5070 Ti immediately when gaming or doing GPU work)
+llama_worker_guard_enabled: true
+llama_worker_guard_interval: "15s"
+llama_worker_gpu_busy_vram_mib: 1500
+llama_worker_idle_resume_seconds: 600
+llama_worker_busy_processes:
+  - steam
+  - gamescope
+  - wine64-preloader
+  - reaper
+  - lutris
+  - heroic
+  - obs
+  - blender
+  - resolve

@@ -1,0 +1,11 @@
+[Unit]
+Description=Run RTX-Greed llama-worker GPU yield guard every {{ llama_worker_guard_interval }}
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec={{ llama_worker_guard_interval }}
+AccuracySec=2s
+Unit=llama-worker-guard.service
+
+[Install]
+WantedBy=timers.target

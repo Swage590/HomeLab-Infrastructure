@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# GPU / Gaming yield guard for RTX-Greed llama-server.service (Omarchy / Arch).
+# Managed by Ansible (HomeLab-Infrastructure/Ansible/roles/llama-worker).
+#
+# - If manually paused (~/.cache/llama-worker.paused), any gaming/GPU-heavy process
+#   is running, or non-llama-server GPU VRAM exceeds {{ llama_worker_gpu_busy_vram_mib }} MiB:
+#   immediately stop llama-server.service so Traefik evicts rtx-greed.swage within ~5-10s.
+# - Once GPU is free for {{ llama_worker_idle_resume_seconds }}s (and model weights exist):
+#   automatically start llama-server.service so RTX-Greed rejoins http://llm.swage/v1.
+set -euo pipefail
+
+SERVICE="llama-server.service"
+CACHE_DIR="$HOME/.cache"
+PAUSE_FILE="$CACHE_DIR/llama-worker.paused"
+FREE_SINCE_FILE="$CACHE_DIR/llama-worker.free_since"
+MODEL_PATH="{{ llama_worker_model_path }}"
+BIN_PATH="{{ llama_worker_bin_dir }}/llama-server"
+VRAM_LIMIT_MIB="{{ llama_worker_gpu_busy_vram_mib }}"
+IDLE_RESUME_SECS="{{ llama_worker_idle_resume_seconds }}"
+
+mkdir -p "$CACHE_DIR"
+
+is_active() {
+  systemctl --user is-active --quiet "$SERVICE"
+}
+
+stop_worker() {
+  local reason="$1"
+  rm -f "$FREE_SINCE_FILE"
+  if is_active; then
+    echo "llama-worker-guard: stopping $SERVICE ($reason)"
+    systemctl --user stop "$SERVICE" || true
+  fi
+}
+
+# 1. Manual pause override
+if [ -f "$PAUSE_FILE" ]; then
+  stop_worker "manual pause ($PAUSE_FILE)"
+  exit 0
+fi
+
+# 2. Check binary & model presence
+if [ ! -x "$BIN_PATH" ] || [ ! -f "$MODEL_PATH" ]; then
+  exit 0
+fi
+
+# 3. Check gaming / heavy GPU desktop processes
+BUSY_PROCS=({% for p in llama_worker_busy_processes %}"{{ p }}" {% endfor %})
+for proc in "${BUSY_PROCS[@]}"; do
+  if pgrep -x "$proc" >/dev/null 2>&1; then
+    stop_worker "process '$proc' running"
+    exit 0
+  fi
+done
+
+# 4. Check non-llama-server GPU VRAM usage (covers both Vulkan/OpenGL games & CUDA compute)
+if command -v nvidia-smi >/dev/null 2>&1; then
+  LLAMA_PID="$(systemctl --user show -p MainPID --value "$SERVICE" 2>/dev/null || echo 0)"
+  OTHER_VRAM=0
+  if is_active && [ "$LLAMA_PID" != "0" ]; then
+    # Sum VRAM of all GPU processes whose PID != llama-server MainPID
+    OTHER_VRAM="$(
+      nvidia-smi --query-compute-apps=pid,used_memory --format=csv,noheader,nounits 2>/dev/null \
+        | awk -F',' -v lp="$LLAMA_PID" '$1+0 != lp+0 {sum += $2} END {print sum+0}'
+    )"
+    # Also inspect graphics + compute table from pmon (column 4 = fb MiB, col 2 = pid)
+    PMON_OTHER="$(
+      nvidia-smi pmon -c 1 -s m 2>/dev/null \
+        | awk -v lp="$LLAMA_PID" '$1 !~ /^#/ && $2 ~ /^[0-9]+$/ && $2+0 != lp+0 && $4 ~ /^[0-9]+$/ {sum += $4} END {print sum+0}'
+    )"
+    if [ "${PMON_OTHER:-0}" -gt "${OTHER_VRAM:-0}" ]; then
+      OTHER_VRAM="$PMON_OTHER"
+    fi
+  else
+    # Service is stopped: total GPU memory used reflects desktop + apps
+    OTHER_VRAM="$(
+      nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null \
+        | head -n1 | tr -dc '0-9'
+    )"
+    OTHER_VRAM="${OTHER_VRAM:-0}"
+  fi
+
+  if [ "${OTHER_VRAM:-0}" -ge "$VRAM_LIMIT_MIB" ]; then
+    stop_worker "other GPU VRAM=${OTHER_VRAM} MiB >= ${VRAM_LIMIT_MIB} MiB"
+    exit 0
+  fi
+fi
+
+# 5. GPU is free: start after idle cooldown (or stay running if already active)
+if is_active; then
+  exit 0
+fi
+
+NOW="$(date +%s)"
+if [ ! -f "$FREE_SINCE_FILE" ]; then
+  printf '%s\n' "$NOW" >"$FREE_SINCE_FILE"
+  exit 0
+fi
+
+FREE_SINCE="$(cat "$FREE_SINCE_FILE" 2>/dev/null || echo "$NOW")"
+ELAPSED=$(( NOW - FREE_SINCE ))
+if [ "$ELAPSED" -ge "$IDLE_RESUME_SECS" ]; then
+  echo "llama-worker-guard: GPU idle for ${ELAPSED}s — starting $SERVICE"
+  systemctl --user start "$SERVICE" || true
+fi

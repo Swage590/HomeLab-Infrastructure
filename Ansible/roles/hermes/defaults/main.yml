@@ -1,0 +1,49 @@
+---
+hermes_owner: swage
+hermes_home: "/home/{{ hermes_owner }}/.hermes"
+hermes_homelab_dir: "/home/{{ hermes_owner }}/hermes-homelab"
+hermes_bin: "{{ hermes_home }}/hermes-agent/.hermes/bin/hermes"
+
+# Pooled Traefik endpoint (Kubernetes-Flux External-Ingress/LLM-Pool.yaml)
+hermes_llm_pool_url: "http://llm.swage/v1"
+hermes_rtx_greed_health_url: "http://rtx-greed.swage:11435/health"
+
+# Local llama-server on rtxserver (RTX 3060 12 GB — strictly 1 slot at 131K ctx)
+hermes_local_llama_host: "0.0.0.0"
+hermes_local_llama_port: 11435
+hermes_local_llama_model_alias: "qwen4-35b-a3b"
+hermes_local_llama_model_path: "{{ hermes_homelab_dir }}/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+hermes_local_llama_mmproj_path: "{{ hermes_homelab_dir }}/models/Qwen4-35B-A3B/mmproj-BF16.gguf"
+
+# Orchestrator profile (Gemini 4 Neon)
+hermes_orchestrator_profile: "kanban-orchestrator"
+hermes_orchestrator_description: >-
+  Gemini 4 Neon planner and reviewer: performs bounded read-only surveys,
+  clarifies requirements via kanban_block, decomposes DAGs for local-worker,
+  and verifies child handoffs before closing.
+hermes_orchestrator_model: "gemini-4-neon"
+hermes_orchestrator_provider: "gemini"
+hermes_orchestrator_base_url: "https://generativelanguage.googleapis.com/v1beta"
+hermes_orchestrator_reasoning_effort: "high"
+hermes_orchestrator_max_turns: 25
+hermes_orchestrator_toolsets:
+  - kanban
+  - file
+  - terminal
+  - skills
+  - memory
+
+# Local worker profile (pooled RTX-Greed + rtxserver via http://llm.swage/v1)
+hermes_worker_profile: "local-worker"
+hermes_worker_description: >-
+  Local Qwen4-35B-A3B execution worker (pooled across RTX-Greed and rtxserver):
+  implements Ansible, Terraform, Flux/Kubernetes, scripts, and file edits.
+hermes_worker_max_turns: 80
+
+# Root Kanban dispatcher settings
+hermes_kanban_dispatch_interval_seconds: 5
+hermes_kanban_max_in_progress: 4
+hermes_kanban_per_profile_solo: 1
+hermes_kanban_per_profile_pooled: 2
+hermes_kanban_failure_limit: 2
+hermes_kanban_auto_promote_triage: true
