@@ -20,8 +20,8 @@ llama_worker_port: 11435
 # Tuned defaults (RTX 5070 Ti 16 GB + 64 GB DDR5 on RTX-Greed; overridden on rtxserver)
 llama_worker_ctx_size: 131072
 llama_worker_parallel: 1
-llama_worker_ncmoe: 18
-llama_worker_moe_cache_mib: 4096
+llama_worker_ncmoe: 24
+llama_worker_moe_cache_mib: 2048
 llama_worker_lazy_mode: false
 llama_worker_autostart: false
 
