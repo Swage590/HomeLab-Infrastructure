@@ -139,6 +139,40 @@
   args:
     creates: "/home/{{ hermes_owner }}/.ssh/id_ed25519"
 
+- name: Read Hermes local Ed25519 public key for Git commit signing
+  ansible.builtin.slurp:
+    src: "/home/{{ hermes_owner }}/.ssh/id_ed25519.pub"
+  register: _hermes_ssh_pubkey
+  when: not ansible_check_mode
+
+- name: Register Hermes signing key in ~/.ssh/allowed_signers for local git verification
+  ansible.builtin.lineinfile:
+    path: "/home/{{ hermes_owner }}/.ssh/allowed_signers"
+    create: true
+    owner: "{{ hermes_owner }}"
+    group: "{{ hermes_owner }}"
+    mode: "0644"
+    regexp: 'hermes@Hermes\.Swage$'
+    line: '{{ jumpbox_git_email | default("crazycreeper3@gmail.com") }} namespaces="git" {{ _hermes_ssh_pubkey.content | b64decode | trim }}'
+  when: not ansible_check_mode and (_hermes_ssh_pubkey.content | default('') | length) > 0
+
+- name: Configure headless Git SSH commit signing using local ~/.ssh/id_ed25519
+  community.general.git_config:
+    name: "{{ item.name }}"
+    value: "{{ item.value }}"
+    scope: global
+  become: true
+  become_user: "{{ hermes_owner }}"
+  loop:
+    - name: commit.gpgsign
+      value: "true"
+    - name: gpg.format
+      value: "ssh"
+    - name: user.signingkey
+      value: "/home/{{ hermes_owner }}/.ssh/id_ed25519"
+    - name: gpg.ssh.allowedSignersFile
+      value: "/home/{{ hermes_owner }}/.ssh/allowed_signers"
+
 - name: Fetch Swage Vault CA bundle into ~/.vault-ca.crt for vault-ssh and tf.sh
   ansible.builtin.get_url:
     url: "https://vault.swage:8200/v1/pki_int/ca_chain"
