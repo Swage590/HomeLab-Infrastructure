@@ -12,6 +12,7 @@ Triggered two ways:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -249,7 +250,10 @@ def main(mode: str | None = None, event: dict[str, Any] | None = None) -> dict[s
         if dep_total > 0:
             run_info += f" · subtasks: {dep_done}/{dep_total}"
 
-        fingerprint = f"{note_status}|{len(runs)}|{dep_done}/{dep_total}|{hash(result_text)}"
+        # NB: built-in hash() is salted per process (PYTHONHASHSEED), so a
+        # fingerprint containing it never matches across scheduled runs and
+        # dedup silently fails -> note rewritten every minute. Use sha256.
+        fingerprint = f"{note_status}|{len(runs)}|{dep_done}/{dep_total}|{hashlib.sha256(result_text.encode()).hexdigest()[:16]}"
         prev = tasks_state.get(kanban_id) or {}
         prev_status = prev.get("status")
 
