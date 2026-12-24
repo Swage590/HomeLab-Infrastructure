@@ -1,0 +1,351 @@
+# requirements:
+# pyyaml
+# requests
+"""Windmill scheduled script: Obsidian Queue -> Hermes Kanban intake.
+
+Schedule: every 30s (e.g. `*/30 * * * * *` in Windmill 6-field cron).
+
+Reads Markdown task notes in `/mnt/obsidian/Hermes Queue/` with YAML frontmatter
+`status: ready` (after a short mtime settle window so `ob sync --continuous`
+never triggers mid-edit) and creates or resumes cards via Hermes's Kanban REST
+API (`http://hermes.swage:9120/api/plugins/kanban/...`).
+
+Also auto-promotes Webapp/CLI `triage` cards to `ready` assigned to
+`kanban-orchestrator`.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import tempfile
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import requests
+import yaml
+
+QUEUE_DIR = Path(os.environ.get("OBSIDIAN_QUEUE_DIR", "/mnt/obsidian/Hermes Queue"))
+SETTLE_SECONDS = float(os.environ.get("BRIDGE_SETTLE_SECONDS", "5"))
+ORCHESTRATOR_PROFILE = "kanban-orchestrator"
+LOCAL_WORKER_PROFILE = "local-worker"
+DEFAULT_MAX_RUNTIME_SECONDS = 3600
+
+RESULT_START = "<!-- hermes-result:start -->"
+RESULT_END = "<!-- hermes-result:end -->"
+REPLY_HEADING_RE = re.compile(r"(?m)^##\s+Reply\s*$")
+
+REPO_ALIASES: dict[str, tuple[str, str]] = {
+    "homelab": ("dir", "/home/swage/HomeLab-Infrastructure"),
+    "homelab-infrastructure": ("dir", "/home/swage/HomeLab-Infrastructure"),
+    "flux": ("dir", "/home/swage/Kubernetes-Flux"),
+    "kubernetes-flux": ("dir", "/home/swage/Kubernetes-Flux"),
+    "k8s": ("dir", "/home/swage/Kubernetes-Flux"),
+    "hermes": ("dir", "/home/swage/hermes-homelab"),
+    "hermes-homelab": ("dir", "/home/swage/hermes-homelab"),
+    "home": ("dir", "/home/swage"),
+    "default": ("dir", "/home/swage"),
+}
+
+MODEL_ALIASES: dict[str, tuple[str | None, str | None]] = {
+    "orchestrator": (None, None),
+    "local": (None, None),
+    "qwen": (None, None),
+    "qwen4": (None, None),
+    "qwen4-35b-a3b": (None, None),
+    "neon": ("gemini-4-neon", "gemini"),
+    "gemini-pro": ("gemini-4-neon", "gemini"),
+    "gemini-4-neon": ("gemini-4-neon", "gemini"),
+    "hydrogen": ("gemini-4-hydrogen", "gemini"),
+    "gemini": ("gemini-4-hydrogen", "gemini"),
+    "gemini-4-hydrogen": ("gemini-4-hydrogen", "gemini"),
+    "carbon": ("gemini-4-carbon", "gemini"),
+    "gemini-heavy": ("gemini-4-carbon", "gemini"),
+    "gemini-4-carbon": ("gemini-4-carbon", "gemini"),
+    "flash": ("gemini-3.8-flash", "gemini"),
+    "gemini-flash": ("gemini-3.8-flash", "gemini"),
+    "gemini-3.8-flash": ("gemini-3.8-flash", "gemini"),
+}
+
+AUTONOMOUS_FOOTER = """
+
+---
+*Autonomous Kanban Queue Note Rules:*
+- Follow all mandatory safety rules in `.hermes.md` and `homelab-ops` (no unapproved mutating `terraform apply`, real `ansible-playbook`, or `kubectl apply/delete` — open draft PRs or run `--check --diff` / `plan` instead unless explicitly approved in this note).
+- Never block waiting on interactive `clarify` prompts. If you need a design decision or approval before mutating infrastructure, summarize your findings, options, and recommendation clearly, post a `kanban_comment`, and call `kanban_block(kind="needs_input")`.
+"""
+
+
+def _vault_read_secret(kv_subpath: str) -> dict[str, Any]:
+    """Authenticate to Vault via Kubernetes ServiceAccount JWT and read KV v2."""
+    vault_addr = os.environ.get("VAULT_ADDR", "https://vault.swage:8200").rstrip("/")
+    ca_cert = os.environ.get("VAULT_CACERT", "/etc/ssl/swage/ca.crt")
+    verify: str | bool = ca_cert if Path(ca_cert).exists() else True
+    role = os.environ.get("VAULT_AUTH_ROLE", "windmill-worker")
+    jwt = Path("/var/run/secrets/kubernetes.io/serviceaccount/token").read_text(encoding="utf-8").strip()
+
+    login = requests.post(
+        f"{vault_addr}/v1/auth/kubernetes/login",
+        json={"role": role, "jwt": jwt},
+        verify=verify,
+        timeout=10,
+    )
+    login.raise_for_status()
+    token = login.json()["auth"]["client_token"]
+
+    resp = requests.get(
+        f"{vault_addr}/v1/kv/data/{kv_subpath}",
+        headers={"X-Vault-Token": token},
+        verify=verify,
+        timeout=10,
+    )
+    resp.raise_for_status()
+    return resp.json()["data"]["data"]
+
+
+def _hermes_headers(token: str) -> dict[str, str]:
+    return {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json",
+    }
+
+
+def _split_frontmatter(text: str) -> tuple[dict[str, Any], str]:
+    norm = text.replace("\r\n", "\n")
+    if not norm.startswith("---\n"):
+        return {}, norm
+    end = norm.find("\n---\n", 4)
+    if end == -1:
+        if norm.endswith("\n---"):
+            end = len(norm) - 4
+            body = ""
+        else:
+            return {}, norm
+    else:
+        body = norm[end + 5 :]
+    parsed = yaml.safe_load(norm[4:end])
+    return (parsed if isinstance(parsed, dict) else {}), body
+
+
+def _render_note(fm: dict[str, Any], body: str) -> str:
+    preferred = [
+        "status", "assignee", "repo", "workspace", "skills", "model", "provider",
+        "priority", "goal", "goal_max_turns", "triage", "max_runtime", "max_retries",
+        "kanban_id", "updated", "tags",
+    ]
+    ordered = {k: fm[k] for k in preferred if k in fm}
+    for k, v in fm.items():
+        if k not in ordered:
+            ordered[k] = v
+    yaml_str = yaml.safe_dump(ordered, sort_keys=False, allow_unicode=True, default_flow_style=False).strip()
+    return f"---\n{yaml_str}\n---\n\n{body.lstrip(chr(10)).rstrip()}\n"
+
+
+def _atomic_write(path: Path, content: str) -> None:
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(content)
+        os.chmod(tmp, 0o664)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _is_queue_note(path: Path) -> bool:
+    return (
+        path.is_file()
+        and path.suffix.lower() == ".md"
+        and not path.name.startswith((".", "_"))
+        and path.name.lower() not in {"readme.md", "template.md", "index.md"}
+    )
+
+
+def _extract_title(path: Path, body: str) -> str:
+    for line in body.splitlines():
+        m = re.match(r"^#\s+(.+?)\s*$", line)
+        if m:
+            return m.group(1).strip()
+    return path.stem
+
+
+def _strip_managed_sections(body: str) -> str:
+    cleaned = re.sub(re.escape(RESULT_START) + r".*?" + re.escape(RESULT_END), "", body, flags=re.S)
+    m = REPLY_HEADING_RE.search(cleaned)
+    if m:
+        cleaned = cleaned[: m.start()]
+    return cleaned.strip()
+
+
+def _extract_and_consume_reply(body: str) -> tuple[str, str]:
+    matches = list(REPLY_HEADING_RE.finditer(body))
+    if not matches:
+        return "", body
+    last = matches[-1]
+    visible = re.sub(r"<!--.*?-->", "", body[last.end() :], flags=re.S).strip()
+    if not visible:
+        return "", body
+    ts = datetime.now().strftime("%Y-%m-%d %H:%M")
+    archived = body[: last.start()].rstrip() + f"\n\n### Sent Reply ({ts})\n\n{visible}\n"
+    return visible, archived
+
+
+def _parse_runtime_seconds(raw: Any) -> int:
+    if raw is None:
+        return DEFAULT_MAX_RUNTIME_SECONDS
+    s = str(raw).strip().lower()
+    if s.isdigit():
+        return int(s)
+    m = re.match(r"^(\d+)\s*([smh])$", s)
+    if not m:
+        return DEFAULT_MAX_RUNTIME_SECONDS
+    val, unit = int(m.group(1)), m.group(2)
+    return val * {"s": 1, "m": 60, "h": 3600}[unit]
+
+
+def _resolve_workspace(fm: dict[str, Any]) -> tuple[str | None, str | None]:
+    raw = str(fm.get("workspace") or fm.get("repo") or "").strip()
+    if not raw:
+        return "dir", "/home/swage"
+    if raw.lower() in REPO_ALIASES:
+        return REPO_ALIASES[raw.lower()]
+    if raw.startswith("dir:"):
+        return "dir", raw[4:]
+    if raw.startswith("worktree:"):
+        return "worktree", raw[9:]
+    if raw in {"scratch", "worktree"}:
+        return raw, None
+    if raw.startswith("/"):
+        return "dir", raw
+    return "dir", "/home/swage"
+
+
+def _resolve_assignee(fm: dict[str, Any]) -> str:
+    explicit = str(fm.get("assignee") or "").strip()
+    if explicit:
+        return explicit
+    raw_model = str(fm.get("model") or "").strip().lower()
+    if raw_model in {"local", "qwen", "qwen4", "qwen4-35b-a3b"}:
+        return LOCAL_WORKER_PROFILE
+    return ORCHESTRATOR_PROFILE
+
+
+def _resolve_model(fm: dict[str, Any]) -> tuple[str | None, str | None]:
+    raw_model = str(fm.get("model") or "").strip()
+    raw_provider = str(fm.get("provider") or "").strip() or None
+    if not raw_model:
+        return None, None
+    if raw_model.lower() in MODEL_ALIASES:
+        return MODEL_ALIASES[raw_model.lower()]
+    return raw_model, raw_provider
+
+
+def _resolve_skills(fm: dict[str, Any]) -> list[str] | None:
+    raw = fm.get("skills")
+    if not raw:
+        return None
+    if isinstance(raw, list):
+        return [str(s).strip() for s in raw if str(s).strip()] or None
+    return [s.strip() for s in str(raw).split(",") if s.strip()] or None
+
+
+def main(auto_promote_triage: bool = True) -> dict[str, Any]:
+    secrets = _vault_read_secret("homelab/windmill-workflows/hermes")
+    api_url = (secrets.get("hermes_api_url") or os.environ.get("HERMES_API_URL", "http://hermes.swage:9120")).rstrip("/")
+    token = secrets["hermes_dashboard_token"]
+    headers = _hermes_headers(token)
+
+    summary: dict[str, Any] = {"created": [], "resumed": [], "promoted_triage": [], "skipped": []}
+    now = time.time()
+
+    if QUEUE_DIR.exists():
+        notes = sorted((p for p in QUEUE_DIR.iterdir() if _is_queue_note(p)), key=lambda p: p.stat().st_mtime)
+        for path in notes:
+            st = path.stat()
+            if (now - st.st_mtime) < SETTLE_SECONDS:
+                continue
+            fm, body = _split_frontmatter(path.read_text(encoding="utf-8"))
+            status = str(fm.get("status") or "").strip().lower()
+            if status != "ready":
+                continue
+
+            kanban_id = str(fm.get("kanban_id") or "").strip()
+            if not kanban_id:
+                ws_kind, ws_path = _resolve_workspace(fm)
+                model_ov, prov_ov = _resolve_model(fm)
+                idem_key = "obsidian:" + hashlib.sha256(f"{path.name}:{int(st.st_ctime)}".encode()).hexdigest()[:16]
+                payload: dict[str, Any] = {
+                    "title": _extract_title(path, body),
+                    "body": _strip_managed_sections(body) + AUTONOMOUS_FOOTER,
+                    "assignee": _resolve_assignee(fm),
+                    "priority": int(fm.get("priority") or 0),
+                    "workspace_kind": ws_kind,
+                    "workspace_path": ws_path,
+                    "triage": bool(fm.get("triage", False)),
+                    "idempotency_key": idem_key,
+                    "max_runtime_seconds": _parse_runtime_seconds(fm.get("max_runtime")),
+                    "skills": _resolve_skills(fm),
+                    "goal_mode": bool(fm.get("goal", False)),
+                    "goal_max_turns": fm.get("goal_max_turns"),
+                    "model_override": model_ov,
+                    "provider_override": prov_ov,
+                }
+                resp = requests.post(f"{api_url}/api/plugins/kanban/tasks", json=payload, headers=headers, timeout=20)
+                resp.raise_for_status()
+                created = resp.json()
+                new_id = created.get("id") or (created.get("task") or {}).get("id")
+                fm["kanban_id"] = new_id
+                fm["status"] = "queued"
+                fm["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+                _atomic_write(path, _render_note(fm, body))
+                summary["created"].append({"file": path.name, "kanban_id": new_id})
+            else:
+                reply_text, archived_body = _extract_and_consume_reply(body)
+                if reply_text:
+                    c_resp = requests.post(
+                        f"{api_url}/api/plugins/kanban/tasks/{kanban_id}/comments",
+                        json={"body": reply_text, "author": "Swage"},
+                        headers=headers,
+                        timeout=15,
+                    )
+                    c_resp.raise_for_status()
+                p_resp = requests.patch(
+                    f"{api_url}/api/plugins/kanban/tasks/{kanban_id}",
+                    json={"status": "ready"},
+                    headers=headers,
+                    timeout=15,
+                )
+                p_resp.raise_for_status()
+                fm["status"] = "queued"
+                fm["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+                _atomic_write(path, _render_note(fm, archived_body))
+                summary["resumed"].append({"file": path.name, "kanban_id": kanban_id, "had_reply": bool(reply_text)})
+
+    if auto_promote_triage:
+        board_resp = requests.get(f"{api_url}/api/plugins/kanban/board", headers=headers, timeout=15)
+        board_resp.raise_for_status()
+        board_data = board_resp.json()
+        triage_tasks = [
+            t
+            for col in (board_data.get("columns") or [])
+            if col.get("name") == "triage"
+            for t in (col.get("tasks") or [])
+        ]
+        for t in triage_tasks:
+            tid = t["id"]
+            assignee = (t.get("assignee") or "").strip()
+            patch_body: dict[str, Any] = {"status": "ready"}
+            if assignee in {"", "default"}:
+                patch_body["assignee"] = ORCHESTRATOR_PROFILE
+            r = requests.patch(f"{api_url}/api/plugins/kanban/tasks/{tid}", json=patch_body, headers=headers, timeout=15)
+            if r.ok:
+                summary["promoted_triage"].append(tid)
+
+    return summary

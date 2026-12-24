@@ -1,9 +1,11 @@
 ---
-# Omarchy / Arch Linux llama.cpp inference worker for RTX-Greed (RTX 5070 Ti + 64 GB DDR5).
-# Strictly scoped to Archlinux — skips Windows or Debian/Ubuntu hosts automatically.
+# Stateless llama.cpp inference worker role for pooled GPU nodes:
+#   - RTX-Greed (Arch Linux / Omarchy, RTX 5070 Ti + GPU yield guard)
+#   - rtxserver (Ubuntu, RTX 3060 12 GB, always-on baseline)
+# Skips Windows or unsupported OS families automatically.
 
-- name: Configure RTX-Greed llama.cpp worker (Omarchy / Arch Linux only)
-  when: ansible_facts['os_family'] == "Archlinux"
+- name: Configure stateless llama.cpp worker (Linux GPU nodes)
+  when: ansible_facts['os_family'] in ["Archlinux", "Debian"]
   block:
     - name: Resolve worker owner UID
       ansible.builtin.getent:
@@ -22,7 +24,7 @@
           - "XDG_RUNTIME_DIR=/run/user/{{ ansible_facts.getent_passwd[llama_worker_owner][1] }}"
           - "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{{ ansible_facts.getent_passwd[llama_worker_owner][1] }}/bus"
 
-    - name: Enable systemd user lingering so llama-server can run without active login
+    - name: Enable systemd user lingering so llama-server runs without active login
       ansible.builtin.command:
         argv:
           - loginctl
@@ -45,7 +47,7 @@
         - "/home/{{ llama_worker_owner }}/.local/bin"
         - "/home/{{ llama_worker_owner }}/.config/systemd/user"
 
-    - name: Template llama-server.service (RTX 5070 Ti + 64 GB DDR5 tuning)
+    - name: Template llama-server.service (LAN-reachable for Traefik llm.swage pool)
       ansible.builtin.template:
         src: llama-server.service.j2
         dest: "/home/{{ llama_worker_owner }}/.config/systemd/user/llama-server.service"
@@ -54,50 +56,82 @@
         mode: "0644"
       notify: Reload llama-worker systemd
 
-    - name: Template GPU yield guard script
-      ansible.builtin.template:
-        src: llama-worker-guard.sh.j2
-        dest: "{{ llama_worker_dir }}/llama-worker-guard.sh"
-        owner: "{{ llama_worker_owner }}"
-        group: "{{ llama_worker_owner }}"
-        mode: "0755"
+    - name: Template GPU yield guard & toggle helper (workstation nodes)
+      when: llama_worker_guard_enabled | bool
+      block:
+        - name: Template GPU yield guard script
+          ansible.builtin.template:
+            src: llama-worker-guard.sh.j2
+            dest: "{{ llama_worker_dir }}/llama-worker-guard.sh"
+            owner: "{{ llama_worker_owner }}"
+            group: "{{ llama_worker_owner }}"
+            mode: "0755"
 
-    - name: Template manual pause/resume/toggle helper
-      ansible.builtin.template:
-        src: llama-worker-toggle.sh.j2
-        dest: "/home/{{ llama_worker_owner }}/.local/bin/llama-worker-toggle"
-        owner: "{{ llama_worker_owner }}"
-        group: "{{ llama_worker_owner }}"
-        mode: "0755"
+        - name: Template manual pause/resume/toggle helper
+          ansible.builtin.template:
+            src: llama-worker-toggle.sh.j2
+            dest: "/home/{{ llama_worker_owner }}/.local/bin/llama-worker-toggle"
+            owner: "{{ llama_worker_owner }}"
+            group: "{{ llama_worker_owner }}"
+            mode: "0755"
 
-    - name: Template llama-worker-guard systemd unit & timer
-      ansible.builtin.template:
-        src: "{{ item }}.j2"
-        dest: "/home/{{ llama_worker_owner }}/.config/systemd/user/{{ item }}"
-        owner: "{{ llama_worker_owner }}"
-        group: "{{ llama_worker_owner }}"
-        mode: "0644"
-      loop:
-        - llama-worker-guard.service
-        - llama-worker-guard.timer
-      notify: Reload llama-worker systemd
+        - name: Template llama-worker-guard systemd unit & timer
+          ansible.builtin.template:
+            src: "{{ item }}.j2"
+            dest: "/home/{{ llama_worker_owner }}/.config/systemd/user/{{ item }}"
+            owner: "{{ llama_worker_owner }}"
+            group: "{{ llama_worker_owner }}"
+            mode: "0644"
+          loop:
+            - llama-worker-guard.service
+            - llama-worker-guard.timer
+          notify: Reload llama-worker systemd
 
-    - name: Flush handlers before enabling timer
+    - name: Flush handlers before managing services
       ansible.builtin.meta: flush_handlers
 
-    - name: Enable and start llama-worker-guard.timer
+    - name: Enable and start llama-worker-guard.timer on guarded workstations
       ansible.builtin.command:
-        argv: "{{ _lw_runuser_prefix + ['systemctl', '--user', ('enable' if (llama_worker_guard_enabled | bool) else 'disable'), '--now', 'llama-worker-guard.timer'] }}"
-      when: not ansible_check_mode
+        argv: "{{ _lw_runuser_prefix + ['systemctl', '--user', 'enable', '--now', 'llama-worker-guard.timer'] }}"
+      when:
+        - llama_worker_guard_enabled | bool
+        - not ansible_check_mode
       changed_when: false
 
-    - name: Check UFW status on RTX-Greed
+    - name: Check whether llama-server binary and Qwen4 GGUF model are present
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ llama_worker_bin_dir }}/llama-server"
+        - "{{ llama_worker_model_path }}"
+      register: _lw_assets
+
+    - name: Enable and start always-on llama-server on dedicated inference nodes
+      ansible.builtin.command:
+        argv: "{{ _lw_runuser_prefix + ['systemctl', '--user', 'enable', '--now', 'llama-server.service'] }}"
+      when:
+        - llama_worker_autostart | bool
+        - not ansible_check_mode
+        - _lw_assets.results | selectattr('stat.exists', 'equalto', false) | list | length == 0
+      changed_when: false
+
+    - name: Disable retired legacy Hermes user services on pure GPU worker nodes
+      ansible.builtin.command:
+        argv: "{{ _lw_runuser_prefix + ['systemctl', '--user', 'disable', '--now', item] }}"
+      loop: "{{ llama_worker_legacy_user_units }}"
+      when:
+        - llama_worker_retire_legacy_hermes | bool
+        - not ansible_check_mode
+      failed_when: false
+      changed_when: false
+
+    - name: Check UFW status before opening llama-server port
       ansible.builtin.command: ufw status
       register: _lw_ufw
       changed_when: false
       failed_when: false
 
-    - name: Allow LAN & k3s cluster to reach RTX-Greed llama-server when UFW is active
+    - name: Allow LAN & k3s cluster to reach llama-server when UFW is active
       community.general.ufw:
         rule: allow
         port: "{{ llama_worker_port | string }}"
@@ -109,19 +143,9 @@
         - 10.42.0.0/16
       when: "'Status: active' in (_lw_ufw.stdout | default(''))"
 
-    - name: Check whether llama-server binary and Qwen4 GGUF model are present
-      ansible.builtin.stat:
-        path: "{{ item }}"
-      loop:
-        - "{{ llama_worker_bin_dir }}/llama-server"
-        - "{{ llama_worker_model_path }}"
-      register: _lw_assets
-
-    - name: Remind operator how to sync llama.cpp & Qwen4 weights from rtxserver if missing
+    - name: Remind operator if llama-server binary or Qwen4 GGUF weights are missing
       ansible.builtin.debug:
         msg: >-
-          Missing llama-server binary or Qwen4 GGUF weights on RTX-Greed.
-          Sync them over LAN from rtxserver with:
-          rsync -avP swage@rtxserver.swage:~/hermes-homelab/llama-cpp/ {{ llama_worker_dir }}/llama-cpp/ &&
-          rsync -avP swage@rtxserver.swage:~/hermes-homelab/models/Qwen4-35B-A3B/ {{ llama_worker_model_dir }}/
+          Missing llama-server binary or Qwen4 GGUF weights on {{ inventory_hostname }}.
+          Expected {{ llama_worker_bin_dir }}/llama-server and {{ llama_worker_model_path }}.
       when: _lw_assets.results | selectattr('stat.exists', 'equalto', false) | list | length > 0

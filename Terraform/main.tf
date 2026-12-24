@@ -305,3 +305,216 @@ resource "htpasswd_password" "vm_password" {
   password = onepassword_item._1pass_vm_entry[each.key].password
   salt     = random_password.vm_salt[each.key].result
 }
+
+# ============================================================================
+# Proxmox HA LXC Containers (Phase 1 LXC Foundation)
+# ============================================================================
+
+variable "lxcs" {
+  description = "Map of Proxmox LXC containers managed by Terraform"
+  type = map(object({
+    name         = string
+    node_name    = optional(string)
+    cpu          = number
+    memory       = number # MiB
+    swap         = optional(number)
+    disk_size    = optional(number) # GiB
+    mac          = string
+    ip           = string
+    ha           = optional(bool)
+    unprivileged = optional(bool)
+    nesting      = optional(bool)
+    datastore_id = optional(string)
+  }))
+  default = {}
+}
+
+variable "lxc_template_url" {
+  description = "Ubuntu LXC template URL downloaded once to shared CephFS"
+  type        = string
+  default     = "http://download.proxmox.com/images/system/ubuntu-26.04-standard_26.04-1_amd64.tar.zst"
+}
+
+variable "lxc_template_file_name" {
+  description = "Filename of the Ubuntu LXC template stored on shared CephFS"
+  type        = string
+  default     = "ubuntu-26.04-standard_26.04-1_amd64.tar.zst"
+}
+
+variable "lxc_template_datastore_id" {
+  description = "Cluster-shared datastore storing LXC templates (vztmpl)"
+  type        = string
+  default     = "cephfs"
+}
+
+locals {
+  lxc_is_ha = {
+    for k, ct in var.lxcs : k => coalesce(ct.ha, true)
+  }
+
+  lxc_datastores = {
+    for k, ct in var.lxcs : k => coalesce(
+      ct.datastore_id,
+      local.lxc_is_ha[k] ? var.default_vm_datastore_id : var.local_vm_datastore_id
+    )
+  }
+
+  lxc_nodes = {
+    for k, ct in var.lxcs : k => coalesce(ct.node_name, "knight")
+  }
+}
+
+# Shared Ubuntu LXC template stored once on CephFS (accessible to all Proxmox nodes)
+resource "proxmox_virtual_environment_download_file" "ubuntu_lxc_template" {
+  count = length(var.lxcs) > 0 ? 1 : 0
+
+  content_type        = "vztmpl"
+  datastore_id        = var.lxc_template_datastore_id
+  node_name           = "knight"
+  url                 = var.lxc_template_url
+  file_name           = var.lxc_template_file_name
+  overwrite           = false
+  overwrite_unmanaged = true
+  upload_timeout      = 1800
+}
+
+resource "unifi_user" "lxc_client" {
+  for_each = var.lxcs
+
+  mac              = each.value.mac
+  name             = each.value.name
+  fixed_ip         = each.value.ip
+  network_id       = data.unifi_network.lan.id
+  note             = "[Proxmox LXC] Created by Terraform"
+  local_dns_record = "${each.value.name}.${var.domain}"
+}
+
+resource "onepassword_item" "_1pass_lxc_entry" {
+  for_each = var.lxcs
+
+  vault    = "lqttkuu6qlvnzrcxpemr6w376i"
+  category = "login"
+
+  lifecycle {
+    ignore_changes = [password]
+  }
+
+  title      = each.value.name
+  note_value = "[Proxmox LXC] Created by Terraform"
+  url        = "${each.value.name}.${var.domain}"
+
+  username = "swage"
+  password_recipe {
+    length  = 50
+    symbols = false
+  }
+
+  section {
+    label = "Networking"
+
+    field {
+      label = "MAC Address"
+      type  = "STRING"
+      value = each.value.mac
+    }
+
+    field {
+      label = "IP Address"
+      type  = "URL"
+      value = each.value.ip
+    }
+  }
+}
+
+resource "proxmox_virtual_environment_container" "ubuntu_lxc" {
+  for_each = var.lxcs
+
+  description   = local.lxc_is_ha[each.key] ? "[Proxmox HA LXC] Managed by Terraform" : "[Proxmox Pinned LXC] Managed by Terraform"
+  node_name     = local.lxc_nodes[each.key]
+  unprivileged  = coalesce(each.value.unprivileged, true)
+  start_on_boot = true
+  started       = true
+
+  tags = local.lxc_is_ha[each.key] ? [
+    "ubuntu",
+    "lxc",
+    "ha-enabled",
+    "terraform-managed",
+  ] : [
+    "ubuntu",
+    "lxc",
+    "pinned-host",
+    "terraform-managed",
+  ]
+
+  operating_system {
+    template_file_id = proxmox_virtual_environment_download_file.ubuntu_lxc_template[0].id
+    type             = "ubuntu"
+  }
+
+  cpu {
+    cores = each.value.cpu
+  }
+
+  memory {
+    dedicated = each.value.memory
+    swap      = coalesce(each.value.swap, 512)
+  }
+
+  disk {
+    datastore_id = local.lxc_datastores[each.key]
+    size         = coalesce(each.value.disk_size, 4)
+  }
+
+  features {
+    nesting = coalesce(each.value.nesting, true)
+  }
+
+  network_interface {
+    name        = "eth0"
+    bridge      = "vmbr0"
+    mac_address = upper(unifi_user.lxc_client[each.key].mac)
+  }
+
+  initialization {
+    hostname = each.value.name
+
+    ip_config {
+      ipv4 {
+        address = "dhcp"
+      }
+    }
+
+    user_account {
+      keys     = ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHNVigjWD/3m7VN4DxPG8nadvsq6eBb/NBNH0iomRVih"]
+      password = onepassword_item._1pass_lxc_entry[each.key].password
+    }
+  }
+
+  lifecycle {
+    ignore_changes = [
+      node_name,   # Essential for HA so Proxmox migration doesn't trigger Terraform drift
+      mount_point, # Host CephFS bind-mounts (mp0) are attached on Proxmox hosts (root@pam only)
+      operating_system[0].template_file_id,
+    ]
+  }
+}
+
+resource "proxmox_virtual_environment_haresource" "lxc_ha" {
+  for_each = {
+    for k, ct in var.lxcs : k => ct
+    if local.lxc_is_ha[k]
+  }
+
+  resource_id  = "ct:${proxmox_virtual_environment_container.ubuntu_lxc[each.key].vm_id}"
+  state        = "started"
+  max_relocate = 3
+  max_restart  = 3
+}
+
+output "lxc_vm_ids" {
+  description = "Map of Terraform-managed LXC names to Proxmox CTIDs"
+  value = {
+    for k, ct in proxmox_virtual_environment_container.ubuntu_lxc : k => ct.vm_id
+  }
+}

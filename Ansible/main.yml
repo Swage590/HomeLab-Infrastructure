@@ -77,11 +77,20 @@
     - role: rtxserver
       become: true
       tags: rtxserver
+
+- hosts: hermes_mgmt
+  roles:
     - role: hermes
       become: true
       tags: hermes
 
-- hosts: RTX-Greed
+- hosts: obsidian-sync
+  roles:
+    - role: obsidian-sync
+      become: true
+      tags: obsidian-sync
+
+- hosts: llama_worker
   roles:
     - role: llama-worker
       become: true

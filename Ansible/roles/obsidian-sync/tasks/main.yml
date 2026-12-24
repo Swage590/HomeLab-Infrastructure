@@ -1,0 +1,115 @@
+---
+# Provision the headless Obsidian Sync daemon (`ob sync --continuous`) inside
+# the `obsidian-sync` Proxmox HA LXC, writing to CephFS bind-mounted at
+# `/mnt/obsidian` (backed by `/mnt/pve/cephfs/sharedrive/Lab/obsidian`).
+
+- name: Ensure obsidian-sync user group exists (UID/GID aligned with CephFS)
+  ansible.builtin.group:
+    name: "{{ obsidian_sync_user }}"
+    gid: "{{ obsidian_sync_gid }}"
+    state: present
+
+- name: Ensure obsidian-sync user exists
+  ansible.builtin.user:
+    name: "{{ obsidian_sync_user }}"
+    uid: "{{ obsidian_sync_uid }}"
+    group: "{{ obsidian_sync_user }}"
+    groups:
+      - sudo
+    shell: /bin/bash
+    create_home: true
+    state: present
+
+- name: Install base packages for NodeSource and Obsidian Sync
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - curl
+      - gnupg
+      - sudo
+    state: present
+    update_cache: true
+
+- name: Ensure APT keyrings directory exists
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    mode: "0755"
+
+- name: Download NodeSource GPG key
+  ansible.builtin.get_url:
+    url: https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key
+    dest: /etc/apt/keyrings/nodesource.asc
+    mode: "0644"
+
+- name: Configure NodeSource APT repository (Node {{ obsidian_sync_node_major }}.x)
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/nodesource.list
+    mode: "0644"
+    content: |
+      deb [signed-by=/etc/apt/keyrings/nodesource.asc] https://deb.nodesource.com/node_{{ obsidian_sync_node_major }}.x nodistro main
+
+- name: Install Node.js {{ obsidian_sync_node_major }}.x
+  ansible.builtin.apt:
+    name: nodejs
+    state: present
+    update_cache: true
+
+- name: Check if obsidian-headless (`ob`) CLI is installed
+  ansible.builtin.command: which ob
+  register: _ob_bin
+  changed_when: false
+  failed_when: false
+
+- name: Install obsidian-headless globally via npm
+  ansible.builtin.command:
+    argv:
+      - npm
+      - install
+      - -g
+      - "{{ obsidian_sync_npm_package }}"
+  when: _ob_bin.rc != 0
+
+- name: Ensure /mnt/obsidian mountpoint exists with shared group-writable perms
+  ansible.builtin.file:
+    path: "{{ obsidian_sync_dir }}"
+    state: directory
+    owner: "{{ obsidian_sync_user }}"
+    group: "{{ obsidian_sync_user }}"
+    mode: "2775"
+
+- name: Check whether obsidian-sync has been authenticated (`ob login`) and linked
+  ansible.builtin.stat:
+    path: "{{ obsidian_sync_dir }}/.obsidian"
+  register: _obsidian_sync_auth
+
+- name: Deploy obsidian-sync systemd service
+  ansible.builtin.template:
+    src: obsidian-sync.service.j2
+    dest: "/etc/systemd/system/{{ obsidian_sync_service_name }}.service"
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Reload systemd daemon
+    - Restart obsidian-sync
+
+- name: Flush handlers before enabling service
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable and start obsidian-sync when vault is already linked
+  ansible.builtin.systemd:
+    name: "{{ obsidian_sync_service_name }}"
+    enabled: true
+    state: started
+  when: _obsidian_sync_auth.stat.exists
+
+- name: Remind operator to complete one-time Obsidian Sync login if not yet linked
+  ansible.builtin.debug:
+    msg: >-
+      obsidian-sync.service is installed but {{ obsidian_sync_dir }}/.obsidian does not exist yet.
+      Run once on obsidian-sync as {{ obsidian_sync_user }}:
+        ob login && ob sync-setup --vault "Cloud Sync Vault" --path {{ obsidian_sync_dir }}
+      Then enable & start:
+        sudo systemctl enable --now {{ obsidian_sync_service_name }}
+  when: not _obsidian_sync_auth.stat.exists

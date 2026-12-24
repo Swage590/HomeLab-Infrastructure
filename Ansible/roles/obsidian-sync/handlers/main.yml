@@ -1,0 +1,10 @@
+---
+- name: Reload systemd daemon
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+- name: Restart obsidian-sync
+  ansible.builtin.systemd:
+    name: "{{ obsidian_sync_service_name }}"
+    state: restarted
+  when: _obsidian_sync_auth.stat.exists | default(false)

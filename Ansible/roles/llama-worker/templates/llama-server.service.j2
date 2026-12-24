@@ -1,5 +1,5 @@
 [Unit]
-Description=llama.cpp Worker - Qwen4-35B-A3B (RTX 5070 Ti 16GB + 64GB DDR5)
+Description={{ llama_worker_description }}
 After=network-online.target
 Wants=network-online.target
 
@@ -22,6 +22,9 @@ ExecStart={{ llama_worker_bin_dir }}/llama-server \
   --cache-type-k q8_0 \
   --cache-type-v q8_0 \
   --load-mode mmap \
+{% if llama_worker_lazy_mode | bool %}
+  --lazy-mode on \
+{% endif %}
   -ot per_layer_token_embd=CPU \
   --fit off \
   -ngl 99 \
@@ -38,7 +41,7 @@ ExecStart={{ llama_worker_bin_dir }}/llama-server \
   --reasoning-budget 8192 \
   --reasoning-budget-message "[Thinking budget reached — concluding now.]" \
   --n-predict 12288
-Restart=on-failure
+Restart=always
 RestartSec=10
 StandardOutput=journal
 StandardError=journal

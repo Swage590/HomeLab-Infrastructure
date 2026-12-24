@@ -1,0 +1,19 @@
+[Unit]
+Description=Hermes Agent Gateway & Webapp (Management Plane)
+After=network-online.target mnt-sharedrive.mount
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/{{ hermes_owner }}
+Environment="HOME=/home/{{ hermes_owner }}"
+Environment="HERMES_HOME={{ hermes_home }}"
+Environment="PATH=/home/{{ hermes_owner }}/bin:/home/{{ hermes_owner }}/.local/bin:{{ hermes_home }}/bin:{{ hermes_home }}/hermes-agent/.hermes/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+ExecStart={{ hermes_bin }} gateway run
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

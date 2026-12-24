@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# Deploy the 3 Hermes management scripts + schedules to Windmill via REST API.
+#
+# Usage:
+#   WINDMILL_TOKEN="<token>" WINDMILL_WORKSPACE="homelab" ./deploy-windmill.sh
+#
+# Create a Windmill token in https://windmill.swages.net -> User Settings -> Tokens.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+WINDMILL_URL="${WINDMILL_URL:-https://windmill.swages.net}"
+WINDMILL_WORKSPACE="${WINDMILL_WORKSPACE:-homelab}"
+: "${WINDMILL_TOKEN:?Set WINDMILL_TOKEN from Windmill UI (User Settings -> Tokens)}"
+
+api() {
+  local method="$1" path="$2"
+  shift 2
+  curl -fsS -X "$method" \
+    -H "Authorization: Bearer ${WINDMILL_TOKEN}" \
+    -H "Content-Type: application/json" \
+    "${WINDMILL_URL}/api/w/${WINDMILL_WORKSPACE}${path}" "$@"
+}
+
+echo "=== [1/3] Ensuring folder f/hermes exists in workspace '${WINDMILL_WORKSPACE}' ==="
+api POST "/folders/create" --data '{"name":"hermes"}' >/dev/null 2>&1 || true
+
+deploy_script() {
+  local path="$1" summary="$2" file="$3"
+  echo "Deploying script ${path} from $(basename "$file")..."
+  local payload
+  payload="$(python3 - "$path" "$summary" "$file" <<'PY'
+import json, sys
+from pathlib import Path
+path, summary, fp = sys.argv[1], sys.argv[2], Path(sys.argv[3])
+print(json.dumps({
+    "path": path,
+    "summary": summary,
+    "description": summary,
+    "content": fp.read_text(encoding="utf-8"),
+    "language": "python3",
+    "kind": "script",
+    "tag": "default",
+}))
+PY
+)"
+  api POST "/scripts/create" --data "$payload" >/dev/null
+}
+
+echo "=== [2/3] Deploying scripts ==="
+deploy_script "f/hermes/obsidian_to_kanban" \
+  "Obsidian Hermes Queue -> Hermes Kanban intake & triage promotion" \
+  "${SCRIPT_DIR}/obsidian_to_kanban.py"
+
+deploy_script "f/hermes/kanban_to_obsidian_and_ha" \
+  "Hermes Kanban -> Obsidian result writeback & Home Assistant alerts" \
+  "${SCRIPT_DIR}/kanban_to_obsidian_and_ha.py"
+
+deploy_script "f/hermes/gpu_pool_controller" \
+  "Dynamic GPU pool health controller (0/1/2 GPUs) for Hermes Kanban" \
+  "${SCRIPT_DIR}/gpu_pool_controller.py"
+
+upsert_schedule() {
+  local sched_path="$1" script_path="$2" cron="$3" summary="$4"
+  echo "Configuring schedule ${sched_path} (${cron}) -> ${script_path}..."
+  local payload
+  payload="$(jq -cn \
+    --arg p "$sched_path" \
+    --arg sp "$script_path" \
+    --arg c "$cron" \
+    --arg s "$summary" \
+    '{path:$p, schedule:$c, timezone:"America/New_York", script_path:$sp, is_flow:false, args:{}, enabled:true, summary:$s}')"
+  if ! api POST "/schedules/create" --data "$payload" >/dev/null 2>&1; then
+    api POST "/schedules/update/${sched_path}" --data "$payload" >/dev/null
+  fi
+}
+
+echo "=== [3/3] Creating/updating schedules ==="
+upsert_schedule "f/hermes/obsidian_to_kanban_sched" \
+  "f/hermes/obsidian_to_kanban" \
+  "*/30 * * * * *" \
+  "Poll /mnt/obsidian/Hermes Queue every 30s"
+
+upsert_schedule "f/hermes/kanban_to_obsidian_sched" \
+  "f/hermes/kanban_to_obsidian_and_ha" \
+  "0 * * * * *" \
+  "Reconcile Hermes Kanban status/results back to Obsidian every 60s"
+
+upsert_schedule "f/hermes/gpu_pool_controller_sched" \
+  "f/hermes/gpu_pool_controller" \
+  "*/30 * * * * *" \
+  "Probe rtxserver + RTX-Greed every 30s and scale Hermes local-worker concurrency"
+
+echo ""
+echo "Done! All 3 Hermes scripts and schedules are live in Windmill workspace '${WINDMILL_WORKSPACE}'."

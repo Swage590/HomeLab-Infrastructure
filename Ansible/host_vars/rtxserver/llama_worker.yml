@@ -1,0 +1,13 @@
+---
+# rtxserver (RTX 3060 12 GB, Ubuntu) — stateless always-on llama-worker node.
+# Reuses existing llama.cpp binaries and Qwen4-35B-A3B GGUF weights under
+# ~/hermes-homelab, and disables legacy Hermes management units once applied.
+
+llama_worker_description: "llama.cpp Server - Qwen4-35B-A3B (rtxserver RTX 3060 12GB, NVMe Engram Offload + MTP)"
+llama_worker_dir: "/home/{{ llama_worker_owner }}/hermes-homelab"
+llama_worker_ncmoe: 30
+llama_worker_moe_cache_mib: 2048
+llama_worker_lazy_mode: true
+llama_worker_guard_enabled: false
+llama_worker_autostart: true
+llama_worker_retire_legacy_hermes: true

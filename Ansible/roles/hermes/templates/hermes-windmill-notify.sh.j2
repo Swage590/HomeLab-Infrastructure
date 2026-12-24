@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Hermes agent hook -> Windmill webhook bridge.
+# Replaces the legacy host-local HA notification script; Windmill handles both
+# Obsidian result writeback and Home Assistant alerts using Vault k8s-auth.
+#
+# Expected env (loaded from ~/.hermes/.env if unset):
+#   WINDMILL_WEBHOOK_TOKEN  (Windmill bearer token for f/hermes webhook)
+#   WINDMILL_WEBHOOK_URL    (defaults to {{ hermes_windmill_webhook_url }})
+set -euo pipefail
+
+MODE="${1:-notify}"
+PAYLOAD="$(cat || true)"
+[[ -n "$PAYLOAD" ]] || PAYLOAD="{}"
+
+ENV_FILE="${HERMES_HOME:-$HOME/.hermes}/.env"
+if [[ -z "${WINDMILL_WEBHOOK_TOKEN:-}" && -f "$ENV_FILE" ]]; then
+  WINDMILL_WEBHOOK_TOKEN="$(grep '^WINDMILL_WEBHOOK_TOKEN=' "$ENV_FILE" | head -1 | cut -d= -f2- || true)"
+fi
+WEBHOOK_URL="${WINDMILL_WEBHOOK_URL:-{{ hermes_windmill_webhook_url }}}"
+
+[[ -n "${WINDMILL_WEBHOOK_TOKEN:-}" ]] || exit 0
+
+BODY="$(jq -cn --arg mode "$MODE" --argjson payload "$PAYLOAD" '{mode: $mode, event: $payload}' 2>/dev/null || printf '{"mode":"%s"}' "$MODE")"
+
+curl -fsS --max-time 8 \
+  -X POST \
+  -H "Authorization: Bearer ${WINDMILL_WEBHOOK_TOKEN}" \
+  -H "Content-Type: application/json" \
+  --data "$BODY" \
+  "$WEBHOOK_URL" >/dev/null 2>&1 || true

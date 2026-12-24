@@ -22,17 +22,27 @@
 # ============================================================================
 set -euo pipefail
 
+# Resolve 1Password CLI binary (`op-hermes` on Hermes host, else `op`)
+OP_BIN="$(command -v op-hermes 2>/dev/null || command -v op 2>/dev/null || true)"
+[[ -n "$OP_BIN" ]] || { echo "ERROR: neither 'op-hermes' nor 'op' found in PATH" >&2; exit 1; }
+
 # 1Password service-account token: onepassword provider (_1pass_vm_entry) + AppRole bootstrap
-if [[ -z "${OP_SERVICE_ACCOUNT_TOKEN:-}" ]]; then
-    export OP_SERVICE_ACCOUNT_TOKEN="$(grep '^OP_SERVICE_ACCOUNT_TOKEN=' "$HOME/.hermes/.env" | head -1 | cut -d= -f2-)"
+if [[ -z "${OP_SERVICE_ACCOUNT_TOKEN:-}" ]] && [[ -f "$HOME/.hermes/.env" ]]; then
+    _env_op="$(grep '^OP_SERVICE_ACCOUNT_TOKEN=' "$HOME/.hermes/.env" | head -1 | cut -d= -f2- || true)"
+    [[ -n "$_env_op" ]] && export OP_SERVICE_ACCOUNT_TOKEN="$_env_op"
+    unset _env_op
 fi
 
 # Proxmox SSH private key for snippet/cloud-init uploads (in-memory; unchanged source)
-export PROXMOX_VE_SSH_PRIVATE_KEY="$(op-hermes read 'op://Ansible/Terraform Proxmox SSH/id_ed25519')"
+export PROXMOX_VE_SSH_PRIVATE_KEY="$("$OP_BIN" read 'op://Ansible/Terraform Proxmox SSH/id_ed25519')"
 
 : "${VAULT_ADDR:=https://vault.swage:8200}"
-: "${VAULT_CACERT:=$HOME/.vault-ca.crt}"
-export VAULT_ADDR VAULT_CACERT
+export VAULT_ADDR
+if [[ -z "${VAULT_CACERT:-}" && -f "$HOME/.vault-ca.crt" ]]; then
+    export VAULT_CACERT="$HOME/.vault-ca.crt"
+fi
+CURL_CA_ARGS=()
+[[ -n "${VAULT_CACERT:-}" ]] && CURL_CA_ARGS=(--cacert "$VAULT_CACERT")
 
 # Split our own --approle flag off so it is not forwarded to terraform
 APPROLE=0
@@ -44,7 +54,7 @@ done
 if [[ "${VAULT_AUTH:-}" == "approle" ]] || (( APPROLE )); then
     # --- Hermes path: in-memory AppRole login; never reads/writes ~/.vault-token ---
     unset VAULT_TOKEN
-    _json="$(op-hermes item get 'Vault AppRole: Hermes' --vault Hermes --format=json)"
+    _json="$("$OP_BIN" item get 'Vault AppRole: Hermes' --vault Hermes --format=json)"
     # Confirm the 1P item actually carries both AppRole fields (neutral count var)
     _have="$(printf '%s' "$_json" | jq -r '[(.fields[]? | select(.label=="role_id") | .value), (.fields[]? | select(.label=="secret_id") | .value)] | map(select(. != null and . != "")) | length')"
     [[ "$_have" == "2" ]] || { echo "ERROR: could not read AppRole creds from 1Password ('Vault AppRole: Hermes')" >&2; exit 1; }
@@ -53,7 +63,7 @@ if [[ "${VAULT_AUTH:-}" == "approle" ]] || (( APPROLE )); then
     VAULT_TOKEN="$(
         printf '%s' "$_json" \
         | jq -c '{role_id: ([.fields[]? | select(.label=="role_id")][0].value), secret_id: ([.fields[]? | select(.label=="secret_id")][0].value)}' \
-        | curl -sS --max-time 15 --cacert "$VAULT_CACERT" -X POST \
+        | curl -sS --max-time 15 "${CURL_CA_ARGS[@]}" -X POST \
             -H 'Content-Type: application/json' --data @- \
             "$VAULT_ADDR/v1/auth/approle/login" | jq -r '.auth.client_token // empty' || true
     )"

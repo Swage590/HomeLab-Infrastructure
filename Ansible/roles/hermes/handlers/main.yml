@@ -4,19 +4,7 @@
     argv: "{{ _hermes_runuser_prefix + ['systemctl', '--user', 'daemon-reload'] }}"
   changed_when: true
   listen:
-    - Restart llama-server
-    - Restart obsidian-kanban-bridge
     - Restart hermes-gateway
-
-- name: Restart llama-server
-  ansible.builtin.command:
-    argv: "{{ _hermes_runuser_prefix + ['systemctl', '--user', 'restart', 'llama-server.service'] }}"
-  changed_when: true
-
-- name: Restart obsidian-kanban-bridge
-  ansible.builtin.command:
-    argv: "{{ _hermes_runuser_prefix + ['systemctl', '--user', 'restart', 'obsidian-kanban-bridge.service'] }}"
-  changed_when: true
 
 - name: Restart hermes-gateway
   ansible.builtin.command:
