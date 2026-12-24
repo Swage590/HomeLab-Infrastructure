@@ -49,4 +49,15 @@ lxcs = {
     mac       = "02:00:00:0a:15:0f"
     ip        = "10.59.20.13"
   }
+
+  # Phase 2A: Storehouse VM retired -> direct-swap HA LXC (same MAC/IP .20/:07)
+  storehouse = {
+    name      = "storehouse"
+    node_name = "barbarian"
+    cpu       = 2
+    memory    = 512
+    disk_size = 4
+    mac       = "02:00:00:0a:15:07"
+    ip        = "10.59.20.20"
+  }
 }

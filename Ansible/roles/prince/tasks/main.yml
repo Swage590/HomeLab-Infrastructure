@@ -1,2 +1,0 @@
-- name: Deploy Descry Docker Container
-  ansible.builtin.include_tasks: descry-playbook.yaml
