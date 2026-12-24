@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Authentik REST API helper using Hermes's dedicated Authentik API token.
+# Usage: ak-api GET /core/users/me/
+#        ak-api POST /providers/oauth2/ '{"name":"..."}'
+set -euo pipefail
+
+METHOD="${1:?usage: ak-api <METHOD> <API_PATH> [JSON_BODY]}"
+API_PATH="${2:?usage: ak-api <METHOD> <API_PATH> [JSON_BODY]}"
+BODY="${3:-}"
+
+AUTHENTIK_URL="${AUTHENTIK_URL:-https://auth.swages.net}"
+TOKEN="$(op-hermes item get 'Authentik API Token: Hermes' --vault Hermes --fields credential --reveal < /dev/null)"
+[[ -n "$TOKEN" ]] || { echo "ERROR: failed to read Authentik API token from 1Password" >&2; exit 1; }
+
+URL="${AUTHENTIK_URL%/}/api/v3/${API_PATH#/}"
+CURL_ARGS=(-fsS -X "$METHOD" -H "Authorization: Bearer ${TOKEN}" -H "Accept: application/json")
+if [[ -n "$BODY" ]]; then
+  CURL_ARGS+=(-H "Content-Type: application/json" --data "$BODY")
+fi
+
+exec curl "${CURL_ARGS[@]}" "$URL"

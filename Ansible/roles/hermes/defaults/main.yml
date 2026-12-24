@@ -1,7 +1,7 @@
 ---
 # Hermes Management Plane role — runs on the dedicated `Hermes` Proxmox HA VM
 # (10.59.20.14). Zero local GPU dependency: Gemini 4 Neon / 3.8 Flash handle
-# orchestration & auxiliary tasks, while `local-worker` delegates inference to
+# orchestration & auxiliary tasks, while `local-pool` delegates inference to
 # Traefik's pooled `http://llm.swage/v1` (RTX-Greed + rtxserver).
 
 hermes_owner: swage
@@ -22,8 +22,27 @@ hermes_local_llama_model_alias: "qwen4-35b-a3b"
 hermes_webapp_host: "0.0.0.0"
 hermes_webapp_port: 9120
 hermes_webapp_public_url: "https://hermes.swages.net"
+hermes_webapp_build_enabled: true
+hermes_webapp_dist_dir: "{{ hermes_home }}/hermes-agent/apps/desktop/dist-webapp"
+hermes_oidc_provider: "self-hosted"
 hermes_oidc_issuer: "https://auth.swages.net/application/o/hermes/"
 hermes_oidc_client_id: "hermes-webapp"
+
+# Reverse proxies allowed to supply X-Forwarded-Proto / X-Forwarded-For
+# (required so Authentik OIDC cookies get Secure/SameSite=None behind k3s Traefik)
+hermes_dashboard_trusted_proxies:
+  - "10.59.20.221"  # Shadow-Knight (k3s / Traefik)
+  - "10.59.20.222"  # Shadow-Warrior (k3s / Traefik)
+  - "10.59.20.223"  # Shadow-Paladin (k3s / Traefik)
+  - "10.59.20.224"  # Shadow-Barbarian (k3s / Traefik)
+  - "10.42.0.0/16"  # k3s pod CIDR
+
+# Hermes catalog plugins ensured installed and enabled on the management plane
+hermes_plugins:
+  - "hermes-mobile-app-connector"
+
+# Built-in Hermes Kanban board database path
+hermes_kanban_db: "{{ hermes_home }}/kanban.db"
 
 # Windmill webhook for instant Kanban -> Obsidian + HA notifications
 hermes_windmill_webhook_url: "https://windmill.swages.net/api/w/homelab/jobs/run/p/f/hermes/kanban_to_obsidian_and_ha"
@@ -32,7 +51,7 @@ hermes_windmill_webhook_url: "https://windmill.swages.net/api/w/homelab/jobs/run
 hermes_orchestrator_profile: "kanban-orchestrator"
 hermes_orchestrator_description: >-
   Gemini 4 Neon planner and reviewer: performs bounded read-only surveys,
-  clarifies requirements via kanban_block, decomposes DAGs for local-worker,
+  clarifies requirements via kanban_block, decomposes DAGs for local-pool,
   and verifies child handoffs before closing.
 hermes_orchestrator_model: "gemini-4-neon"
 hermes_orchestrator_provider: "gemini"
@@ -48,8 +67,8 @@ hermes_orchestrator_toolsets:
   - skills
   - memory
 
-# Local worker profile (pooled RTX-Greed + rtxserver via http://llm.swage/v1)
-hermes_worker_profile: "local-worker"
+# Local GPU pool worker profile (pooled RTX-Greed + rtxserver via http://llm.swage/v1)
+hermes_worker_profile: "local-pool"
 hermes_worker_description: >-
   Local Qwen4-35B-A3B execution worker (pooled across RTX-Greed and rtxserver):
   implements Ansible, Terraform, Flux/Kubernetes, scripts, and file edits.

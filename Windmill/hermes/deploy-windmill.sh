@@ -96,7 +96,7 @@ upsert_schedule "f/hermes/kanban_to_obsidian_sched" \
 upsert_schedule "f/hermes/gpu_pool_controller_sched" \
   "f/hermes/gpu_pool_controller" \
   "*/30 * * * * *" \
-  "Probe rtxserver + RTX-Greed every 30s and scale Hermes local-worker concurrency"
+  "Probe rtxserver + RTX-Greed every 30s and scale Hermes local-pool concurrency"
 
 echo ""
 echo "Done! All 3 Hermes scripts and schedules are live in Windmill workspace '${WINDMILL_WORKSPACE}'."

@@ -31,7 +31,7 @@ import yaml
 QUEUE_DIR = Path(os.environ.get("OBSIDIAN_QUEUE_DIR", "/mnt/obsidian/Hermes Queue"))
 SETTLE_SECONDS = float(os.environ.get("BRIDGE_SETTLE_SECONDS", "5"))
 ORCHESTRATOR_PROFILE = "kanban-orchestrator"
-LOCAL_WORKER_PROFILE = "local-worker"
+LOCAL_WORKER_PROFILE = "local-pool"
 DEFAULT_MAX_RUNTIME_SECONDS = 3600
 
 RESULT_START = "<!-- hermes-result:start -->"

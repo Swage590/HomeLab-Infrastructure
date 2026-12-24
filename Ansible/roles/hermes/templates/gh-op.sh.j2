@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# GitHub CLI wrapper fetching a transient PAT from 1Password (`Hermes` vault).
+set -euo pipefail
+
+if [[ -z "${GH_TOKEN:-}" ]]; then
+  GH_TOKEN="$(op-hermes item get 'Hermes GitHub Personal Access Token' --vault Hermes --fields credential --reveal < /dev/null)"
+  export GH_TOKEN
+fi
+[[ -n "${GH_TOKEN:-}" ]] || { echo "ERROR: failed to fetch GH_TOKEN from 1Password" >&2; exit 1; }
+
+exec gh "$@"

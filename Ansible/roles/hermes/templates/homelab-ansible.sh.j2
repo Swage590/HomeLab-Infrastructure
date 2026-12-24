@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Non-interactive Ansible wrapper for Hermes (Phase 5C cutover):
+#   1. Mints/refreshes a 12h Vault SSH client cert for `hermes` via Vault AppRole
+#      (in-memory; never touches ~/.vault-token).
+#   2. Connects as `hermes` with the Vault cert + becomes root via plain `sudo -n`
+#      (extra-vars override the encrypted break-glass swage/Github-key vars).
+#   3. Optional `--sync` flag runs sync-vars.py using op-hermes first.
+#
+# Usage: homelab-ansible [--sync] [--check --diff] [--limit <host>] [--tags <role>] [...]
+set -euo pipefail
+
+ANSIBLE_DIR="${HOME}/HomeLab-Infrastructure/Ansible"
+cd "$ANSIBLE_DIR"
+
+DO_SYNC=0
+PASS_ARGS=()
+for arg in "$@"; do
+  if [[ "$arg" == "--sync" ]]; then
+    DO_SYNC=1
+  else
+    PASS_ARGS+=("$arg")
+  fi
+done
+
+# Ensure OP_SERVICE_ACCOUNT_TOKEN is available for vault-password.sh & op-hermes
+ENV_FILE="${HERMES_HOME:-$HOME/.hermes}/.env"
+if [[ -z "${OP_SERVICE_ACCOUNT_TOKEN:-}" && -f "$ENV_FILE" ]]; then
+  OP_SERVICE_ACCOUNT_TOKEN="$(grep '^OP_SERVICE_ACCOUNT_TOKEN=' "$ENV_FILE" | head -1 | cut -d= -f2- || true)"
+  export OP_SERVICE_ACCOUNT_TOKEN
+fi
+
+if (( DO_SYNC )); then
+  python3 ./sync-vars.py -i ./inventory.ini
+fi
+
+CERT_FILE="$(VAULT_AUTH=approle "${HOME}/bin/vault-ssh" --ensure-cert hermes)"
+KEY_FILE="${HOME}/.ssh/id_ed25519"
+[[ -f "$KEY_FILE" ]] || KEY_FILE="$(ls "${HOME}"/.ssh/id_*.pub 2>/dev/null | head -1 | sed 's/\.pub$//')"
+
+exec ansible-playbook main.yml \
+  -i ./inventory.ini \
+  --vault-password-file ./vault-password.sh \
+  --private-key "$KEY_FILE" \
+  -e "ansible_user=hermes" \
+  -e "ansible_become_exe=/usr/bin/sudo" \
+  -e "ansible_become_flags=-H -S -n" \
+  -e "ansible_ssh_private_key_file=${KEY_FILE}" \
+  -e "ansible_ssh_common_args='-o CertificateFile=${CERT_FILE} -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new'" \
+  "${PASS_ARGS[@]}"

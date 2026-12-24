@@ -8,10 +8,10 @@ Probes BOTH local llama.cpp GPU inference workers (`rtxserver` + `RTX-Greed`)
 with a 2-tick debounce and updates Hermes's live Kanban config via
 `PUT http://hermes.swage:9120/api/config` (zero gateway restart):
 
-  - 2 GPUs healthy: `local-worker` enabled, `max_in_progress_per_profile = 2`
-  - 1 GPU healthy:  `local-worker` enabled, `max_in_progress_per_profile = 1`
+  - 2 GPUs healthy: `local-pool` enabled, `max_in_progress_per_profile = 2`
+  - 1 GPU healthy:  `local-pool` enabled, `max_in_progress_per_profile = 1`
   - 0 GPUs healthy: `dispatch_profiles = ["kanban-orchestrator", "default"]`
-                    (holds `local-worker` cards safely in queue without 503
+                    (holds `local-pool` cards safely in queue without 503
                     retry failures while Gemini planning continues unaffected)
 """
 
@@ -33,7 +33,7 @@ DEFAULT_GPU_WORKERS = {
     "rtx-greed": "http://rtx-greed.swage:11435/health",
 }
 ORCHESTRATOR_ONLY_PROFILES = ["kanban-orchestrator", "default"]
-ALL_PROFILES = ["kanban-orchestrator", "local-worker", "default"]
+ALL_PROFILES = ["kanban-orchestrator", "local-pool", "default"]
 
 
 def _vault_read_secret(kv_subpath: str) -> dict[str, Any]:

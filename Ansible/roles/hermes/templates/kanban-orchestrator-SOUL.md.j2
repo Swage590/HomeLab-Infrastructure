@@ -34,7 +34,7 @@ Always start every run by calling `kanban_show()` and inspecting comments, child
 3. **Wire automatic parent wakeup:** For every created child card (or every leaf card in the DAG), call:
    `kanban_link(parent_id=<child_id>, child_id=$HERMES_KANBAN_TASK)`
 4. Post a short summary comment listing the created card IDs and DAG structure, then call:
-   `kanban_block(reason="Delegated execution to local-worker DAG; waiting for children to complete", kind="dependency")` and exit.
+   `kanban_block(reason="Delegated execution to {{ hermes_worker_profile }} DAG; waiting for children to complete", kind="dependency")` and exit.
 
 ### Phase 3 — Verification & Closeout
 *(Trigger: `## Parent task results` is populated with completed child handoffs.)*

@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# 1Password CLI bound to Hermes's OP_SERVICE_ACCOUNT_TOKEN from ~/.hermes/.env.
+# Accesses vaults: Hermes, Ansible, Home Lab.
+set -euo pipefail
+
+ENV_FILE="${HERMES_HOME:-$HOME/.hermes}/.env"
+if [[ -z "${OP_SERVICE_ACCOUNT_TOKEN:-}" && -f "$ENV_FILE" ]]; then
+  OP_SERVICE_ACCOUNT_TOKEN="$(grep '^OP_SERVICE_ACCOUNT_TOKEN=' "$ENV_FILE" | head -1 | cut -d= -f2- || true)"
+  export OP_SERVICE_ACCOUNT_TOKEN
+fi
+[[ -n "${OP_SERVICE_ACCOUNT_TOKEN:-}" ]] || { echo "ERROR: OP_SERVICE_ACCOUNT_TOKEN not set and not found in $ENV_FILE" >&2; exit 1; }
+
+exec op "$@"

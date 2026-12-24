@@ -3,9 +3,11 @@
 # (10.59.20.14):
 #   - `hermes-gateway` + Webapp (`:9120` behind Traefik `hermes.swages.net`)
 #   - `kanban-orchestrator` profile (Gemini 4 Neon + Gemini 3.8 Flash aux — 0-GPU independent)
-#   - `local-worker` profile (pooled `http://llm.swage/v1` across RTX-Greed & rtxserver)
+#   - `local-pool` profile (pooled `http://llm.swage/v1` across RTX-Greed & rtxserver)
 #   - Shared `/mnt/obsidian` symlink -> CephFS `/mnt/sharedrive/Lab/obsidian`
-#   - Windmill notification hook (Obsidian sync + GPU pool scaling now live on Windmill)
+#   - Standard `~/bin/` homelab wrappers (`op-hermes`, `vault-ssh`, `homelab-ansible`, `ak-api`, `gh-op`)
+#   - Vault CA (`~/.vault-ca.crt`), SSH client keypair (`~/.ssh/id_ed25519`), Obsidian skills sync
+#   - Windmill notification hook (Obsidian sync + GPU pool scaling live on Windmill)
 #
 # Idempotent and safe under --check --diff:
 # - Never overwrites ~/.hermes/.env or full root ~/.hermes/config.yaml.
@@ -42,6 +44,7 @@
 - name: Ensure base CLI tools required by Hermes workers are installed
   ansible.builtin.apt:
     name:
+      - gh
       - git
       - jq
       - python3-yaml
@@ -50,20 +53,26 @@
     state: present
   when: ansible_facts['os_family'] == "Debian"
 
+- name: Check whether Flux CLI is installed
+  ansible.builtin.stat:
+    path: /usr/local/bin/flux
+  register: _flux_bin
+
+- name: Install Flux CLI if missing
+  ansible.builtin.shell: |
+    set -euo pipefail
+    curl -fsSL https://fluxcd.io/install.sh | bash
+  args:
+    executable: /bin/bash
+    creates: /usr/local/bin/flux
+  when: not _flux_bin.stat.exists
+
 - name: Ensure /mnt/obsidian symlink points to CephFS Obsidian vault
   ansible.builtin.file:
     src: "{{ hermes_obsidian_src }}"
     dest: "{{ hermes_obsidian_link }}"
     state: link
     force: true
-
-- name: Ensure shared Obsidian Hermes Skills directory exists
-  ansible.builtin.file:
-    path: "{{ hermes_skills_dir }}"
-    state: directory
-    owner: "{{ hermes_owner }}"
-    group: "{{ hermes_owner }}"
-    mode: "0775"
 
 - name: Ensure Hermes support directories exist
   ansible.builtin.file:
@@ -75,8 +84,110 @@
   loop:
     - "{{ hermes_homelab_dir }}/ansible-helpers"
     - "{{ hermes_home }}/agent-hooks"
+    - "{{ hermes_home }}/skills"
     - "/home/{{ hermes_owner }}/bin"
     - "/home/{{ hermes_owner }}/.config/systemd/user"
+
+- name: Ensure ~/.ssh directory exists with 0700 permissions
+  ansible.builtin.file:
+    path: "/home/{{ hermes_owner }}/.ssh"
+    state: directory
+    owner: "{{ hermes_owner }}"
+    group: "{{ hermes_owner }}"
+    mode: "0700"
+
+- name: Ensure Ed25519 SSH keypair exists for Vault SSH client cert signing
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - "{{ hermes_owner }}"
+      - --
+      - ssh-keygen
+      - -t
+      - ed25519
+      - -N
+      - ""
+      - -C
+      - "hermes@Hermes.Swage"
+      - -f
+      - "/home/{{ hermes_owner }}/.ssh/id_ed25519"
+  args:
+    creates: "/home/{{ hermes_owner }}/.ssh/id_ed25519"
+
+- name: Fetch Swage Vault CA bundle into ~/.vault-ca.crt for vault-ssh and tf.sh
+  ansible.builtin.get_url:
+    url: "https://vault.swage:8200/v1/pki_int/ca_chain"
+    dest: "/home/{{ hermes_owner }}/.vault-ca.crt"
+    owner: "{{ hermes_owner }}"
+    group: "{{ hermes_owner }}"
+    mode: "0644"
+  failed_when: false
+
+- name: Fetch Vault SSH Host CA public key for known_hosts
+  ansible.builtin.uri:
+    url: "https://vault.swage:8200/v1/ssh-host-signer/public_key"
+    return_content: true
+  register: _vault_ssh_host_ca
+  failed_when: false
+
+- name: Trust Vault SSH Host CA for *.swage in ~/.ssh/known_hosts
+  ansible.builtin.lineinfile:
+    path: "/home/{{ hermes_owner }}/.ssh/known_hosts"
+    create: true
+    owner: "{{ hermes_owner }}"
+    group: "{{ hermes_owner }}"
+    mode: "0600"
+    regexp: '^@cert-authority \*\.(swage|Swage)'
+    line: "@cert-authority *.swage,*.Swage {{ _vault_ssh_host_ca.content | trim }}"
+  when: _vault_ssh_host_ca.status | default(0) == 200 and (_vault_ssh_host_ca.content | default('') | trim) != ''
+
+- name: Deploy ~/bin homelab wrappers (op-hermes, gh-op, ak-api, homelab-ansible)
+  ansible.builtin.template:
+    src: "{{ item }}.sh.j2"
+    dest: "/home/{{ hermes_owner }}/bin/{{ item }}"
+    owner: "{{ hermes_owner }}"
+    group: "{{ hermes_owner }}"
+    mode: "0755"
+  loop:
+    - op-hermes
+    - gh-op
+    - ak-api
+    - homelab-ansible
+
+- name: Symlink ~/bin/vault-ssh -> HomeLab-Infrastructure/Ansible/vault-ssh.sh
+  ansible.builtin.file:
+    src: "/home/{{ hermes_owner }}/HomeLab-Infrastructure/Ansible/vault-ssh.sh"
+    dest: "/home/{{ hermes_owner }}/bin/vault-ssh"
+    owner: "{{ hermes_owner }}"
+    group: "{{ hermes_owner }}"
+    state: link
+    force: true
+
+- name: Ensure ~/bin is on PATH in ~/.bashrc
+  ansible.builtin.lineinfile:
+    path: "/home/{{ hermes_owner }}/.bashrc"
+    regexp: 'export PATH="\$HOME/bin:'
+    line: 'export PATH="$HOME/bin:$HOME/.local/bin:$PATH"'
+    state: present
+
+- name: Discover custom homelab skills stored in Obsidian (/mnt/obsidian/Hermes Skills)
+  ansible.builtin.find:
+    paths: "{{ hermes_obsidian_link }}/Hermes Skills"
+    file_type: directory
+    recurse: false
+  register: _obsidian_skills
+  failed_when: false
+
+- name: Symlink Obsidian homelab skills into ~/.hermes/skills/
+  ansible.builtin.file:
+    src: "{{ item.path }}"
+    dest: "{{ hermes_home }}/skills/{{ item.path | basename }}"
+    owner: "{{ hermes_owner }}"
+    group: "{{ hermes_owner }}"
+    state: link
+    force: true
+  loop: "{{ _obsidian_skills.files | default([]) }}"
 
 - name: Deploy idempotent Hermes config.yaml merge helper
   ansible.builtin.copy:
@@ -115,7 +226,7 @@
 - name: Configure Hermes profiles, config.yaml, and gateway service
   when: _hermes_bin_stat.stat.exists
   block:
-    - name: Check whether kanban-orchestrator and local-worker profiles exist
+    - name: Check whether kanban-orchestrator and local-pool profiles exist
       ansible.builtin.stat:
         path: "{{ hermes_home }}/profiles/{{ item }}/config.yaml"
       loop:
@@ -141,15 +252,13 @@
       when: not ansible_check_mode
       changed_when: false
 
-    - name: Patch root ~/.hermes/config.yaml (webapp, kanban, clarify_timeout)
+    - name: Patch root ~/.hermes/config.yaml (webapp, OIDC, kanban, clarify_timeout)
       vars:
         _root_patch:
           agent:
             clarify_timeout: 0
           clarify:
             timeout: 0
-          skills:
-            create_dir: "{{ hermes_skills_dir }}"
           webapp:
             enabled: true
             host: "{{ hermes_webapp_host }}"
@@ -196,8 +305,6 @@
               gemini-4-neon: "{{ hermes_orchestrator_reasoning_effort }}"
             max_turns: "{{ hermes_orchestrator_max_turns | int }}"
             clarify_timeout: 0
-          skills:
-            create_dir: "{{ hermes_skills_dir }}"
           auxiliary:
             compression: "{{ _cloud_aux }}"
             title_generation: "{{ _cloud_aux }}"
@@ -223,7 +330,7 @@
       register: _orch_cfg_patch
       changed_when: "'CHANGED' in _orch_cfg_patch.stdout"
 
-    - name: Patch local-worker profile config.yaml (Traefik http://llm.swage/v1 pool)
+    - name: Patch local-pool profile config.yaml (Traefik http://llm.swage/v1 pool)
       vars:
         _worker_aux:
           provider: main
@@ -243,8 +350,6 @@
               qwen4-35b-a3b: high
             max_turns: "{{ hermes_worker_max_turns | int }}"
             clarify_timeout: 0
-          skills:
-            create_dir: "{{ hermes_skills_dir }}"
           auxiliary:
             compression: "{{ _worker_aux }}"
             title_generation: "{{ _worker_aux }}"
@@ -268,7 +373,7 @@
       register: _worker_cfg_patch
       changed_when: "'CHANGED' in _worker_cfg_patch.stdout"
 
-    - name: Template SOUL.md for kanban-orchestrator and local-worker
+    - name: Template SOUL.md for kanban-orchestrator and local-pool
       ansible.builtin.template:
         src: "{{ item.src }}"
         dest: "{{ hermes_home }}/profiles/{{ item.profile }}/SOUL.md"
@@ -279,7 +384,7 @@
         - src: kanban-orchestrator-SOUL.md.j2
           profile: "{{ hermes_orchestrator_profile }}"
           exists: "{{ _hermes_profile_stats.results[0].stat.exists }}"
-        - src: local-worker-SOUL.md.j2
+        - src: local-pool-SOUL.md.j2
           profile: "{{ hermes_worker_profile }}"
           exists: "{{ _hermes_profile_stats.results[1].stat.exists }}"
       when: not (ansible_check_mode and not item.exists)
