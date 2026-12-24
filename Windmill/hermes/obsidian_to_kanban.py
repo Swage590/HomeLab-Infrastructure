@@ -268,65 +268,76 @@ def main(auto_promote_triage: bool = True) -> dict[str, Any]:
     if QUEUE_DIR.exists():
         notes = sorted((p for p in QUEUE_DIR.iterdir() if _is_queue_note(p)), key=lambda p: p.stat().st_mtime)
         for path in notes:
-            st = path.stat()
-            if (now - st.st_mtime) < SETTLE_SECONDS:
-                continue
-            fm, body = _split_frontmatter(path.read_text(encoding="utf-8"))
-            status = str(fm.get("status") or "").strip().lower()
-            if status != "ready":
-                continue
+            try:
+                st = path.stat()
+                if (now - st.st_mtime) < SETTLE_SECONDS:
+                    continue
+                fm, body = _split_frontmatter(path.read_text(encoding="utf-8"))
+                status = str(fm.get("status") or "").strip().lower()
+                if status != "ready":
+                    continue
 
-            kanban_id = str(fm.get("kanban_id") or "").strip()
-            if not kanban_id:
-                ws_kind, ws_path = _resolve_workspace(fm)
-                model_ov, prov_ov = _resolve_model(fm)
-                idem_key = "obsidian:" + hashlib.sha256(f"{path.name}:{int(st.st_ctime)}".encode()).hexdigest()[:16]
-                payload: dict[str, Any] = {
-                    "title": _extract_title(path, body),
-                    "body": _strip_managed_sections(body) + AUTONOMOUS_FOOTER,
-                    "assignee": _resolve_assignee(fm),
-                    "priority": int(fm.get("priority") or 0),
-                    "workspace_kind": ws_kind,
-                    "workspace_path": ws_path,
-                    "triage": bool(fm.get("triage", False)),
-                    "idempotency_key": idem_key,
-                    "max_runtime_seconds": _parse_runtime_seconds(fm.get("max_runtime")),
-                    "skills": _resolve_skills(fm),
-                    "goal_mode": bool(fm.get("goal", False)),
-                    "goal_max_turns": fm.get("goal_max_turns"),
-                    "model_override": model_ov,
-                    "provider_override": prov_ov,
-                }
-                resp = requests.post(f"{api_url}/api/plugins/kanban/tasks", json=payload, headers=headers, timeout=20)
-                resp.raise_for_status()
-                created = resp.json()
-                new_id = created.get("id") or (created.get("task") or {}).get("id")
-                fm["kanban_id"] = new_id
-                fm["status"] = "queued"
-                fm["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M")
-                _atomic_write(path, _render_note(fm, body))
-                summary["created"].append({"file": path.name, "kanban_id": new_id})
-            else:
-                reply_text, archived_body = _extract_and_consume_reply(body)
-                if reply_text:
-                    c_resp = requests.post(
-                        f"{api_url}/api/plugins/kanban/tasks/{kanban_id}/comments",
-                        json={"body": reply_text, "author": "Swage"},
+                kanban_id = str(fm.get("kanban_id") or "").strip()
+                if kanban_id:
+                    check = requests.get(f"{api_url}/api/plugins/kanban/tasks/{kanban_id}", headers=headers, timeout=15)
+                    if check.status_code == 404:
+                        summary["skipped"].append({"file": path.name, "reason": f"stale kanban_id {kanban_id}; recreating"})
+                        kanban_id = ""
+                    else:
+                        check.raise_for_status()
+
+                if not kanban_id:
+                    ws_kind, ws_path = _resolve_workspace(fm)
+                    model_ov, prov_ov = _resolve_model(fm)
+                    idem_key = "obsidian:" + hashlib.sha256(f"{path.name}:{int(st.st_ctime)}".encode()).hexdigest()[:16]
+                    payload: dict[str, Any] = {
+                        "title": _extract_title(path, body),
+                        "body": _strip_managed_sections(body) + AUTONOMOUS_FOOTER,
+                        "assignee": _resolve_assignee(fm),
+                        "priority": int(fm.get("priority") or 0),
+                        "workspace_kind": ws_kind,
+                        "workspace_path": ws_path,
+                        "triage": bool(fm.get("triage", False)),
+                        "idempotency_key": idem_key,
+                        "max_runtime_seconds": _parse_runtime_seconds(fm.get("max_runtime")),
+                        "skills": _resolve_skills(fm),
+                        "goal_mode": bool(fm.get("goal", False)),
+                        "goal_max_turns": fm.get("goal_max_turns"),
+                        "model_override": model_ov,
+                        "provider_override": prov_ov,
+                    }
+                    resp = requests.post(f"{api_url}/api/plugins/kanban/tasks", json=payload, headers=headers, timeout=20)
+                    resp.raise_for_status()
+                    created = resp.json()
+                    new_id = created.get("id") or (created.get("task") or {}).get("id")
+                    fm["kanban_id"] = new_id
+                    fm["status"] = "queued"
+                    fm["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+                    _atomic_write(path, _render_note(fm, body))
+                    summary["created"].append({"file": path.name, "kanban_id": new_id})
+                else:
+                    reply_text, archived_body = _extract_and_consume_reply(body)
+                    if reply_text:
+                        c_resp = requests.post(
+                            f"{api_url}/api/plugins/kanban/tasks/{kanban_id}/comments",
+                            json={"body": reply_text, "author": "Swage"},
+                            headers=headers,
+                            timeout=15,
+                        )
+                        c_resp.raise_for_status()
+                    p_resp = requests.patch(
+                        f"{api_url}/api/plugins/kanban/tasks/{kanban_id}",
+                        json={"status": "ready"},
                         headers=headers,
                         timeout=15,
                     )
-                    c_resp.raise_for_status()
-                p_resp = requests.patch(
-                    f"{api_url}/api/plugins/kanban/tasks/{kanban_id}",
-                    json={"status": "ready"},
-                    headers=headers,
-                    timeout=15,
-                )
-                p_resp.raise_for_status()
-                fm["status"] = "queued"
-                fm["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M")
-                _atomic_write(path, _render_note(fm, archived_body))
-                summary["resumed"].append({"file": path.name, "kanban_id": kanban_id, "had_reply": bool(reply_text)})
+                    p_resp.raise_for_status()
+                    fm["status"] = "queued"
+                    fm["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+                    _atomic_write(path, _render_note(fm, archived_body))
+                    summary["resumed"].append({"file": path.name, "kanban_id": kanban_id, "had_reply": bool(reply_text)})
+            except Exception as exc:
+                summary["skipped"].append({"file": path.name, "error": str(exc)})
 
     if auto_promote_triage:
         board_resp = requests.get(f"{api_url}/api/plugins/kanban/board", headers=headers, timeout=15)
