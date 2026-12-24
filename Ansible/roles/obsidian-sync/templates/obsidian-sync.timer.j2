@@ -1,0 +1,11 @@
+[Unit]
+Description=Run Obsidian Headless Vault Sync every 15s (CephFS-safe polling)
+
+[Timer]
+OnBootSec=10s
+OnUnitInactiveSec=15s
+AccuracySec=2s
+Unit={{ obsidian_sync_service_name }}.service
+
+[Install]
+WantedBy=timers.target

@@ -1,21 +1,17 @@
 [Unit]
-Description=Obsidian Headless Continuous Vault Sync (ob sync --continuous)
+Description=Obsidian Headless Vault Sync (oneshot scan for CephFS multi-host writes)
 After=network-online.target
 Wants=network-online.target
 
 [Service]
-Type=simple
+Type=oneshot
 User={{ obsidian_sync_user }}
 Group={{ obsidian_sync_user }}
 WorkingDirectory={{ obsidian_sync_dir }}
 UMask=0002
 Environment="HOME=/home/{{ obsidian_sync_user }}"
 Environment="NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt"
-ExecStart=/usr/bin/ob sync --continuous --path {{ obsidian_sync_dir }}
-Restart=always
-RestartSec=10
+ExecStart=/usr/bin/ob sync --path {{ obsidian_sync_dir }}
+TimeoutStartSec=120
 StandardOutput=journal
 StandardError=journal
-
-[Install]
-WantedBy=multi-user.target

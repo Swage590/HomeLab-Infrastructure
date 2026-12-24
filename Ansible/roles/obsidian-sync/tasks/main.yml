@@ -83,23 +83,34 @@
     path: "{{ obsidian_sync_dir }}/.obsidian"
   register: _obsidian_sync_auth
 
-- name: Deploy obsidian-sync systemd service
+- name: Deploy obsidian-sync systemd service and timer (oneshot scan for CephFS)
   ansible.builtin.template:
-    src: obsidian-sync.service.j2
-    dest: "/etc/systemd/system/{{ obsidian_sync_service_name }}.service"
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
     owner: root
     group: root
     mode: "0644"
+  loop:
+    - "{{ obsidian_sync_service_name }}.service"
+    - "{{ obsidian_sync_service_name }}.timer"
   notify:
     - Reload systemd daemon
-    - Restart obsidian-sync
+    - Restart obsidian-sync timer
 
-- name: Flush handlers before enabling service
+- name: Flush handlers before enabling timer
   ansible.builtin.meta: flush_handlers
 
-- name: Enable and start obsidian-sync when vault is already linked
+- name: Stop legacy continuous obsidian-sync.service if running
   ansible.builtin.systemd:
-    name: "{{ obsidian_sync_service_name }}"
+    name: "{{ obsidian_sync_service_name }}.service"
+    enabled: false
+    state: stopped
+  when: _obsidian_sync_auth.stat.exists
+  failed_when: false
+
+- name: Enable and start obsidian-sync.timer when vault is already linked
+  ansible.builtin.systemd:
+    name: "{{ obsidian_sync_service_name }}.timer"
     enabled: true
     state: started
   when: _obsidian_sync_auth.stat.exists
@@ -107,9 +118,9 @@
 - name: Remind operator to complete one-time Obsidian Sync login if not yet linked
   ansible.builtin.debug:
     msg: >-
-      obsidian-sync.service is installed but {{ obsidian_sync_dir }}/.obsidian does not exist yet.
+      obsidian-sync.timer is installed but {{ obsidian_sync_dir }}/.obsidian does not exist yet.
       Run once on obsidian-sync as {{ obsidian_sync_user }}:
         ob login && ob sync-setup --vault "Cloud Sync Vault" --path {{ obsidian_sync_dir }}
       Then enable & start:
-        sudo systemctl enable --now {{ obsidian_sync_service_name }}
+        sudo systemctl enable --now {{ obsidian_sync_service_name }}.timer
   when: not _obsidian_sync_auth.stat.exists
