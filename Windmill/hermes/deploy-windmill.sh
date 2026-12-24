@@ -27,20 +27,25 @@ api POST "/folders/create" --data '{"name":"hermes"}' >/dev/null 2>&1 || true
 deploy_script() {
   local path="$1" summary="$2" file="$3"
   echo "Deploying script ${path} from $(basename "$file")..."
+  local existing_hash=""
+  existing_hash="$(api GET "/scripts/get/p/${path}" 2>/dev/null | jq -r '.hash // empty' || true)"
   local payload
-  payload="$(python3 - "$path" "$summary" "$file" <<'PY'
+  payload="$(python3 - "$path" "$summary" "$file" "$existing_hash" <<'PY'
 import json, sys
 from pathlib import Path
-path, summary, fp = sys.argv[1], sys.argv[2], Path(sys.argv[3])
-print(json.dumps({
+path, summary, fp, parent_hash = sys.argv[1], sys.argv[2], Path(sys.argv[3]), sys.argv[4]
+body = {
     "path": path,
     "summary": summary,
     "description": summary,
     "content": fp.read_text(encoding="utf-8"),
     "language": "python3",
     "kind": "script",
-    "tag": "default",
-}))
+    "tag": None,
+}
+if parent_hash:
+    body["parent_hash"] = parent_hash
+print(json.dumps(body))
 PY
 )"
   api POST "/scripts/create" --data "$payload" >/dev/null
@@ -62,15 +67,18 @@ deploy_script "f/hermes/gpu_pool_controller" \
 upsert_schedule() {
   local sched_path="$1" script_path="$2" cron="$3" summary="$4"
   echo "Configuring schedule ${sched_path} (${cron}) -> ${script_path}..."
-  local payload
+  local payload exists
   payload="$(jq -cn \
     --arg p "$sched_path" \
     --arg sp "$script_path" \
     --arg c "$cron" \
     --arg s "$summary" \
     '{path:$p, schedule:$c, timezone:"America/New_York", script_path:$sp, is_flow:false, args:{}, enabled:true, summary:$s}')"
-  if ! api POST "/schedules/create" --data "$payload" >/dev/null 2>&1; then
+  exists="$(api GET "/schedules/exists/${sched_path}" 2>/dev/null || echo "false")"
+  if [[ "$exists" == "true" ]]; then
     api POST "/schedules/update/${sched_path}" --data "$payload" >/dev/null
+  else
+    api POST "/schedules/create" --data "$payload" >/dev/null
   fi
 }
 
