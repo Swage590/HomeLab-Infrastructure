@@ -74,8 +74,9 @@ AUTONOMOUS_FOOTER = """
 
 ---
 *Autonomous Kanban Queue Note Rules:*
-- Follow all mandatory safety rules in `.hermes.md` and `homelab-ops` (no unapproved mutating `terraform apply`, real `ansible-playbook`, or `kubectl apply/delete` — open draft PRs or run `--check --diff` / `plan` instead unless explicitly approved in this note).
-- Never block waiting on interactive `clarify` prompts. If you need a design decision or approval before mutating infrastructure, summarize your findings, options, and recommendation clearly, post a `kanban_comment`, and call `kanban_block(kind="needs_input")`.
+- Follow all mandatory safety rules in `.hermes.md` and `homelab-ops`.
+- **Before Swage approves a master execution plan:** stay strictly read-only. Survey live state, post a phased master execution plan + numbered design decisions via `kanban_comment`, and call `kanban_block(kind="needs_input")`. Never block on interactive `clarify` prompts.
+- **After Swage approves the master execution plan in comments:** all scoped actions in that approved plan (opening and merging PRs to `main`, live `terraform apply`, live `ansible-playbook`, Flux reconciliation, and live verification) are authorized. Decompose into `local-pool` child cards with explicit Approved Execution Plan Authority so `local-pool` implements, auto-reviews via `sdlc-review`, merges/applies, and completes all phases end-to-end without pausing for per-PR sign-off. Only pause via `kanban_block(kind="needs_input")` for unexpected blockers, unapproved destructive drift, or genuine out-of-scope decisions.
 """
 
 

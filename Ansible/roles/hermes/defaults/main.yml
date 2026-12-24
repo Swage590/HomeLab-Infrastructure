@@ -70,8 +70,10 @@ hermes_orchestrator_toolsets:
 # Local GPU pool worker profile (pooled RTX-Greed + rtxserver via http://llm.swage/v1)
 hermes_worker_profile: "local-pool"
 hermes_worker_description: >-
-  Local Qwen4-35B-A3B execution worker (pooled across RTX-Greed and rtxserver):
-  implements Ansible, Terraform, Flux/Kubernetes, scripts, and file edits.
+  Local Qwen4-35B-A3B execution and automated-review worker (pooled across
+  RTX-Greed and rtxserver): implements Ansible, Terraform, Flux/Kubernetes,
+  scripts, and file edits, and runs automated sdlc-review + approved PR merges
+  and live applies.
 hermes_worker_max_turns: 80
 
 # Root Kanban dispatcher settings (concurrency scaled dynamically by Windmill)

@@ -302,7 +302,7 @@
             auto_subscribe_on_create: false
             orchestrator_profile: "{{ hermes_orchestrator_profile }}"
             default_assignee: "{{ hermes_orchestrator_profile }}"
-            review_dispatch: false
+            review_dispatch: true
             max_in_progress: "{{ hermes_kanban_max_in_progress | int }}"
             failure_limit: "{{ hermes_kanban_failure_limit | int }}"
         _helper_script: "{{ (hermes_homelab_dir ~ '/ansible-helpers/patch_hermes_config.py') if _patch_helper_stat.stat.exists else (role_path ~ '/files/patch_hermes_config.py') }}"
