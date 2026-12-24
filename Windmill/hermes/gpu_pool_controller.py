@@ -33,6 +33,7 @@ DEFAULT_GPU_WORKERS = {
     "rtx-greed": "http://rtx-greed.swage:11435/health",
 }
 ORCHESTRATOR_ONLY_PROFILES = ["kanban-orchestrator", "default"]
+ALL_PROFILES = ["kanban-orchestrator", "local-worker", "default"]
 
 
 def _vault_read_secret(kv_subpath: str) -> dict[str, Any]:
@@ -109,7 +110,7 @@ def main(
                 payload = {
                     "config": {
                         "kanban": {
-                            "dispatch_profiles": None,
+                            "dispatch_profiles": ALL_PROFILES,
                             "max_in_progress_per_profile": healthy_count,
                         }
                     }
