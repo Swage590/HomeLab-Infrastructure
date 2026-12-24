@@ -108,6 +108,40 @@
   when: _obsidian_sync_auth.stat.exists
   failed_when: false
 
+- name: Check current Obsidian Sync file-type configuration
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - "{{ obsidian_sync_user }}"
+      - --
+      - ob
+      - sync-status
+      - --path
+      - "{{ obsidian_sync_dir }}"
+  register: _obsidian_sync_status
+  check_mode: false
+  changed_when: false
+  when: _obsidian_sync_auth.stat.exists
+
+- name: Ensure Obsidian Sync includes all attachment and unsupported file types
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - "{{ obsidian_sync_user }}"
+      - --
+      - ob
+      - sync-config
+      - --path
+      - "{{ obsidian_sync_dir }}"
+      - --file-types
+      - "{{ obsidian_sync_file_types }}"
+  when:
+    - _obsidian_sync_auth.stat.exists
+    - (obsidian_sync_file_types.split(',') | reject('in', (_obsidian_sync_status.stdout | default(''))) | list | length) > 0
+  changed_when: true
+
 - name: Enable and start obsidian-sync.timer when vault is already linked
   ansible.builtin.systemd:
     name: "{{ obsidian_sync_service_name }}.timer"

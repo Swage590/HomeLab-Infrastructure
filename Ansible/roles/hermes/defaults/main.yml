@@ -12,6 +12,7 @@ hermes_bin: "{{ hermes_home }}/hermes-agent/.hermes/bin/hermes"
 # Shared Obsidian vault synced by `obsidian-sync` LXC onto CephFS
 hermes_obsidian_src: "/mnt/sharedrive/Lab/obsidian"
 hermes_obsidian_link: "/mnt/obsidian"
+hermes_skills_dir: "{{ hermes_obsidian_link }}/Hermes Skills"
 
 # Pooled Traefik endpoint (Kubernetes-Flux External-Ingress/LLM-Pool.yaml)
 hermes_llm_pool_url: "http://llm.swage/v1"

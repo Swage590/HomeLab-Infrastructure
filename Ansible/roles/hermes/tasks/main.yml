@@ -57,6 +57,14 @@
     state: link
     force: true
 
+- name: Ensure shared Obsidian Hermes Skills directory exists
+  ansible.builtin.file:
+    path: "{{ hermes_skills_dir }}"
+    state: directory
+    owner: "{{ hermes_owner }}"
+    group: "{{ hermes_owner }}"
+    mode: "0775"
+
 - name: Ensure Hermes support directories exist
   ansible.builtin.file:
     path: "{{ item }}"
@@ -140,6 +148,8 @@
             clarify_timeout: 0
           clarify:
             timeout: 0
+          skills:
+            create_dir: "{{ hermes_skills_dir }}"
           webapp:
             enabled: true
             host: "{{ hermes_webapp_host }}"
@@ -186,6 +196,8 @@
               gemini-4-neon: "{{ hermes_orchestrator_reasoning_effort }}"
             max_turns: "{{ hermes_orchestrator_max_turns | int }}"
             clarify_timeout: 0
+          skills:
+            create_dir: "{{ hermes_skills_dir }}"
           auxiliary:
             compression: "{{ _cloud_aux }}"
             title_generation: "{{ _cloud_aux }}"
@@ -231,6 +243,8 @@
               qwen4-35b-a3b: high
             max_turns: "{{ hermes_worker_max_turns | int }}"
             clarify_timeout: 0
+          skills:
+            create_dir: "{{ hermes_skills_dir }}"
           auxiliary:
             compression: "{{ _worker_aux }}"
             title_generation: "{{ _worker_aux }}"

@@ -6,3 +6,4 @@ obsidian_sync_dir: /mnt/obsidian
 obsidian_sync_node_major: 22
 obsidian_sync_npm_package: obsidian-headless
 obsidian_sync_service_name: obsidian-sync
+obsidian_sync_file_types: "image,audio,video,pdf,unsupported"
