@@ -13,6 +13,13 @@
       tags: [pve_vault_agent, pve_host]
   tags: [pve_vault_agent, pve_host]
 
+- name: Configure pve-updater SSH principal for Windmill rolling updates
+  ansible.builtin.include_tasks:
+    file: updater-principal.yml
+    apply:
+      tags: [pve_updater, pve_host]
+  tags: [pve_updater, pve_host]
+
 - name: Configure Authentik OIDC realm (cluster-wide)
   ansible.builtin.include_tasks:
     file: oidc.yml

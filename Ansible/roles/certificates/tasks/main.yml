@@ -51,6 +51,14 @@
         ca_path: "{{ vault_ca_cert_path if _vault_ca_stat.stat.exists else omit }}"
         validate_certs: true
       register: _vault_user_ca
+
+    - name: Fetch SSH host CA public key (TLS verified)
+      ansible.builtin.uri:
+        url: "{{ vault_pki_addr }}/v1/ssh-host-signer/public_key"
+        return_content: true
+        ca_path: "{{ vault_ca_cert_path if _vault_ca_stat.stat.exists else omit }}"
+        validate_certs: true
+      register: _vault_host_ca
   rescue:
     - name: Warn about bootstrap TLS fallback on untrusted control node
       ansible.builtin.debug:
@@ -79,6 +87,13 @@
         return_content: true
         validate_certs: false
       register: _vault_user_ca
+
+    - name: Fetch SSH host CA public key (bootstrap fallback)
+      ansible.builtin.uri:
+        url: "{{ vault_pki_addr }}/v1/ssh-host-signer/public_key"
+        return_content: true
+        validate_certs: false
+      register: _vault_host_ca
 
 # --- OS trust store distribution --------------------------------------------
 - name: Trust anchors (Debian/Ubuntu)
@@ -151,6 +166,35 @@
         group: root
         mode: "0644"
       notify: reload sshd
+
+# --- System-wide SSH Host CA trust (/etc/ssh/ssh_known_hosts) ---------------
+- name: Configure system-wide Vault SSH Host CA trust
+  when: ansible_facts['os_family'] in ["Debian", "Archlinux"]
+  block:
+    - name: Remove legacy step-CA @cert-authority line from /etc/ssh/ssh_known_hosts
+      ansible.builtin.lineinfile:
+        path: /etc/ssh/ssh_known_hosts
+        state: absent
+        regexp: '^@cert-authority \* ecdsa-sha2-nistp256 '
+        create: false
+
+    - name: Trust Vault SSH Host CA in /etc/ssh/ssh_known_hosts (all users)
+      ansible.builtin.lineinfile:
+        path: /etc/ssh/ssh_known_hosts
+        regexp: '^@cert-authority \* ssh-ed25519 '
+        line: "@cert-authority * {{ _vault_host_ca.content | trim }}"
+        state: present
+        create: true
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Remove legacy step-CA @cert-authority line from /root/.ssh/known_hosts
+      ansible.builtin.lineinfile:
+        path: /root/.ssh/known_hosts
+        state: absent
+        regexp: '^@cert-authority \* ecdsa-sha2-nistp256 '
+        create: false
 
 # --- step-ca cleanup (provisioner model retired) ----------------------------
 - name: Remove step-ca provisioner artifacts
