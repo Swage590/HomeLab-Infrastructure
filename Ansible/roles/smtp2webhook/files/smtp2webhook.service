@@ -3,6 +3,7 @@ Description=SMTP to Webhook Service
 After=network.target
 
 [Service]
+Environment=PYTHONUNBUFFERED=1
 ExecStart=/opt/smtp2webhook/venv/bin/python3 /opt/smtp2webhook/smtp2webhook.py
 WorkingDirectory=/opt/smtp2webhook/
 StandardOutput=journal
