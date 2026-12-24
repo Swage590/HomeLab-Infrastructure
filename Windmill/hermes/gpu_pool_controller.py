@@ -109,10 +109,10 @@ def main(
                 payload = {
                     "config": {
                         "kanban": {
+                            "dispatch_profiles": None,
                             "max_in_progress_per_profile": healthy_count,
                         }
-                    },
-                    "unset": [["kanban", "dispatch_profiles"]],
+                    }
                 }
 
             resp = requests.put(f"{api_url}/api/config", json=payload, headers=headers, timeout=15)
