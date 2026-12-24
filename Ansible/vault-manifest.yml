@@ -47,6 +47,10 @@ groups:
   jumpbox:
     jumpbox_kubeconfig: "op-doc://Home Lab/Kubeconfig: Swage"
 
+  # Scoped to Hermes management VM (dedicated hermes-system ServiceAccount kubeconfig)
+  hermes_mgmt:
+    hermes_kubeconfig: "op-doc://Hermes/Kubeconfig: Hermes"
+
 # Host variables template: applied to each host discovered in the inventory
 hosts:
   vault: "Ansible"
