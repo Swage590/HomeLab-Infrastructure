@@ -1,15 +1,30 @@
 ---
+- name: Standardize Proxmox VE domain suffix (.swage)
+  ansible.builtin.include_tasks:
+    file: fqdn.yml
+    apply:
+      tags: [pve_fqdn, pve_host]
+  tags: [pve_fqdn, pve_host]
+
 - name: Configure Vault Agent (SSH host certs + PVE TLS certs)
-  ansible.builtin.include_tasks: vault-agent.yml
-  tags: [pve_vault_agent]
+  ansible.builtin.include_tasks:
+    file: vault-agent.yml
+    apply:
+      tags: [pve_vault_agent, pve_host]
+  tags: [pve_vault_agent, pve_host]
 
 - name: Configure Authentik OIDC realm (cluster-wide)
-  ansible.builtin.include_tasks: oidc.yml
+  ansible.builtin.include_tasks:
+    file: oidc.yml
+    apply:
+      tags: [pve_oidc, pve_host]
   when: pve_oidc_enabled | bool
-  tags: [pve_oidc]
+  tags: [pve_oidc, pve_host]
 
 - name: Configure login splashscreen banner (reusing base role task)
   ansible.builtin.include_role:
     name: base
     tasks_from: logon-splashscreen-playbook.yaml
-  tags: [pve_splashscreen, splashscreen]
+    apply:
+      tags: [pve_splashscreen, splashscreen, pve_host]
+  tags: [pve_splashscreen, splashscreen, pve_host]

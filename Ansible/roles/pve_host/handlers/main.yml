@@ -13,3 +13,8 @@
   args:
     executable: /bin/bash
   changed_when: true
+
+- name: Reload postfix
+  ansible.builtin.systemd:
+    name: postfix
+    state: reloaded

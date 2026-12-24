@@ -1,0 +1,32 @@
+---
+# Standardize Proxmox VE node domain suffix to `.swage` (matching barbarian)
+# without touching `/etc/hostname` (short node name stays intact for Corosync/Ceph).
+
+- name: Ensure /etc/hosts maps node IP to <node>.{{ pve_dns_suffix }}
+  ansible.builtin.lineinfile:
+    path: /etc/hosts
+    regexp: '^{{ ansible_facts["default_ipv4"]["address"] | regex_escape }}\s+'
+    line: "{{ ansible_facts['default_ipv4']['address'] }} {{ inventory_hostname | lower }}.{{ pve_dns_suffix }} {{ inventory_hostname | lower }}"
+    state: present
+  when: ansible_facts['default_ipv4']['address'] is defined
+
+- name: Ensure /etc/resolv.conf search domain is {{ pve_dns_suffix }}
+  ansible.builtin.lineinfile:
+    path: /etc/resolv.conf
+    regexp: '^search\s+'
+    line: "search {{ pve_dns_suffix }}"
+    state: present
+
+- name: Check whether Postfix main.cf exists
+  ansible.builtin.stat:
+    path: /etc/postfix/main.cf
+  register: _pve_postfix_conf
+
+- name: Ensure Postfix myhostname uses {{ pve_dns_suffix }}
+  ansible.builtin.lineinfile:
+    path: /etc/postfix/main.cf
+    regexp: '^myhostname\s*='
+    line: "myhostname={{ inventory_hostname | lower }}.{{ pve_dns_suffix }}"
+    state: present
+  when: _pve_postfix_conf.stat.exists
+  notify: Reload postfix
