@@ -1,4 +1,4 @@
-smtp_server: "prince.swage"
+smtp_server: "smtp.swage"
 smtp_port: 25
 
 dns_servers:
