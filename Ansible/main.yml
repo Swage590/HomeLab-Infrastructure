@@ -59,9 +59,6 @@
       tags: prince
     # - role: obsidian
     #   tags: obsidian
-    - role: n8n
-      become: true
-      tags: n8n
 
 - hosts: tavern
   roles:
@@ -69,7 +66,7 @@
       become: true
       tags: data
 
-- hosts: overflow, rtxserver
+- hosts: jumpbox
   roles:
     - role: jumpbox
       become: true

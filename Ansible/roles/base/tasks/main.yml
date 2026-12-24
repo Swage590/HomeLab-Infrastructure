@@ -1,9 +1,6 @@
 - name: Configure Hostname & Domain Name
   ansible.builtin.include_tasks: hostname-playbook.yaml
 
-- name: Configure Trusted Certificates
-  ansible.builtin.include_tasks: certificate-playbook.yaml
-
 - name: Configure DNS
   ansible.builtin.include_tasks: dns-playbook.yaml
 

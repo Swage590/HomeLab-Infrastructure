@@ -1,19 +1,38 @@
 #!/bin/bash
+# Only display logon banner for interactive shells
+case $- in
+    *i*) ;;
+    *) return 0 2>/dev/null || exit 0 ;;
+esac
+
 figurine -f "smslant.flf" Welcome To
 
-if ! [ -f "/etc/profile.d/custom.png" ]; then
+if [ -f "/etc/profile.d/custom.png" ] && command -v timg >/dev/null 2>&1; then
+    timg "/etc/profile.d/custom.png"
+else
     # Choose a random entry
-    random_entry=$(cat /etc/profile.d/fontlist | shuf -n 1)
+    random_entry=$(shuf -n 1 /etc/profile.d/fontlist)
 
     # Use the variable
-    figurine -f "$random_entry.flf" $(hostname -f)
-
-else
-    timg "/etc/profile.d/custom.png"
+    figurine -f "$random_entry.flf" "$(hostname -f)"
 fi
 
-printf "%s | CPUs: %s | RAM: %s | Storage: %s/%s Used, %s Free\n" "$(lsb_release -ds)" "$(nproc)" "$(free -h | awk '/Mem:/ {print $2}')" "$(df -h / | awk 'NR==2 {print $3}')" "$(df -h / | awk 'NR==2 {print $2}')" "$(df -h / | awk 'NR==2 {print $4}')"
+if [ -r /etc/os-release ]; then
+    os_name=$(. /etc/os-release && printf '%s' "${PRETTY_NAME:-$NAME}")
+elif command -v lsb_release >/dev/null 2>&1; then
+    os_name=$(lsb_release -ds)
+else
+    os_name=$(uname -s)
+fi
 
-if [ $(apt-get --just-print upgrade | grep -c "^Inst") -gt 0 ]; then
+printf "%s | CPUs: %s | RAM: %s | Storage: %s/%s Used, %s Free\n" \
+    "$os_name" \
+    "$(nproc)" \
+    "$(free -h | awk '/Mem:/ {print $2}')" \
+    "$(df -h / | awk 'NR==2 {print $3}')" \
+    "$(df -h / | awk 'NR==2 {print $2}')" \
+    "$(df -h / | awk 'NR==2 {print $4}')"
+
+if command -v apt-get >/dev/null 2>&1 && [ "$(apt-get --just-print upgrade | grep -c "^Inst")" -gt 0 ]; then
     echo -e "\e[31m***Update Available***\e[0m"
 fi

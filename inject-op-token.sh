@@ -34,7 +34,28 @@ if [ $# -gt 0 ]; then
     exec "$OP_BIN" "$@"
 fi
 
-# 2. Injector Mode: If no arguments, fetch and export the service account token
-OP_SERVICE_ACCOUNT_TOKEN=$("$OP_BIN" read "$OP_TOKEN_URI")
-export OP_SERVICE_ACCOUNT_TOKEN
+# 2. Injector Mode: Must be sourced so OP_SERVICE_ACCOUNT_TOKEN is exported to the calling shell
+_is_sourced=0
+if [ -n "${BASH_VERSION:-}" ]; then
+    [[ "${BASH_SOURCE[0]}" != "$0" ]] && _is_sourced=1
+elif [ -n "${ZSH_VERSION:-}" ]; then
+    case "$ZSH_EVAL_CONTEXT" in *:file*) _is_sourced=1 ;; esac
+fi
+
+if [ "$_is_sourced" -eq 0 ]; then
+    echo "[ERROR] This script must be sourced to export OP_SERVICE_ACCOUNT_TOKEN into your shell:" >&2
+    echo "        source $0" >&2
+    exit 1
+fi
+unset _is_sourced
+
+_op_token=""
+if ! _op_token=$(env -u OP_SERVICE_ACCOUNT_TOKEN "$OP_BIN" read "$OP_TOKEN_URI") || [ -z "$_op_token" ]; then
+    echo "[ERROR] Failed to read OP_SERVICE_ACCOUNT_TOKEN from $OP_TOKEN_URI" >&2
+    unset _op_token
+    return 1
+fi
+
+export OP_SERVICE_ACCOUNT_TOKEN="$_op_token"
+unset _op_token
 

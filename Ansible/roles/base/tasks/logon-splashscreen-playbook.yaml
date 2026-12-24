@@ -1,7 +1,8 @@
-- name: Ensure timg is installed
+- name: Ensure timg is installed (Debian)
   ansible.builtin.apt:
     name: timg
     state: present
+  when: ansible_facts['os_family'] == "Debian"
 
 - name: Copy the SPLASHTEXT script
   ansible.builtin.copy:
@@ -9,7 +10,7 @@
     dest: /etc/profile.d/swage-banner.sh
     owner: root
     group: root
-    mode: "665"
+    mode: "0755"
 
 - name: Copy the list of fav fonts
   ansible.builtin.copy:
@@ -17,7 +18,7 @@
     dest: /etc/profile.d/fontlist
     owner: root
     group: root
-    mode: "664"
+    mode: "0644"
 
 - name: Copy the figurine binary
   ansible.builtin.copy:
@@ -25,7 +26,7 @@
     dest: /bin/figurine
     owner: root
     group: root
-    mode: "775"
+    mode: "0755"
 
 - name: Ensure .hushlogin exists for the login user
   ansible.builtin.file:
@@ -36,6 +37,7 @@
     mode: "0644"
     modification_time: preserve
     access_time: preserve
+  when: ansible_facts['user_id'] != 'root'
 
 - name: Ensure .hushlogin exists for root
   ansible.builtin.file:

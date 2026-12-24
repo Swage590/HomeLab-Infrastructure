@@ -82,6 +82,7 @@ vault write auth/oidc/config \
   bound_issuer="$OIDC_ISSUER" \
   oidc_client_id="$CID" \
   oidc_client_secret="$CSEC" \
+  default_role="swage-admin" \
   || fail "auth/oidc/config write failed"
 
 log "Writing role swage-admin (delete+create — Vault role writes MERGE fields, so a stale groups_claim would persist)"
@@ -89,8 +90,8 @@ log "Writing role swage-admin (delete+create — Vault role writes MERGE fields,
 # a plain `vault write` would keep them. Missing role on first run is fine.
 vault delete auth/oidc/role/swage-admin >/dev/null 2>&1 || true
 vault write auth/oidc/role/swage-admin \
-  user_claim="sub" \
-  bound_subjects="swage" \
+  user_claim="preferred_username" \
+  oidc_scopes="profile,email" \
   bound_audiences="$CID" \
   allowed_redirect_uris="https://vault.swage:8200/ui/vault/auth/oidc/oidc/callback,https://vault.swages.net/ui/vault/auth/oidc/oidc/callback,http://localhost:8250/oidc/callback" \
   token_policies="swage-admin" \

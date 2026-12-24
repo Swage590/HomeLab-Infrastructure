@@ -1,0 +1,52 @@
+---
+- name: Install kubectl (Debian/Ubuntu)
+  when: ansible_facts['os_family'] == "Debian"
+  block:
+    - name: Install prerequisite packages for kubectl
+      ansible.builtin.apt:
+        name:
+          - apt-transport-https
+          - ca-certificates
+          - curl
+          - gnupg
+          - python3-debian
+        state: present
+        update_cache: true
+
+    - name: Fetch latest stable Kubernetes release version
+      ansible.builtin.uri:
+        url: https://dl.k8s.io/release/stable.txt
+        return_content: true
+      register: kubectl_stable_version
+      check_mode: false
+      when: jumpbox_kubectl_minor_version | default('') | length == 0
+
+    - name: Determine Kubernetes apt repository minor version
+      ansible.builtin.set_fact:
+        kubectl_repo_version: >-
+          {{
+            'v' ~ (jumpbox_kubectl_minor_version | regex_replace('^v', ''))
+            if (jumpbox_kubectl_minor_version | default('') | length > 0)
+            else (kubectl_stable_version.content | trim | regex_replace('^(v\d+\.\d+)\..*$', '\1'))
+          }}
+
+    - name: Add Kubernetes official apt repository
+      ansible.builtin.deb822_repository:
+        name: kubernetes
+        types: [deb]
+        uris: "https://pkgs.k8s.io/core:/stable:/{{ kubectl_repo_version }}/deb/"
+        suites: ["/"]
+        signed_by: "https://pkgs.k8s.io/core:/stable:/{{ kubectl_repo_version }}/deb/Release.key"
+        state: present
+
+    - name: Install kubectl
+      ansible.builtin.apt:
+        name: kubectl
+        state: present
+        update_cache: true
+
+- name: Install kubectl (Arch Linux)
+  community.general.pacman:
+    name: kubectl
+    state: present
+  when: ansible_facts['os_family'] == "Archlinux"

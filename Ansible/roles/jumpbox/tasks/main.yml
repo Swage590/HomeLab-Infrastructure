@@ -11,8 +11,14 @@
 - name: Install Google Cloud CLI
   ansible.builtin.include_tasks: gcloud-playbook.yaml
 
-- name: Install Vault CLI + bootstrap CA
+- name: Install Vault CLI
   ansible.builtin.include_tasks: vault-playbook.yaml
+
+- name: Install kubectl
+  ansible.builtin.include_tasks: kubectl-playbook.yaml
+
+- name: Install k9s
+  ansible.builtin.include_tasks: k9s-playbook.yaml
 
 - name: Configure Git
   ansible.builtin.include_tasks: configure-git.yaml
@@ -25,3 +31,12 @@
   args:
     apply:
       become: false
+
+- name: Configure Kubeconfig
+  ansible.builtin.include_tasks:
+    file: configure-kubeconfig.yaml
+    apply:
+      tags:
+        - kubeconfig
+  tags:
+    - kubeconfig

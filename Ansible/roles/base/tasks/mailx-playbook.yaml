@@ -1,12 +1,14 @@
-- name: Ensure mailutils is uninstalled
+- name: Ensure mailutils is uninstalled (Debian)
   ansible.builtin.package:
     name: mailutils
     state: absent
+  when: ansible_facts['os_family'] == "Debian"
 
-- name: Ensure sendmail is uninstalled
+- name: Ensure sendmail is uninstalled (Debian)
   ansible.builtin.package:
     name: sendmail-base
     state: absent
+  when: ansible_facts['os_family'] == "Debian"
 
 - name: Delete the sendmail file
   ansible.builtin.file:
@@ -31,14 +33,15 @@
 - name: Deploy s-nail configuration
   ansible.builtin.template:
     src: files/s-nail.rc.j2
-    dest: /etc/s-nail.rc
+    dest: "{{ '/etc/mail.rc' if ansible_facts['os_family'] == 'Archlinux' else '/etc/s-nail.rc' }}"
     owner: root
     group: root
     mode: '0644'
 
-- name: Create symbolic link /usr/bin/mail -> /usr/bin/s-nail
+- name: Create symbolic link /usr/bin/mailx -> /usr/bin/s-nail (Debian)
   ansible.builtin.file:
     src: /usr/bin/s-nail
     dest: /usr/bin/mailx
     state: link
     force: true
+  when: ansible_facts['os_family'] == "Debian"

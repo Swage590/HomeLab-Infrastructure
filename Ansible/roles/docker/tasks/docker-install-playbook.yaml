@@ -1,47 +1,60 @@
-- name: Install dependencies
-  ansible.builtin.apt:
+- name: Install Docker Engine (Debian/Ubuntu)
+  when: ansible_facts['os_family'] == "Debian"
+  block:
+    - name: Install dependencies
+      ansible.builtin.apt:
+        name:
+          - apt-transport-https
+          - ca-certificates
+          - curl
+          - gnupg
+          - lsb-release
+          - python3-docker
+        state: present
+        update_cache: true
+
+    - name: Ensure /etc/apt/keyrings directory exists
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        mode: "0755"
+
+    - name: Remove legacy Docker APT repository list file
+      ansible.builtin.file:
+        path: /etc/apt/sources.list.d/docker.list
+        state: absent
+
+    - name: Add Docker APT repository
+      ansible.builtin.deb822_repository:
+        name: docker
+        types: [deb]
+        uris: [https://download.docker.com/linux/ubuntu]
+        suites: ["{{ ansible_facts['distribution_release'] }}"]
+        components: [stable]
+        architectures:
+          [
+            "{{ 'amd64' if ansible_facts['architecture'] == 'x86_64' else 'arm64' }}",
+          ]
+        signed_by: https://download.docker.com/linux/ubuntu/gpg
+        state: present
+
+    - name: Install Docker Engine
+      ansible.builtin.apt:
+        name:
+          - docker-ce
+          - docker-ce-cli
+          - containerd.io
+        state: present
+        update_cache: true
+
+- name: Install Docker Engine (Arch Linux)
+  community.general.pacman:
     name:
-      - apt-transport-https
-      - ca-certificates
-      - curl
-      - gnupg
-      - lsb-release
+      - docker
+      - docker-compose
+      - python-docker
     state: present
-    update_cache: true
-
-- name: Ensure /etc/apt/keyrings directory exists
-  ansible.builtin.file:
-    path: /etc/apt/keyrings
-    state: directory
-    mode: "0755"
-
-- name: Remove legacy Docker APT repository list file
-  ansible.builtin.file:
-    path: /etc/apt/sources.list.d/docker.list
-    state: absent
-
-- name: Add Docker APT repository
-  ansible.builtin.deb822_repository:
-    name: docker
-    types: [deb]
-    uris: [https://download.docker.com/linux/ubuntu]
-    suites: ["{{ ansible_facts['distribution_release'] }}"]
-    components: [stable]
-    architectures:
-      [
-        "{{ 'amd64' if ansible_facts['architecture'] == 'x86_64' else 'arm64' }}",
-      ]
-    signed_by: https://download.docker.com/linux/ubuntu/gpg
-    state: present
-
-- name: Install Docker Engine
-  ansible.builtin.apt:
-    name:
-      - docker-ce
-      - docker-ce-cli
-      - containerd.io
-    state: present
-    update_cache: true
+  when: ansible_facts['os_family'] == "Archlinux"
 
 - name: Ensure Docker is started and enabled
   ansible.builtin.systemd:
@@ -54,6 +67,7 @@
     name: "{{ ansible_facts['user_id'] }}"
     groups: docker
     append: true
+  when: ansible_facts['user_id'] != 'root'
 
 - name: Wait for Docker socket to become available
   ansible.builtin.wait_for:

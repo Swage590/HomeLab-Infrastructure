@@ -1,5 +1,0 @@
-- name: Restart n8n
-  become: yes
-  community.docker.docker_compose_v2:
-    project_src: "/opt/n8n/"
-    state: restarted

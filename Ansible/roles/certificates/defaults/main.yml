@@ -2,10 +2,10 @@
 # Vault PKI address (control node reaches it over TLS)
 vault_pki_addr: "https://vault.swage:8200"
 
-# Control-node Vault CA cert used for the API TLS handshake.
-# The vault CLI on the control node must be authenticated (ambient login or
-# VAULT_TOKEN env). Hosts never hold Vault credentials — this is the point
-# of the Phase 3 redesign (replaces the step-ca provisioner-password model).
+# Optional control-node Vault CA cert used for TLS verification before the
+# Swage root CA is installed in the control node's system trust store.
+# Hosts never hold Vault credentials — CA trust anchors are fetched from
+# Vault's unauthenticated public HTTP endpoints.
 vault_ca_cert_path: "{{ lookup('env', 'HOME') }}/.vault-ca.crt"
 
 # SSH host key that gets certified (ECDSA P-256, matches existing convention)

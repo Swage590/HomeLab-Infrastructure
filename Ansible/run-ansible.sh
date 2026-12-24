@@ -171,12 +171,27 @@ ensure_dependencies() {
 # -----------------------------------------------------------------------------
 
 ensure_op_auth() {
+    # Clear empty OP_SERVICE_ACCOUNT_TOKEN so it doesn't interfere with CLI auth
+    if [ -z "${OP_SERVICE_ACCOUNT_TOKEN:-}" ]; then
+        unset OP_SERVICE_ACCOUNT_TOKEN
+    fi
+
     # `op whoami` checks actual authentication (works with OP_SERVICE_ACCOUNT_TOKEN,
     # OP_SESSION_*, and 1Password desktop app CLI integration).
     # NOTE: `op account list` only lists local accounts and exits 0 even when signed out!
-    if op whoami >/dev/null 2>&1; then
+    local whoami_err=""
+    if whoami_err="$(op whoami 2>&1 >/dev/null)"; then
         echo "✅ Already authenticated with 1Password."
         return 0
+    fi
+
+    # When OP_SERVICE_ACCOUNT_TOKEN is set, `op signin` is a no-op (exits 0 with no output).
+    # Surface the actual `op whoami` error instead of silently falling into a broken sign-in loop.
+    if [ -n "${OP_SERVICE_ACCOUNT_TOKEN:-}" ]; then
+        echo "❌ OP_SERVICE_ACCOUNT_TOKEN is set, but 1Password authentication failed:" >&2
+        [ -n "$whoami_err" ] && echo "   $whoami_err" >&2
+        echo "   Re-run 'source ../inject-op-token.sh' with a valid token, or run 'unset OP_SERVICE_ACCOUNT_TOKEN' to use desktop/interactive sign-in." >&2
+        exit 1
     fi
 
     if [ ! -t 0 ]; then
@@ -213,10 +228,11 @@ ensure_op_auth() {
         fi
     fi
 
-    if op whoami >/dev/null 2>&1; then
+    if whoami_err="$(op whoami 2>&1 >/dev/null)"; then
         echo "✅ Successfully authenticated with 1Password!"
     else
         echo "❌ 1Password authentication could not be verified." >&2
+        [ -n "$whoami_err" ] && echo "   $whoami_err" >&2
         exit 1
     fi
 }

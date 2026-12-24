@@ -13,6 +13,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
 from pathlib import Path
@@ -53,24 +54,61 @@ def load_manifest(manifest_path: Path) -> dict:
 # 1Password Fetching
 # -----------------------------------------------------------------------------
 
-def fetch_op_item(uri: str) -> str:
-    """Fetch a single secret field from 1Password using `op read`."""
-    try:
-        result = subprocess.run(
-            ["op", "read", uri],
-            capture_output=True,
-            text=True,
-            check=True
-        )
-        return result.stdout.strip()
-    except subprocess.CalledProcessError as e:
-        print(f"❌ Error fetching '{uri}': {e.stderr.strip()}", file=sys.stderr)
-        raise
+def default_op_workers() -> int:
+    """Use parallel workers for API/Connect tokens; serialize for Desktop app IPC."""
+    if os.environ.get("OP_SERVICE_ACCOUNT_TOKEN"):
+        return 8
+    if os.environ.get("OP_CONNECT_HOST") and os.environ.get("OP_CONNECT_TOKEN"):
+        return 8
+    return 1
+
+
+def fetch_op_item(uri: str, retries: int = 2, retry_delay: float = 1.0) -> str:
+    """Fetch a single secret field (`op://...`) or document (`op-doc://<vault>/<title>`) from 1Password."""
+    if uri.startswith("op-doc://"):
+        doc_path = uri[len("op-doc://"):]
+        parts = doc_path.split("/", 1)
+        if len(parts) != 2 or not parts[0] or not parts[1]:
+            raise ValueError(f"Invalid op-doc URI '{uri}' (expected op-doc://<vault>/<title>)")
+        vault_name, doc_title = parts
+        cmd = ["op", "document", "get", doc_title, "--vault", vault_name]
+    else:
+        cmd = ["op", "read", uri]
+
+    for attempt in range(retries + 1):
+        try:
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                check=True
+            )
+            return result.stdout.strip()
+        except subprocess.CalledProcessError as e:
+            err = e.stderr.strip()
+            is_transient = (
+                "timed out" in err.lower()
+                or "connecting to desktop app" in err.lower()
+            )
+            if is_transient and attempt < retries:
+                time.sleep(retry_delay * (attempt + 1))
+                continue
+            print(f"❌ Error fetching '{uri}': {err}", file=sys.stderr)
+            raise
 
 
 def fetch_mapping_parallel(var_to_uri: dict[str, str], max_workers: int = 8) -> dict[str, str]:
-    """Concurrently fetch multiple secrets from 1Password given a {var_name: uri} mapping."""
+    """Fetch multiple secrets from 1Password given a {var_name: uri} mapping."""
     results = {}
+    if max_workers <= 1:
+        for var_name, uri in var_to_uri.items():
+            try:
+                results[var_name] = fetch_op_item(uri)
+            except Exception:
+                print(f"❌ Failed to fetch secret for variable: {var_name}", file=sys.stderr)
+                sys.exit(1)
+        return results
+
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         future_to_var = {
             executor.submit(fetch_op_item, uri): var_name
@@ -82,6 +120,8 @@ def fetch_mapping_parallel(var_to_uri: dict[str, str], max_workers: int = 8) -> 
                 results[var_name] = future.result()
             except Exception:
                 print(f"❌ Failed to fetch secret for variable: {var_name}", file=sys.stderr)
+                for pending in future_to_var:
+                    pending.cancel()
                 sys.exit(1)
     return results
 
@@ -278,11 +318,15 @@ def main():
     parser.add_argument(
         "-w", "--workers",
         type=int,
-        default=8,
-        help="Number of concurrent worker threads for 1Password lookups (default: 8)."
+        default=None,
+        help="Number of concurrent worker threads for 1Password lookups (default: 8 with OP_SERVICE_ACCOUNT_TOKEN, 1 with Desktop app integration)."
     )
 
     args = parser.parse_args()
+    if args.workers is None:
+        args.workers = default_op_workers()
+        if args.workers == 1:
+            print("ℹ️  Using sequential 1Password lookups (Desktop CLI integration). Source inject-op-token.sh for parallel fetches.")
 
     manifest_path = Path(args.config).resolve()
     manifest = load_manifest(manifest_path)

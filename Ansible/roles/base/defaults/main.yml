@@ -1,7 +1,3 @@
-cert_filename: "swage.crt"
-local_cert_path: "files/{{ cert_filename }}"
-remote_cert_path: "/usr/local/share/ca-certificates/{{ cert_filename }}"
-
 smtp_server: "prince.swage"
 smtp_port: 25
 

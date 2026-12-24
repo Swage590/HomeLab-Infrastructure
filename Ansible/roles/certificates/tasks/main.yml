@@ -9,23 +9,76 @@
 #   * TrustedUserCAKeys enables short-lived user certs from the client CA
 #   * step-ca artifacts (provisioner password, renewal timer) are removed
 #
-# Requires: authenticated `vault` CLI on the control node (rtxserver).
+# Requires: control node can reach `vault_pki_addr` over HTTPS. All three CA
+# trust anchors are public and fetched via Vault's unauthenticated HTTP API
+# (no `vault` CLI or token required).
 
-# --- Fetch CA material from Vault on the control node (once per run) --------
-- name: Fetch Vault PKI + SSH CA material (control node)
-  ansible.builtin.shell: |
-    set -euo pipefail
-    export VAULT_ADDR="{{ vault_pki_addr }}"
-    export VAULT_CACERT="{{ vault_ca_cert_path }}"
-    umask 077
-    vault read -field=certificate pki_root/cert/ca            > /tmp/vault-pki-root.crt
-    vault read -field=certificate pki_int/cert/ca             > /tmp/vault-pki-int.crt
-    # NOTE: config/ca, not public_key — the latter serves raw text on Vault 2.x
-    vault read -field=public_key ssh-client-signer/config/ca > /tmp/vault-user-ca.pub
-  become: false   # control-node fetch as invoking user; root+sudo.ws has a hostile /tmp view here
+# --- Fetch public CA material from Vault on the control node (once per run) -
+- name: Check if control-node Vault CA bundle exists
+  ansible.builtin.stat:
+    path: "{{ vault_ca_cert_path }}"
   delegate_to: localhost
   run_once: true
-  changed_when: false
+  become: false
+  register: _vault_ca_stat
+
+- name: Fetch Vault PKI + SSH CA public material (control node)
+  delegate_to: localhost
+  run_once: true
+  become: false
+  check_mode: false
+  block:
+    - name: Fetch Swage root CA cert (TLS verified)
+      ansible.builtin.uri:
+        url: "{{ vault_pki_addr }}/v1/pki_root/ca/pem"
+        return_content: true
+        ca_path: "{{ vault_ca_cert_path if _vault_ca_stat.stat.exists else omit }}"
+        validate_certs: true
+      register: _vault_pki_root
+
+    - name: Fetch Swage intermediate CA cert (TLS verified)
+      ansible.builtin.uri:
+        url: "{{ vault_pki_addr }}/v1/pki_int/ca/pem"
+        return_content: true
+        ca_path: "{{ vault_ca_cert_path if _vault_ca_stat.stat.exists else omit }}"
+        validate_certs: true
+      register: _vault_pki_int
+
+    - name: Fetch SSH client CA public key (TLS verified)
+      ansible.builtin.uri:
+        url: "{{ vault_pki_addr }}/v1/ssh-client-signer/public_key"
+        return_content: true
+        ca_path: "{{ vault_ca_cert_path if _vault_ca_stat.stat.exists else omit }}"
+        validate_certs: true
+      register: _vault_user_ca
+  rescue:
+    - name: Warn about bootstrap TLS fallback on untrusted control node
+      ansible.builtin.debug:
+        msg: >-
+          Control node does not yet trust {{ vault_pki_addr }} (no {{ vault_ca_cert_path }}
+          and Swage root CA not yet in system trust store). Falling back to unverified
+          HTTPS fetch for initial CA bootstrap.
+
+    - name: Fetch Swage root CA cert (bootstrap fallback)
+      ansible.builtin.uri:
+        url: "{{ vault_pki_addr }}/v1/pki_root/ca/pem"
+        return_content: true
+        validate_certs: false
+      register: _vault_pki_root
+
+    - name: Fetch Swage intermediate CA cert (bootstrap fallback)
+      ansible.builtin.uri:
+        url: "{{ vault_pki_addr }}/v1/pki_int/ca/pem"
+        return_content: true
+        validate_certs: false
+      register: _vault_pki_int
+
+    - name: Fetch SSH client CA public key (bootstrap fallback)
+      ansible.builtin.uri:
+        url: "{{ vault_pki_addr }}/v1/ssh-client-signer/public_key"
+        return_content: true
+        validate_certs: false
+      register: _vault_user_ca
 
 # --- OS trust store distribution --------------------------------------------
 - name: Trust anchors (Debian/Ubuntu)
@@ -33,7 +86,7 @@
   block:
     - name: Install Swage root CA cert
       ansible.builtin.copy:
-        src: /tmp/vault-pki-root.crt
+        content: "{{ _vault_pki_root.content | trim }}\n"
         dest: /usr/local/share/ca-certificates/swage-root-ca.crt
         owner: root
         group: root
@@ -42,7 +95,7 @@
 
     - name: Install Swage intermediate CA cert
       ansible.builtin.copy:
-        src: /tmp/vault-pki-int.crt
+        content: "{{ _vault_pki_int.content | trim }}\n"
         dest: /usr/local/share/ca-certificates/swage-intermediate-ca.crt
         owner: root
         group: root
@@ -54,7 +107,7 @@
   block:
     - name: Install Swage root CA cert (arch anchor)
       ansible.builtin.copy:
-        src: /tmp/vault-pki-root.crt
+        content: "{{ _vault_pki_root.content | trim }}\n"
         dest: /etc/ca-certificates/trust-source/anchors/swage-root-ca.crt
         owner: root
         group: root
@@ -63,7 +116,7 @@
 
     - name: Install Swage intermediate CA cert (arch anchor)
       ansible.builtin.copy:
-        src: /tmp/vault-pki-int.crt
+        content: "{{ _vault_pki_int.content | trim }}\n"
         dest: /etc/ca-certificates/trust-source/anchors/swage-intermediate-ca.crt
         owner: root
         group: root
@@ -76,11 +129,19 @@
   block:
     - name: Install SSH client CA public key
       ansible.builtin.copy:
-        src: /tmp/vault-user-ca.pub
+        content: "{{ _vault_user_ca.content | trim }}\n"
         dest: /etc/ssh/trusted_user_ca_keys
         owner: root
         group: root
         mode: "0644"
+
+    - name: Ensure sshd_config.d directory exists
+      ansible.builtin.file:
+        path: /etc/ssh/sshd_config.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
 
     - name: Enable TrustedUserCAKeys in sshd config
       ansible.builtin.copy:
@@ -100,19 +161,21 @@
         path: /root/.provisioner-password
         state: absent
 
-    - name: Stop and disable step renewal timer
-      ansible.builtin.systemd:
-        name: step-ssh-renew.timer
-        state: stopped
-        enabled: false
-      failed_when: false
+    - name: Check if legacy step-ssh-renew units exist
+      ansible.builtin.stat:
+        path: "/etc/systemd/system/{{ item }}"
+      loop:
+        - step-ssh-renew.timer
+        - step-ssh-renew.service
+      register: _step_renew_units
 
-    - name: Stop and disable step renewal service
+    - name: Stop and disable legacy step-ssh-renew units if present
       ansible.builtin.systemd:
-        name: step-ssh-renew.service
+        name: "{{ item.item }}"
         state: stopped
         enabled: false
-      failed_when: false
+      loop: "{{ _step_renew_units.results }}"
+      when: item.stat.exists
 
     # NOTE: the step CLI binary itself is left installed for now; it gets
     # purged in the step-ca decommission phase after full cutover is verified.

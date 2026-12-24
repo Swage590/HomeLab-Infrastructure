@@ -17,8 +17,6 @@ groups:
     discord_webhook_url: "op://Home Lab/SMTP_discord_webhook_url/password"
     COUCHDB_USER: "op://Home Lab/CouchDB/username"
     COUCHDB_USER_PASSWORD: "op://Home Lab/CouchDB/password"
-    n8n_postgres_password: "op://Home Lab/n8n PostgreSQL password/password"
-    n8n_runner_password: "op://Home Lab/n8n runner password/password"
     jumpbox_git_email: "op://Home Lab/Jumpbox-Git/email"
     jumpbox_git_name: "op://Home Lab/Jumpbox-Git/username"
     nordvpn_wg_private_key: "op://Home Lab/NordVPN_WG/wg_private_key"
@@ -44,6 +42,10 @@ groups:
   # Scoped to tavern (1Password Connect server outside k3s)
   onepassword_connect:
     op_connect_credentials_json: "op://Hermes/Homelab Credentials File/1password-credentials.json"
+
+  # Scoped to jumpbox hosts (rtxserver, RTX-Greed, x1-carbon, overflow)
+  jumpbox:
+    jumpbox_kubeconfig: "op-doc://Home Lab/Kubeconfig: Swage"
 
 # Host variables template: applied to each host discovered in the inventory
 hosts:

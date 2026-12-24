@@ -3,7 +3,7 @@
     name:
       - ceph-common
     state: present
-  when: ansible_os_family == "Debian"
+  when: ansible_facts['os_family'] == "Debian"
 
 - name: Ensure Ceph utilities are installed via AUR (Arch Linux)
   kewlfft.aur.aur:
@@ -12,7 +12,8 @@
       - ceph-bin
     state: present
   become: true
-  when: ansible_os_family == "Archlinux"
+  become_user: "{{ base_user | default('swage') }}"
+  when: ansible_facts['os_family'] == "Archlinux"
 
 - name: Create Ceph configuration directory
   ansible.builtin.file:
@@ -87,3 +88,12 @@
 
       [Install]
       WantedBy=remote-fs.target multi-user.target
+
+- name: Flush handlers before ensuring CephFS mount is active
+  ansible.builtin.meta: flush_handlers
+
+- name: Ensure CephFS mount unit is enabled and started
+  ansible.builtin.systemd:
+    name: "mnt-{{ cephfs_sharedrive_name }}.mount"
+    state: started
+    enabled: true

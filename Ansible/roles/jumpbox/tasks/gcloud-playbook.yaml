@@ -1,25 +1,34 @@
 ---
-- name: Install prerequisite packages for Google Cloud CLI
-  ansible.builtin.apt:
-    name:
-      - curl
-      - gnupg
-      - python3-debian
-    state: present
-    update_cache: yes
+- name: Install Google Cloud CLI (Debian/Ubuntu)
+  when: ansible_facts['os_family'] == "Debian"
+  block:
+    - name: Install prerequisite packages for Google Cloud CLI
+      ansible.builtin.apt:
+        name:
+          - curl
+          - gnupg
+          - python3-debian
+        state: present
+        update_cache: true
 
-- name: Add Google Cloud CLI repository
-  ansible.builtin.deb822_repository:
-    name: google-cloud-cli
-    types: [deb]
-    uris: https://packages.cloud.google.com/apt
-    suites: [cloud-sdk]
-    components: [main]
-    signed_by: https://packages.cloud.google.com/apt/doc/apt-key.gpg
-    state: present
+    - name: Add Google Cloud CLI repository
+      ansible.builtin.deb822_repository:
+        name: google-cloud-cli
+        types: [deb]
+        uris: https://packages.cloud.google.com/apt
+        suites: [cloud-sdk]
+        components: [main]
+        signed_by: https://packages.cloud.google.com/apt/doc/apt-key.gpg
+        state: present
 
-- name: Install Google Cloud CLI
-  ansible.builtin.apt:
+    - name: Install Google Cloud CLI
+      ansible.builtin.apt:
+        name: google-cloud-cli
+        state: present
+        update_cache: true
+
+- name: Install Google Cloud CLI (Arch Linux)
+  community.general.pacman:
     name: google-cloud-cli
     state: present
-    update_cache: yes
+  when: ansible_facts['os_family'] == "Archlinux"

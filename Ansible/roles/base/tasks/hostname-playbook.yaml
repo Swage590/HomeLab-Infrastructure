@@ -14,9 +14,14 @@
     regexp: "^{{ ansible_facts['default_ipv4']['address'] }}\\s"
     line: "{{ ansible_facts['default_ipv4']['address'] }} {{ fqdn_hostname }} {{ short_hostname }}"
     state: present
-  when: ansible_facts["fqdn"] != fqdn_hostname
+  when:
+    - ansible_facts["fqdn"] != fqdn_hostname
+    - ansible_facts['default_ipv4']['address'] is defined
 
 - name: Assure kernel domain name
   ansible.builtin.command: domainname {{ tld_domain }}
-  changed_when: my_output.rc != 0 # <- Uses the return code to define when the task has changed.
-  when: ansible_facts["domain"] != tld_domain
+  register: domainname_result
+  changed_when: domainname_result.rc == 0
+  when:
+    - ansible_facts["os_family"] == "Debian"
+    - ansible_facts["domain"] != tld_domain

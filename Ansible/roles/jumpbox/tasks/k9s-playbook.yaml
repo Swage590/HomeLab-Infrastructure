@@ -1,0 +1,57 @@
+---
+- name: Install k9s (Debian/Ubuntu)
+  when: ansible_facts['os_family'] == "Debian"
+  block:
+    - name: Resolve latest k9s release version
+      ansible.builtin.uri:
+        url: https://github.com/derailed/k9s/releases/latest
+        follow_redirects: none
+        status_code: 302
+      register: k9s_latest_redirect
+      check_mode: false
+      when: jumpbox_k9s_version | default('') | length == 0
+
+    - name: Determine target k9s version and Debian architecture
+      ansible.builtin.set_fact:
+        k9s_target_version: >-
+          {{
+            jumpbox_k9s_version | regex_replace('^v', '')
+            if (jumpbox_k9s_version | default('') | length > 0)
+            else (k9s_latest_redirect.location | regex_replace('^.*/tag/v?', ''))
+          }}
+        k9s_deb_arch: >-
+          {{
+            {
+              'x86_64': 'amd64',
+              'aarch64': 'arm64',
+              'armv7l': 'arm',
+              'ppc64le': 'ppc64le',
+              's390x': 's390x'
+            }[ansible_facts['architecture']] | default(ansible_facts['architecture'])
+          }}
+
+    - name: Check installed k9s package version
+      ansible.builtin.command:
+        argv:
+          - dpkg-query
+          - -W
+          - "-f=${Status}|${Version}"
+          - k9s
+      register: k9s_installed
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Install k9s from GitHub release .deb
+      ansible.builtin.apt:
+        deb: "https://github.com/derailed/k9s/releases/download/v{{ k9s_target_version }}/k9s_linux_{{ k9s_deb_arch }}.deb"
+        state: present
+      when: >-
+        k9s_installed.rc != 0 or
+        (k9s_installed.stdout | trim) != ('install ok installed|' ~ k9s_target_version)
+
+- name: Install k9s (Arch Linux)
+  community.general.pacman:
+    name: k9s
+    state: present
+  when: ansible_facts['os_family'] == "Archlinux"
