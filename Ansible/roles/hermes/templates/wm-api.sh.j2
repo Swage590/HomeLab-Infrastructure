@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Windmill REST API helper using Hermes's dedicated Windmill API token
+# from 1Password (`Hermes` vault -> `Windmill API Token: Hermes`, field `credential`).
+#
+# Usage:
+#   wm-api GET /scripts/list
+#   wm-api GET /schedules/list
+#   wm-api POST /jobs/run/p/f/hermes/gpu_pool_controller '{}'
+#   wm-api GET /api/version          (leading /api/ bypasses workspace prefix)
+set -euo pipefail
+
+METHOD="${1:?usage: wm-api <METHOD> <API_PATH> [JSON_BODY]}"
+API_PATH="${2:?usage: wm-api <METHOD> <API_PATH> [JSON_BODY]}"
+BODY="${3:-}"
+
+WINDMILL_URL="${WINDMILL_URL:-https://windmill.swages.net}"
+WINDMILL_WORKSPACE="${WINDMILL_WORKSPACE:-homelab}"
+
+TOKEN="$(op-hermes item get 'Windmill API Token: Hermes' --vault Hermes --fields credential --reveal < /dev/null)"
+[[ -n "$TOKEN" ]] || { echo "ERROR: failed to read 'Windmill API Token: Hermes' from 1Password" >&2; exit 1; }
+
+if [[ "$API_PATH" == /api/* ]]; then
+  URL="${WINDMILL_URL%/}${API_PATH}"
+else
+  URL="${WINDMILL_URL%/}/api/w/${WINDMILL_WORKSPACE}/${API_PATH#/}"
+fi
+
+CURL_ARGS=(-fsS -X "$METHOD" -H "Authorization: Bearer ${TOKEN}" -H "Accept: application/json")
+if [[ -n "$BODY" ]]; then
+  CURL_ARGS+=(-H "Content-Type: application/json" --data "$BODY")
+fi
+
+exec curl "${CURL_ARGS[@]}" "$URL"

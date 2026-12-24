@@ -41,7 +41,7 @@
   args:
     creates: "/var/lib/systemd/linger/{{ hermes_owner }}"
 
-- name: Ensure base CLI tools required by Hermes workers are installed
+- name: Ensure base CLI tools & Chromium/cua-driver runtime libs are installed
   ansible.builtin.apt:
     name:
       - gh
@@ -50,6 +50,30 @@
       - python3-yaml
       - ripgrep
       - tmux
+      # Chromium & cua-driver runtime shared libraries (matching upstream Hermes Dockerfile)
+      - libasound2t64
+      - libatk-bridge2.0-0t64
+      - libatk1.0-0t64
+      - libatspi2.0-0t64
+      - libcairo2
+      - libcups2t64
+      - libdbus-1-3
+      - libdrm2
+      - libgbm1
+      - libglib2.0-0t64
+      - libnspr4
+      - libnss3
+      - libpango-1.0-0
+      - libx11-6
+      - libxcb1
+      - libxcomposite1
+      - libxdamage1
+      - libxext6
+      - libxfixes3
+      - libxi6
+      - libxkbcommon0
+      - libxrandr2
+      - libxtst6
     state: present
   when: ansible_facts['os_family'] == "Debian"
 
@@ -142,7 +166,7 @@
     line: "@cert-authority *.swage,*.Swage {{ _vault_ssh_host_ca.content | trim }}"
   when: _vault_ssh_host_ca.status | default(0) == 200 and (_vault_ssh_host_ca.content | default('') | trim) != ''
 
-- name: Deploy ~/bin homelab wrappers (op-hermes, gh-op, ak-api, homelab-ansible)
+- name: Deploy ~/bin homelab wrappers (op-hermes, gh-op, ak-api, wm-api, homelab-ansible)
   ansible.builtin.template:
     src: "{{ item }}.sh.j2"
     dest: "/home/{{ hermes_owner }}/bin/{{ item }}"
@@ -153,6 +177,7 @@
     - op-hermes
     - gh-op
     - ak-api
+    - wm-api
     - homelab-ansible
 
 - name: Symlink ~/bin/vault-ssh -> HomeLab-Infrastructure/Ansible/vault-ssh.sh
