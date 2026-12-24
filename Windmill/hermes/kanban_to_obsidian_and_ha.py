@@ -190,6 +190,67 @@ def _format_doc_links(task: dict[str, Any], result_text: str) -> str:
     return f"{header}\n\n{result_text}".strip() if result_text else header
 
 
+def _extract_dep_tasks(data: dict[str, Any]) -> list[dict[str, Any]]:
+    """Extract parent/blocking dependency task summaries from a Kanban task response.
+
+    Hermes returns `links: {"parents": [...], "children": [...]}` alongside
+    `link_tasks` as a flat list of task dicts (not a dict keyed by "parents").
+    Handle both shapes defensively.
+    """
+    raw_links = data.get("links")
+    parent_ids = set(raw_links.get("parents") or []) if isinstance(raw_links, dict) else set()
+    raw_link_tasks = data.get("link_tasks")
+    if isinstance(raw_link_tasks, dict):
+        return [d for d in (raw_link_tasks.get("parents") or []) if isinstance(d, dict)]
+    if isinstance(raw_link_tasks, list):
+        if parent_ids:
+            return [d for d in raw_link_tasks if isinstance(d, dict) and d.get("id") in parent_ids]
+        return [d for d in raw_link_tasks if isinstance(d, dict)]
+    return []
+
+
+def _summarize_blocked_children(
+    api_url: str,
+    headers: dict[str, str],
+    dep_blocked: list[dict[str, Any]],
+) -> str:
+    """Build a compact Markdown bullet list explaining which child cards are blocked."""
+    lines: list[str] = []
+    for child in dep_blocked:
+        cid = str(child.get("id") or "").strip()
+        title = str(child.get("title") or cid).strip()
+        detail = ""
+        if cid:
+            try:
+                r = requests.get(f"{api_url}/api/plugins/kanban/tasks/{cid}", headers=headers, timeout=10)
+                if r.ok:
+                    cd = r.json()
+                    ct = cd.get("task") or {}
+                    detail = (
+                        str(ct.get("latest_summary") or "").strip()
+                        or str(ct.get("result") or "").strip()
+                        or str(ct.get("last_failure_error") or "").strip()
+                    )
+                    if not detail:
+                        c_comments = [
+                            c for c in (cd.get("comments") or [])
+                            if str(c.get("author") or "").strip().lower() not in {"swage", "user"}
+                        ]
+                        if c_comments:
+                            detail = str(c_comments[-1].get("body") or "").strip().splitlines()[0]
+            except Exception:
+                pass
+        if len(detail) > 240:
+            detail = detail[:237].rstrip() + "..."
+        bullet = f"- **`{cid}`** ({title})"
+        if detail:
+            bullet += f": {detail}"
+        lines.append(bullet)
+    if not lines:
+        return ""
+    return "**Blocked subtasks (unblock in Hermes):**\n" + "\n".join(lines)
+
+
 def _load_state() -> dict[str, Any]:
     if STATE_FILE.exists():
         try:
@@ -251,16 +312,22 @@ def main(mode: str | None = None, event: dict[str, Any] | None = None) -> dict[s
         task = data.get("task") or {}
         comments = data.get("comments") or []
         runs = data.get("runs") or []
-        link_tasks = (data.get("link_tasks") or {}).get("parents") or []
+        link_tasks = _extract_dep_tasks(data)
 
         raw_status = str(task.get("status") or "todo").lower()
         block_kind = str(task.get("block_kind") or "").lower()
         dep_total = len(link_tasks)
         dep_done = sum(1 for d in link_tasks if str(d.get("status") or "").lower() in {"done", "archived"})
+        dep_blocked = [d for d in link_tasks if str(d.get("status") or "").lower() == "blocked"]
+        dep_active = sum(
+            1 for d in link_tasks
+            if str(d.get("status") or "").lower() in {"running", "ready", "scheduled", "review"}
+        )
 
-        # Root cards parked waiting on child DAG workers display as `running`, not `queued`/`blocked`
+        # Root cards parked waiting on child DAG workers display as `running` while active,
+        # or `blocked` if nothing is actively progressing and at least one child is blocked.
         if raw_status == "todo" and (block_kind == "dependency" or dep_total > 0):
-            note_status = "running"
+            note_status = "blocked" if (dep_blocked and dep_active == 0) else "running"
         else:
             note_status = KANBAN_TO_NOTE_STATUS.get(raw_status, raw_status)
 
@@ -269,7 +336,7 @@ def main(mode: str | None = None, event: dict[str, Any] | None = None) -> dict[s
         ]
         latest_comment = str(agent_comments[-1]["body"]).strip() if agent_comments else ""
         task_result = str(task.get("result") or "").strip() or str(task.get("latest_summary") or "").strip()
-        if note_status == "blocked" and latest_comment:
+        if raw_status == "blocked" and latest_comment:
             result_text = f"**Reason:** {task_result}\n\n{latest_comment}" if (task_result and task_result not in latest_comment) else latest_comment
         else:
             result_text = (
@@ -278,18 +345,27 @@ def main(mode: str | None = None, event: dict[str, Any] | None = None) -> dict[s
                 or str(task.get("last_failure_error") or "").strip()
             )
         result_text = _format_doc_links(task, result_text)
-        if dep_total > 0 and note_status == "running":
-            progress = f"Delegated subtasks: **{dep_done}/{dep_total}** completed."
-            result_text = f"{progress}\n\n{result_text}".strip()
+        if dep_total > 0 and note_status in {"running", "blocked"}:
+            blocked_suffix = f" ({len(dep_blocked)} blocked)" if dep_blocked else ""
+            progress = f"Delegated subtasks: **{dep_done}/{dep_total}** completed{blocked_suffix}."
+            blocked_details = _summarize_blocked_children(api_url, headers, dep_blocked) if dep_blocked else ""
+            sections = [progress]
+            if blocked_details:
+                sections.append(blocked_details)
+            if result_text:
+                sections.append(result_text)
+            result_text = "\n\n".join(sections).strip()
 
         run_info = f"runs: {len(runs)}"
         if dep_total > 0:
             run_info += f" · subtasks: {dep_done}/{dep_total}"
+            if dep_blocked:
+                run_info += f" ({len(dep_blocked)} blocked)"
 
         # NB: built-in hash() is salted per process (PYTHONHASHSEED), so a
         # fingerprint containing it never matches across scheduled runs and
         # dedup silently fails -> note rewritten every minute. Use sha256.
-        fingerprint = f"{note_status}|{len(runs)}|{dep_done}/{dep_total}|{hashlib.sha256(result_text.encode()).hexdigest()[:16]}"
+        fingerprint = f"{note_status}|{len(runs)}|{dep_done}/{dep_total}|{len(dep_blocked)}|{hashlib.sha256(result_text.encode()).hexdigest()[:16]}"
         prev = tasks_state.get(kanban_id) or {}
         prev_status = prev.get("status")
 
@@ -303,7 +379,7 @@ def main(mode: str | None = None, event: dict[str, Any] | None = None) -> dict[s
                 continue
             fm["status"] = note_status
             fm["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M")
-            include_reply = note_status in {"review", "blocked"}
+            include_reply = raw_status in {"review", "blocked"}
             new_body = _upsert_result_block(body, note_status, result_text, run_info, include_reply)
             _atomic_write(path, _render_note(fm, new_body))
             out["updated_notes"].append({"file": path.name, "kanban_id": kanban_id, "status": note_status})
