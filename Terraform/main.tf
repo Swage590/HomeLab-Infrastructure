@@ -486,7 +486,10 @@ resource "proxmox_virtual_environment_container" "ubuntu_lxc" {
     }
 
     user_account {
-      keys     = ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHNVigjWD/3m7VN4DxPG8nadvsq6eBb/NBNH0iomRVih"]
+      keys = [
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHNVigjWD/3m7VN4DxPG8nadvsq6eBb/NBNH0iomRVih", # Swage
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIGW9L0S/GrsTdTSWoC5z2//WdU+80ndmZj1bG8yvPET hermes@Hermes.Swage", # Hermes headless automation (root bootstrap + Vault-cert access)
+      ]
       password = onepassword_item._1pass_lxc_entry[each.key].password
     }
   }
@@ -496,6 +499,10 @@ resource "proxmox_virtual_environment_container" "ubuntu_lxc" {
       node_name,   # Essential for HA so Proxmox migration doesn't trigger Terraform drift
       mount_point, # Host CephFS bind-mounts (mp0) are attached on Proxmox hosts (root@pam only)
       operating_system[0].template_file_id,
+      # Bootstrap keys/password are applied once at CT creation; ignoring drift
+      # so existing LXCs (obsidian-sync) are never modified or replaced when
+      # the key list evolves. New LXCs still receive both keys on first boot.
+      initialization[0].user_account,
     ]
   }
 }

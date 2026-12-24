@@ -90,6 +90,16 @@
       become: true
       tags: obsidian-sync
 
+# Phase 1A: smtp2webhook migrated from prince to the dedicated `smtp` LXC
+# (smtp.swage, 10.59.20.15). base/certificates/auto_reboot apply via the
+# `hosts: all` play; hermes-user via `ubuntu:!overflow`. This play deploys
+# only the SMTP-to-Discord-webhook service itself.
+- hosts: smtp
+  roles:
+    - role: smtp2webhook
+      become: true
+      tags: smtp2webhook
+
 - hosts: llama_worker
   roles:
     - role: llama-worker

@@ -1,0 +1,10 @@
+# Standalone smtp2webhook role (Phase 1A migration from roles/prince).
+# Deploys the aiosmtpd -> Discord webhook bridge on the `smtp` LXC
+# (smtp.swage). discord_webhook_url is overridden by the synced
+# group_vars/all/vault.yml (op://Home Lab/SMTP_discord_webhook_url).
+app_name: smtp2webhook
+app_dir: /opt/smtp2webhook
+venv_dir: "{{ app_dir }}/venv"
+service_name: smtp2webhook.service
+
+discord_webhook_url: https://discord.com/api/webhooks/example/example
