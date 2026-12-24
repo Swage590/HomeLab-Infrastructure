@@ -63,13 +63,8 @@
 
 # Host Specific Configurations
 
-- hosts: prince
-  roles:
-    - role: prince
-      become: true
-      tags: prince
-    # - role: obsidian
-    #   tags: obsidian
+# Phase 2A: `prince` VM retired (Space Engineers backed up to CephFS,
+# smtp2webhook migrated to the `smtp` LXC in Phase 1A, descry retired).
 
 - hosts: tavern
   roles:

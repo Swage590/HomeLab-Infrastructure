@@ -1,6 +1,7 @@
 sharedrive_server: "nas-dev.dev-swage"
 certificates_ca_address_or_ip: "10.59.99.7"
-smtp_server: "prince-dev.dev-swage"
+# Phase 2A: prince-dev SMTP relay retired — dev group falls back to the
+# role default (smtp.swage) from roles/base/defaults.
 dns_servers:
   - "10.59.99.1"
 tld_domain: "dev-swage"
