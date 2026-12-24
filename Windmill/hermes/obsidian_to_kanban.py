@@ -75,8 +75,9 @@ AUTONOMOUS_FOOTER = """
 ---
 *Autonomous Kanban Queue Note Rules:*
 - Follow all mandatory safety rules in `.hermes.md` and `homelab-ops`.
-- **Before Swage approves a master execution plan:** stay strictly read-only. Survey live state, post a phased master execution plan + numbered design decisions via `kanban_comment`, and call `kanban_block(kind="needs_input")`. Never block on interactive `clarify` prompts.
-- **After Swage approves the master execution plan in comments:** all scoped actions in that approved plan (opening and merging PRs to `main`, live `terraform apply`, live `ansible-playbook`, Flux reconciliation, and live verification) are authorized. Decompose into `local-pool` child cards with explicit Approved Execution Plan Authority so `local-pool` implements, auto-reviews via `sdlc-review`, merges/applies, and completes all phases end-to-end without pausing for per-PR sign-off. Only pause via `kanban_block(kind="needs_input")` for unexpected blockers, unapproved destructive drift, or genuine out-of-scope decisions.
+- **Obsidian Documentation Hygiene (Ephemeral Queue):** `/mnt/obsidian/Hermes Queue/` task notes and Kanban comments are strictly disposable and may be deleted at any time — never keep long-standing documentation only in a queue note or Kanban comment, and never link to `Hermes Queue/` notes from permanent docs. Write any new or updated project plan directly via file tools (never `obsidian_memory_save`) to `/mnt/obsidian/Home Lab🖥️/Projects/<Project Name>.md` (and list it in `/mnt/obsidian/Home Lab🖥️/Homelab Index.md`), and log completed work in `/mnt/obsidian/Change Logs/YYYY-MM — Homelab Changelog.md` (or dedicated archive/incident notes under `/mnt/obsidian/Change Logs/`). Put only concise summaries, numbered decisions needed, and `[[wikilinks]]` to those canonical notes in Kanban comments/results.
+- **Before Swage approves a master execution plan:** stay strictly read-only on git repos and infrastructure (Obsidian plan writes under `/mnt/obsidian/Home Lab🖥️/Projects/` are allowed). Survey live state, write the proposed project plan to `Home Lab🖥️/Projects/` if warranted, post a concise summary + `[[Project Plan]]` link + numbered design decisions via `kanban_comment`, and call `kanban_block(kind="needs_input")`. Never block on interactive `clarify` prompts.
+- **After Swage approves the master execution plan in comments:** all scoped actions in that approved plan (opening and merging PRs to `main`, live `terraform apply`, live `ansible-playbook`, Flux reconciliation, and live verification) are authorized. Decompose into `local-pool` child cards with explicit Approved Execution Plan Authority so `local-pool` implements, auto-reviews via `sdlc-review`, merges/applies, and completes all phases end-to-end without pausing for per-PR sign-off. On closeout, update the project plan in `Home Lab🖥️/Projects/` and write the permanent changelog entry in `Change Logs/`. Only pause via `kanban_block(kind="needs_input")` for unexpected blockers, unapproved destructive drift, or genuine out-of-scope decisions.
 """
 
 
@@ -267,8 +268,15 @@ def main(auto_promote_triage: bool = True) -> dict[str, Any]:
     now = time.time()
 
     if QUEUE_DIR.exists():
-        notes = sorted((p for p in QUEUE_DIR.iterdir() if _is_queue_note(p)), key=lambda p: p.stat().st_mtime)
-        for path in notes:
+        notes: list[tuple[float, Path]] = []
+        for p in QUEUE_DIR.iterdir():
+            try:
+                if _is_queue_note(p):
+                    notes.append((p.stat().st_mtime, p))
+            except FileNotFoundError:
+                continue
+        notes.sort(key=lambda item: item[0])
+        for _, path in notes:
             try:
                 st = path.stat()
                 if (now - st.st_mtime) < SETTLE_SECONDS:
@@ -311,6 +319,9 @@ def main(auto_promote_triage: bool = True) -> dict[str, Any]:
                     resp.raise_for_status()
                     created = resp.json()
                     new_id = created.get("id") or (created.get("task") or {}).get("id")
+                    if not path.exists():
+                        summary["created"].append({"file": path.name, "kanban_id": new_id, "note_deleted": True})
+                        continue
                     fm["kanban_id"] = new_id
                     fm["status"] = "queued"
                     fm["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M")
@@ -333,10 +344,15 @@ def main(auto_promote_triage: bool = True) -> dict[str, Any]:
                         timeout=15,
                     )
                     p_resp.raise_for_status()
+                    if not path.exists():
+                        summary["resumed"].append({"file": path.name, "kanban_id": kanban_id, "had_reply": bool(reply_text), "note_deleted": True})
+                        continue
                     fm["status"] = "queued"
                     fm["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M")
                     _atomic_write(path, _render_note(fm, archived_body))
                     summary["resumed"].append({"file": path.name, "kanban_id": kanban_id, "had_reply": bool(reply_text)})
+            except FileNotFoundError:
+                continue
             except Exception as exc:
                 summary["skipped"].append({"file": path.name, "error": str(exc)})
 

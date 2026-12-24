@@ -165,6 +165,31 @@ def _fire_ha(ha_url: str, ha_token: str, mode: str, payload: dict[str, Any]) -> 
     return False
 
 
+def _format_doc_links(task: dict[str, Any], result_text: str) -> str:
+    """Append canonical Obsidian wikilinks from task metadata if not already present."""
+    raw_meta = task.get("metadata")
+    if isinstance(raw_meta, str):
+        try:
+            raw_meta = json.loads(raw_meta)
+        except Exception:
+            raw_meta = {}
+    if not isinstance(raw_meta, dict):
+        return result_text
+
+    links: list[str] = []
+    for key, label in (("project_plan", "Project Plan"), ("changelog", "Changelog")):
+        val = str(raw_meta.get(key) or "").strip()
+        if not val:
+            continue
+        stem = Path(val).stem if ("/" in val or val.endswith(".md")) else val.strip("[]")
+        if stem and f"[[{stem}" not in result_text:
+            links.append(f"**{label}:** [[{stem}]]")
+    if not links:
+        return result_text
+    header = " · ".join(links)
+    return f"{header}\n\n{result_text}".strip() if result_text else header
+
+
 def _load_state() -> dict[str, Any]:
     if STATE_FILE.exists():
         try:
@@ -199,19 +224,29 @@ def main(mode: str | None = None, event: dict[str, Any] | None = None) -> dict[s
     state = _load_state()
     tasks_state: dict[str, Any] = state.setdefault("tasks", {})
     dirty_state = False
+    seen_ids: set[str] = set()
+    scan_ok = True
 
     for path in sorted(QUEUE_DIR.glob("*.md")):
         if path.name.startswith((".", "_")) or path.name.lower() in {"readme.md", "template.md", "index.md"}:
             continue
-        fm, body = _split_frontmatter(path.read_text(encoding="utf-8"))
+        try:
+            fm, body = _split_frontmatter(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            continue
         kanban_id = str(fm.get("kanban_id") or "").strip()
         if not kanban_id:
             continue
+        seen_ids.add(kanban_id)
 
-        resp = requests.get(f"{api_url}/api/plugins/kanban/tasks/{kanban_id}", headers=headers, timeout=15)
-        if resp.status_code == 404:
-            continue
-        resp.raise_for_status()
+        try:
+            resp = requests.get(f"{api_url}/api/plugins/kanban/tasks/{kanban_id}", headers=headers, timeout=15)
+            if resp.status_code == 404:
+                continue
+            resp.raise_for_status()
+        except Exception:
+            scan_ok = False
+            raise
         data = resp.json()
         task = data.get("task") or {}
         comments = data.get("comments") or []
@@ -242,6 +277,7 @@ def main(mode: str | None = None, event: dict[str, Any] | None = None) -> dict[s
                 or latest_comment
                 or str(task.get("last_failure_error") or "").strip()
             )
+        result_text = _format_doc_links(task, result_text)
         if dep_total > 0 and note_status == "running":
             progress = f"Delegated subtasks: **{dep_done}/{dep_total}** completed."
             result_text = f"{progress}\n\n{result_text}".strip()
@@ -261,6 +297,10 @@ def main(mode: str | None = None, event: dict[str, Any] | None = None) -> dict[s
             # Never clobber a user's freshly flipped `status: ready` before obsidian_to_kanban picks it up
             if str(fm.get("status") or "").lower() == "ready":
                 continue
+            # Never resurrect a disposable queue note if Swage deleted it during the API round-trip
+            if not path.exists():
+                seen_ids.discard(kanban_id)
+                continue
             fm["status"] = note_status
             fm["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M")
             include_reply = note_status in {"review", "blocked"}
@@ -279,6 +319,15 @@ def main(mode: str | None = None, event: dict[str, Any] | None = None) -> dict[s
                 out["ha_notified"].append({"kanban_id": kanban_id, "mode": ha_mode})
 
             tasks_state[kanban_id] = {"status": note_status, "fingerprint": fingerprint}
+            dirty_state = True
+
+    # Prune bridge state for disposable queue notes Swage has deleted
+    if scan_ok:
+        pruned = [tid for tid in list(tasks_state.keys()) if tid not in seen_ids]
+        for tid in pruned:
+            tasks_state.pop(tid, None)
+        if pruned:
+            out["pruned_deleted"] = pruned
             dirty_state = True
 
     if dirty_state:
