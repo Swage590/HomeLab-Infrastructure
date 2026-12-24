@@ -187,44 +187,77 @@ def expand_host_range(host: str) -> list[str]:
     return [host]
 
 
-def get_hosts_from_inventory(inventory_file: str) -> list[str]:
-    """Parse hosts from an INI inventory file, excluding group headers and vars sections."""
+def parse_inventory_groups(inventory_file: str) -> tuple[list[str], dict[str, set[str]]]:
+    """Parse hosts and resolved group memberships (including :children) from an INI inventory."""
     if not os.path.exists(inventory_file):
         print(f"❌ Error: Inventory file '{inventory_file}' not found.", file=sys.stderr)
         sys.exit(1)
 
-    groups = set()
-    with open(inventory_file) as f:
-        for line in f:
-            line = line.strip()
-            if not line or line.startswith("#"):
-                continue
-            if line.startswith("[") and line.endswith("]"):
-                group_name = line[1:-1].split(":")[0]
-                groups.add(group_name)
+    group_hosts: dict[str, set[str]] = {}
+    group_children: dict[str, set[str]] = {}
+    all_group_names: set[str] = set()
 
-    hosts = []
     with open(inventory_file) as f:
-        in_vars_section = False
         for line in f:
             line = line.strip()
             if not line or line.startswith("#"):
                 continue
             if line.startswith("[") and line.endswith("]"):
-                in_vars_section = line.endswith(":vars]")
+                all_group_names.add(line[1:-1].split(":")[0])
+
+    hosts: list[str] = []
+    current_group: str | None = None
+    section_kind = "hosts"
+
+    with open(inventory_file) as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#"):
                 continue
-            if in_vars_section:
+            if line.startswith("[") and line.endswith("]"):
+                header = line[1:-1]
+                if ":" in header:
+                    current_group, section_kind = header.split(":", 1)
+                else:
+                    current_group, section_kind = header, "hosts"
+                group_hosts.setdefault(current_group, set())
+                group_children.setdefault(current_group, set())
+                continue
+            if section_kind == "vars":
                 continue
 
             first_token = line.split()[0]
             if "=" in first_token:
                 continue
 
-            candidate_hosts = expand_host_range(first_token)
-            candidate_hosts = [h for h in candidate_hosts if h not in groups]
-            hosts.extend(candidate_hosts)
+            if section_kind == "children" and current_group:
+                group_children[current_group].add(first_token)
+                continue
 
-    return list(dict.fromkeys(hosts))
+            candidate_hosts = [h for h in expand_host_range(first_token) if h not in all_group_names]
+            hosts.extend(candidate_hosts)
+            if current_group:
+                group_hosts[current_group].update(candidate_hosts)
+
+    # Resolve transitive :children memberships
+    def resolve_group(name: str, seen: set[str] | None = None) -> set[str]:
+        seen = seen or set()
+        if name in seen:
+            return set()
+        seen.add(name)
+        members = set(group_hosts.get(name, set()))
+        for child in group_children.get(name, set()):
+            members.update(resolve_group(child, seen))
+        return members
+
+    resolved_groups = {g: resolve_group(g) for g in all_group_names}
+    return list(dict.fromkeys(hosts)), resolved_groups
+
+
+def get_hosts_from_inventory(inventory_file: str) -> list[str]:
+    """Parse hosts from an INI inventory file, excluding group headers and vars sections."""
+    hosts, _ = parse_inventory_groups(inventory_file)
+    return hosts
 
 
 # -----------------------------------------------------------------------------
@@ -343,10 +376,26 @@ def main():
 
         # 3. Sync Host Variables (unless --groups-only is passed)
         if not args.groups_only:
-            hosts = get_hosts_from_inventory(args.inventory)
+            hosts, resolved_groups = parse_inventory_groups(args.inventory)
+            exclude_groups = manifest.get("hosts", {}).get("exclude_groups", []) or []
+            excluded_hosts: set[str] = set()
+            for grp in exclude_groups:
+                excluded_hosts.update(resolved_groups.get(grp, set()))
+            if excluded_hosts:
+                skipped = [h for h in hosts if h in excluded_hosts]
+                if skipped:
+                    print(f"⏭️  Skipping {len(skipped)} host(s) in excluded group(s) {exclude_groups}: {', '.join(skipped)}")
+                hosts = [h for h in hosts if h not in excluded_hosts]
+
             if args.limit:
-                limit_list = [h.strip() for h in args.limit.split(",") if h.strip()]
-                hosts = [h for h in hosts if h in limit_list]
+                limit_tokens = [h.strip() for h in args.limit.split(",") if h.strip()]
+                expanded_limit: set[str] = set()
+                for tok in limit_tokens:
+                    if tok in resolved_groups:
+                        expanded_limit.update(resolved_groups[tok])
+                    else:
+                        expanded_limit.add(tok)
+                hosts = [h for h in hosts if h in expanded_limit]
                 print(f"🎯 Filtered hosts with limit '{args.limit}': {hosts}")
             sync_host_vars(hosts, manifest, vault_pw_file, max_workers=args.workers)
 

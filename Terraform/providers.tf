@@ -35,7 +35,7 @@ provider "proxmox" {
   # so this stays the bare base URL (NOT the KV's .../api2/json API path).
   endpoint  = "https://knight.swage:8006/"
   api_token = var.proxmox_api_token
-  insecure  = true
+  insecure  = false
 
   # SSH is only used for snippet (cloud-init user-data) uploads; VM ops use the API.
   # The private key is supplied via PROXMOX_VE_SSH_PRIVATE_KEY by Terraform/tf.sh,
@@ -51,5 +51,5 @@ provider "unifi" {
   password = var.unifi_password
   api_url  = var.unifi_api_url
 
-  allow_insecure = true
+  allow_insecure = false
 }

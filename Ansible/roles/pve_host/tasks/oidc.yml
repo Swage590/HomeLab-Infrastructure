@@ -1,0 +1,208 @@
+---
+# Configure cluster-wide Authentik OpenID Connect (OIDC) realm on Proxmox VE.
+# Runs once per play since /etc/pve/domains.cfg and /etc/pve/user.cfg are
+# replicated across all nodes via pmxcfs.
+
+- name: Fetch Proxmox OIDC client credentials from Vault KV (control node)
+  ansible.builtin.command:
+    argv:
+      - vault
+      - kv
+      - get
+      - -format=json
+      - "{{ pve_oidc_vault_kv_path }}"
+  delegate_to: localhost
+  run_once: true
+  environment:
+    VAULT_ADDR: "{{ pve_vault_addr }}"
+  register: _pve_oidc_kv_raw
+  changed_when: false
+  failed_when: false
+  no_log: true
+  when: (pve_oidc_client_id | length == 0) or (pve_oidc_client_secret | length == 0)
+
+- name: Resolve Proxmox OIDC client credentials
+  ansible.builtin.set_fact:
+    _pve_oidc_cid: >-
+      {{
+        pve_oidc_client_id
+        if (pve_oidc_client_id | length > 0)
+        else (
+          (_pve_oidc_kv_raw.stdout | from_json).data.data.client_id | default('')
+          if (_pve_oidc_kv_raw.rc | default(1) == 0)
+          else ''
+        )
+      }}
+    _pve_oidc_csec: >-
+      {{
+        pve_oidc_client_secret
+        if (pve_oidc_client_secret | length > 0)
+        else (
+          (_pve_oidc_kv_raw.stdout | from_json).data.data.client_secret | default('')
+          if (_pve_oidc_kv_raw.rc | default(1) == 0)
+          else ''
+        )
+      }}
+  run_once: true
+  no_log: true
+
+- name: Report missing OIDC credentials and skip realm configuration
+  ansible.builtin.debug:
+    msg: |
+      Skipping Proxmox OIDC realm '{{ pve_oidc_realm }}': Vault KV path '{{ pve_oidc_vault_kv_path }}'
+      does not yet contain client_id and client_secret.
+
+      1. In Authentik (https://auth.swages.net):
+         - Applications -> Providers -> Create -> OAuth2/OpenID Provider
+           Name: Proxmox VE
+           Client type: Confidential
+           Redirect URIs (strict):
+             https://knight.swage:8006
+             https://warrior.swage:8006
+             https://paladin.swage:8006
+             https://barbarian.swage:8006
+           Scopes: openid, email, profile
+         - Applications -> Applications -> Create
+           Name: Proxmox VE, Slug: proxmox, Provider: Proxmox VE
+      2. Store credentials in Vault KV:
+           vault kv put {{ pve_oidc_vault_kv_path }} client_id="<ID>" client_secret="<SECRET>"
+      3. Re-run:
+           ./run-ansible.sh -l pve_hosts --role pve_oidc
+  run_once: true
+  when: (_pve_oidc_cid | length == 0) or (_pve_oidc_csec | length == 0)
+
+- name: Configure Proxmox OIDC realm and admin ACLs
+  run_once: true
+  when: (_pve_oidc_cid | length > 0) and (_pve_oidc_csec | length > 0)
+  block:
+    - name: List existing Proxmox authentication realms
+      ansible.builtin.command:
+        argv:
+          - pveum
+          - realm
+          - list
+          - --output-format
+          - json
+      register: _pve_realms_raw
+      changed_when: false
+
+    - name: Check whether OIDC realm already exists
+      ansible.builtin.set_fact:
+        _pve_oidc_realm_exists: >-
+          {{
+            (_pve_realms_raw.stdout | from_json)
+            | selectattr('realm', 'equalto', pve_oidc_realm)
+            | list | length > 0
+          }}
+
+    - name: Create Proxmox OIDC realm ({{ pve_oidc_realm }})
+      ansible.builtin.command:
+        argv:
+          - pveum
+          - realm
+          - add
+          - "{{ pve_oidc_realm }}"
+          - --type
+          - openid
+          - --issuer-url
+          - "{{ pve_oidc_issuer_url }}"
+          - --client-id
+          - "{{ _pve_oidc_cid }}"
+          - --client-key
+          - "{{ _pve_oidc_csec }}"
+          - --username-claim
+          - "{{ pve_oidc_username_claim }}"
+          - --autocreate
+          - "{{ '1' if pve_oidc_autocreate else '0' }}"
+          - --groups-claim
+          - "{{ pve_oidc_groups_claim }}"
+          - --groups-autocreate
+          - "{{ '1' if pve_oidc_groups_autocreate else '0' }}"
+          - --groups-overwrite
+          - "{{ '1' if pve_oidc_groups_overwrite else '0' }}"
+          - --scopes
+          - "{{ pve_oidc_scopes }}"
+          - --comment
+          - "{{ pve_oidc_comment }}"
+          - --default
+          - "{{ '1' if pve_oidc_default else '0' }}"
+      when: not _pve_oidc_realm_exists
+      no_log: true
+      changed_when: true
+
+    - name: Update existing Proxmox OIDC realm ({{ pve_oidc_realm }})
+      ansible.builtin.command:
+        argv:
+          - pveum
+          - realm
+          - modify
+          - "{{ pve_oidc_realm }}"
+          - --issuer-url
+          - "{{ pve_oidc_issuer_url }}"
+          - --client-id
+          - "{{ _pve_oidc_cid }}"
+          - --client-key
+          - "{{ _pve_oidc_csec }}"
+          - --autocreate
+          - "{{ '1' if pve_oidc_autocreate else '0' }}"
+          - --groups-claim
+          - "{{ pve_oidc_groups_claim }}"
+          - --groups-autocreate
+          - "{{ '1' if pve_oidc_groups_autocreate else '0' }}"
+          - --groups-overwrite
+          - "{{ '1' if pve_oidc_groups_overwrite else '0' }}"
+          - --scopes
+          - "{{ pve_oidc_scopes }}"
+          - --comment
+          - "{{ pve_oidc_comment }}"
+          - --default
+          - "{{ '1' if pve_oidc_default else '0' }}"
+      when: _pve_oidc_realm_exists
+      no_log: true
+      changed_when: true
+
+    - name: List existing Proxmox users
+      ansible.builtin.command:
+        argv: [pveum, user, list, --output-format, json]
+      register: _pve_users_raw
+      changed_when: false
+      when: pve_oidc_admin_users | length > 0
+
+    - name: Ensure OIDC admin users exist in Proxmox
+      ansible.builtin.command:
+        argv: [pveum, user, add, "{{ item }}@{{ pve_oidc_realm }}"]
+      loop: "{{ pve_oidc_admin_users }}"
+      when:
+        - pve_oidc_admin_users | length > 0
+        - ((_pve_users_raw.stdout | from_json) | selectattr('userid', 'equalto', item ~ '@' ~ pve_oidc_realm) | list | length) == 0
+      changed_when: true
+
+    - name: Grant Administrator role on / to OIDC admin users
+      ansible.builtin.command:
+        argv: [pveum, acl, modify, /, --users, "{{ item }}@{{ pve_oidc_realm }}", --roles, Administrator]
+      loop: "{{ pve_oidc_admin_users }}"
+      when: pve_oidc_admin_users | length > 0
+      changed_when: false
+
+    - name: List existing Proxmox groups
+      ansible.builtin.command:
+        argv: [pveum, group, list, --output-format, json]
+      register: _pve_groups_raw
+      changed_when: false
+      when: pve_oidc_admin_groups | length > 0
+
+    - name: Ensure OIDC admin groups exist in Proxmox (<group>-<realm>)
+      ansible.builtin.command:
+        argv: [pveum, group, add, "{{ item }}-{{ pve_oidc_realm }}", --comment, "Authentik OIDC group {{ item }}"]
+      loop: "{{ pve_oidc_admin_groups }}"
+      when:
+        - pve_oidc_admin_groups | length > 0
+        - ((_pve_groups_raw.stdout | from_json) | selectattr('groupid', 'equalto', item ~ '-' ~ pve_oidc_realm) | list | length) == 0
+      changed_when: true
+
+    - name: Grant Administrator role on / to OIDC admin groups
+      ansible.builtin.command:
+        argv: [pveum, acl, modify, /, --groups, "{{ item }}-{{ pve_oidc_realm }}", --roles, Administrator]
+      loop: "{{ pve_oidc_admin_groups }}"
+      when: pve_oidc_admin_groups | length > 0
+      changed_when: false

@@ -1,0 +1,35 @@
+---
+# Vault Agent configuration for Proxmox VE hypervisors
+pve_vault_agent_version: "2.2.2"
+pve_vault_addr: "https://vault.swage:8200"
+pve_vault_ca_cert_src: "{{ lookup('env', 'HOME') }}/.vault-ca.crt"
+pve_vault_ssh_host_pubkey: "/etc/ssh/ssh_host_ecdsa_key.pub"
+pve_vault_tls_role: "pki_int/issue/proxmox-tls"
+pve_vault_tls_ttl: "2160h"        # 90d; Vault Agent pkiCert auto-renews at ~2/3 TTL
+pve_dns_suffix: "swage"
+
+# Authentik OIDC Realm configuration (cluster-wide in /etc/pve/domains.cfg)
+pve_oidc_enabled: true
+pve_oidc_realm: "authentik"
+pve_oidc_issuer_url: "https://auth.swages.net/application/o/proxmox/"
+pve_oidc_comment: "Authentik SSO"
+pve_oidc_default: true            # Default login realm; root@pam stays available as break-glass
+pve_oidc_autocreate: true
+pve_oidc_username_claim: "preferred_username"
+pve_oidc_scopes: "email profile"
+pve_oidc_groups_claim: "groups"
+pve_oidc_groups_autocreate: true
+pve_oidc_groups_overwrite: true
+
+# OIDC client credentials from Vault KV v2 (fields: client_id, client_secret).
+# Can also be overridden directly with pve_oidc_client_id / pve_oidc_client_secret.
+pve_oidc_vault_kv_path: "kv/homelab/proxmox-oidc"
+pve_oidc_client_id: ""
+pve_oidc_client_secret: ""
+
+# Administrator ACL grants on /
+# Auto-created OIDC groups in PVE use the naming convention "<group>-<realm>".
+pve_oidc_admin_users:
+  - "swage"
+pve_oidc_admin_groups:
+  - "proxmox-admins"

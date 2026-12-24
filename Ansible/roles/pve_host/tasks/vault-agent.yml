@@ -1,0 +1,215 @@
+---
+# Deploy full Vault Agent on Proxmox VE physical hosts:
+#   - AppRole auto-auth (`auth/approle/role/<hostname>`)
+#   - SSH host certificate auto-renewal + sshd HostCertificate enablement
+#   - PVE pveproxy TLS certificate auto-renewal via pkiCert + pvenode cert set
+
+- name: Create vault-agent directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - /etc/vault-agent
+    - /opt/vault-agent
+
+- name: Check if vault binary exists
+  ansible.builtin.stat:
+    path: /usr/local/bin/vault
+  register: _pve_vault_bin
+
+- name: Install Vault Agent binary
+  when: not _pve_vault_bin.stat.exists
+  block:
+    - name: Download Vault archive
+      ansible.builtin.get_url:
+        url: "https://releases.hashicorp.com/vault/{{ pve_vault_agent_version }}/vault_{{ pve_vault_agent_version }}_linux_amd64.zip"
+        dest: /tmp/vault.zip
+        mode: "0644"
+
+    - name: Unpack Vault binary (via python zipfile)
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - |
+            import zipfile, os
+            with zipfile.ZipFile('/tmp/vault.zip') as z:
+                z.extract('vault', '/usr/local/bin')
+            os.chmod('/usr/local/bin/vault', 0o755)
+      args:
+        creates: /usr/local/bin/vault
+
+    - name: Remove downloaded Vault archive
+      ansible.builtin.file:
+        path: /tmp/vault.zip
+        state: absent
+
+- name: Fetch Swage intermediate CA cert from Vault PKI (control node)
+  ansible.builtin.uri:
+    url: "{{ pve_vault_addr }}/v1/pki_int/ca/pem"
+    return_content: true
+    validate_certs: true
+  delegate_to: localhost
+  run_once: true
+  register: _pve_vault_ca_int
+
+- name: Fetch Swage root CA cert from Vault PKI (control node)
+  ansible.builtin.uri:
+    url: "{{ pve_vault_addr }}/v1/pki_root/ca/pem"
+    return_content: true
+    validate_certs: true
+  delegate_to: localhost
+  run_once: true
+  register: _pve_vault_ca_root
+
+- name: Install full Swage CA chain on Proxmox host
+  ansible.builtin.copy:
+    content: "{{ (_pve_vault_ca_int.content | trim) ~ '\n' ~ (_pve_vault_ca_root.content | trim) ~ '\n' }}"
+    dest: /etc/vault-agent/ca.crt
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart vault-agent
+
+- name: Read host SSH ECDSA public key
+  ansible.builtin.slurp:
+    src: "{{ pve_vault_ssh_host_pubkey }}"
+  register: _pve_host_pubkey_raw
+
+- name: Set host SSH public key fact
+  ansible.builtin.set_fact:
+    host_pubkey_content: "{{ _pve_host_pubkey_raw.content | b64decode | trim }}"
+
+- name: Check existing AppRole credentials on host
+  ansible.builtin.stat:
+    path: "/etc/vault-agent/{{ item }}"
+  loop:
+    - role_id
+    - secret_id
+  register: _pve_approle_files
+
+- name: Set AppRole provisioning fact
+  ansible.builtin.set_fact:
+    _pve_needs_approle_creds: >-
+      {{ (_pve_approle_files.results | selectattr('stat.exists', 'equalto', false) | list | length) > 0 }}
+
+- name: Fetch AppRole role_id from Vault (control node)
+  ansible.builtin.command:
+    argv:
+      - vault
+      - read
+      - -field=role_id
+      - "auth/approle/role/{{ inventory_hostname | lower }}/role-id"
+  delegate_to: localhost
+  environment:
+    VAULT_ADDR: "{{ pve_vault_addr }}"
+  register: _pve_role_id
+  changed_when: false
+  when: _pve_needs_approle_creds
+
+- name: Generate AppRole secret_id from Vault (control node)
+  ansible.builtin.command:
+    argv:
+      - vault
+      - write
+      - -force
+      - -field=secret_id
+      - "auth/approle/role/{{ inventory_hostname | lower }}/secret-id"
+  delegate_to: localhost
+  environment:
+    VAULT_ADDR: "{{ pve_vault_addr }}"
+  register: _pve_secret_id
+  changed_when: true
+  no_log: true
+  when: _pve_needs_approle_creds
+
+- name: Store AppRole role_id on host
+  ansible.builtin.copy:
+    content: "{{ _pve_role_id.stdout }}\n"
+    dest: /etc/vault-agent/role_id
+    owner: root
+    group: root
+    mode: "0600"
+  when: _pve_needs_approle_creds
+  notify: Restart vault-agent
+
+- name: Store AppRole secret_id on host
+  ansible.builtin.copy:
+    content: "{{ _pve_secret_id.stdout }}\n"
+    dest: /etc/vault-agent/secret_id
+    owner: root
+    group: root
+    mode: "0600"
+  when: _pve_needs_approle_creds
+  no_log: true
+  notify: Restart vault-agent
+
+- name: Install atomic Proxmox TLS certificate installer hook
+  ansible.builtin.template:
+    src: pve-install-vault-cert.sh.j2
+    dest: /usr/local/bin/pve-install-vault-cert.sh
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Render Vault Agent configuration for Proxmox
+  ansible.builtin.template:
+    src: vault-agent-pve.hcl.j2
+    dest: /etc/vault-agent/vault-agent.hcl
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart vault-agent
+
+- name: Install Vault Agent systemd unit for Proxmox
+  ansible.builtin.template:
+    src: vault-agent-pve.service.j2
+    dest: /etc/systemd/system/vault-agent.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Reload systemd
+    - Restart vault-agent
+
+- name: Flush handlers before verifying Vault Agent outputs
+  ansible.builtin.meta: flush_handlers
+
+- name: Ensure vault-agent is enabled and running
+  ansible.builtin.systemd:
+    name: vault-agent
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Wait for Vault Agent to render SSH host certificate
+  ansible.builtin.wait_for:
+    path: /etc/ssh/ssh_host_ecdsa_key-cert.pub
+    state: present
+    timeout: 45
+
+- name: Wait for Vault Agent to install PVE pveproxy TLS certificate
+  ansible.builtin.wait_for:
+    path: "/etc/pve/nodes/{{ inventory_hostname }}/pveproxy-ssl.pem"
+    state: present
+    timeout: 45
+
+- name: Ensure /etc/ssh/sshd_config.d exists
+  ansible.builtin.file:
+    path: /etc/ssh/sshd_config.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Enable Vault-signed HostCertificate in sshd
+  ansible.builtin.copy:
+    content: "HostCertificate /etc/ssh/ssh_host_ecdsa_key-cert.pub\n"
+    dest: /etc/ssh/sshd_config.d/10-host-certificate.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Validate and reload sshd

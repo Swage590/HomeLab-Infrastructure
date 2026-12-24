@@ -1,0 +1,15 @@
+---
+- name: Configure Vault Agent (SSH host certs + PVE TLS certs)
+  ansible.builtin.include_tasks: vault-agent.yml
+  tags: [pve_vault_agent]
+
+- name: Configure Authentik OIDC realm (cluster-wide)
+  ansible.builtin.include_tasks: oidc.yml
+  when: pve_oidc_enabled | bool
+  tags: [pve_oidc]
+
+- name: Configure login splashscreen banner (reusing base role task)
+  ansible.builtin.include_role:
+    name: base
+    tasks_from: logon-splashscreen-playbook.yaml
+  tags: [pve_splashscreen, splashscreen]

@@ -11,7 +11,7 @@
 #   ansible-playbook vault-agent-deploy.yml -l all:!windows,!ios
 
 - name: Deploy Vault Agent to Linux hosts
-  hosts: all:!vault_cluster:!k3s_nodes
+  hosts: managed_os:!vault:!k8s
   gather_facts: true
   become: true
 

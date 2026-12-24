@@ -1,0 +1,22 @@
+[Unit]
+Description=HashiCorp Vault Agent (Proxmox SSH & TLS cert auto-renewal)
+Documentation=https://developer.hashicorp.com/vault/docs/agent
+Wants=network-online.target pve-cluster.service
+After=network-online.target pve-cluster.service
+
+[Service]
+User=root
+Group=root
+ExecStart=/usr/local/bin/vault agent -config=/etc/vault-agent/vault-agent.hcl
+Restart=on-failure
+RestartSec=5s
+LimitNOFILE=65536
+
+# Note: pve-install-vault-cert.sh invokes `pvenode cert set --force --restart`,
+# which writes to FUSE /etc/pve/nodes/<node>/ and restarts pveproxy via systemd.
+ProtectHome=read-only
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

@@ -13,7 +13,7 @@
 #   ACME enabled on pki_int for automated renewal (k3s cert-manager later)
 set -euo pipefail
 
-VAULT_ADDR="${VAULT_ADDR:-https://10.59.20.230:8200}"
+VAULT_ADDR="${VAULT_ADDR:-https://vault.swage:8200}"
 export VAULT_ADDR
 OP_VAULT="Home Lab"          # root CA CERT lands here (public trust anchor)
 OP_ITEM="Vault Root CA Cert"
@@ -134,10 +134,10 @@ fi
 # ===========================================================================
 # 4. URL config + issuance roles on pki_int
 # ===========================================================================
-log "Setting pki_int URL config (AIA/CRL over the VIP)"
+log "Setting pki_int URL config (AIA/CRL over vault.swage)"
 vault write pki_int/config/urls \
-  issuing_certificates="https://10.59.20.230:8200/v1/pki_int/ca" \
-  crl_distribution_points="https://10.59.20.230:8200/v1/pki_int/crl" >/dev/null \
+  issuing_certificates="https://vault.swage:8200/v1/pki_int/ca" \
+  crl_distribution_points="https://vault.swage:8200/v1/pki_int/crl" >/dev/null \
   || fail "pki_int/config/urls failed"
 
 if vault read pki_int/roles/swage-wildcard >/dev/null 2>&1; then
@@ -166,6 +166,38 @@ else
     key_type=rsa key_bits=2048 >/dev/null || fail "role vault-tls failed"
 fi
 
+if vault read pki_int/roles/proxmox-tls >/dev/null 2>&1; then
+  log "Role proxmox-tls exists — skipping"
+else
+  log "Creating role proxmox-tls (*.swage hypervisor TLS, max 90d)"
+  vault write pki_int/roles/proxmox-tls \
+    allowed_domains="swage" \
+    allow_subdomains=true \
+    allow_bare_domains=false \
+    allow_wildcard_certificates=false \
+    server_flag=true \
+    client_flag=true \
+    max_ttl=2160h \
+    ttl=2160h \
+    key_type=rsa key_bits=2048 >/dev/null || fail "role proxmox-tls failed"
+fi
+
+if vault read pki_int/roles/infra-appliance >/dev/null 2>&1; then
+  log "Role infra-appliance exists — skipping"
+else
+  log "Creating role infra-appliance (*.swage appliances without ACME, 1y)"
+  vault write pki_int/roles/infra-appliance \
+    allowed_domains="swage" \
+    allow_subdomains=true \
+    allow_bare_domains=false \
+    allow_wildcard_certificates=false \
+    server_flag=true \
+    client_flag=false \
+    max_ttl=8760h \
+    ttl=8760h \
+    key_type=rsa key_bits=2048 >/dev/null || fail "role infra-appliance failed"
+fi
+
 # ===========================================================================
 # 5. ACME on pki_int (for k3s cert-manager workstream later)
 #    Vault 2.x prerequisites:
@@ -190,9 +222,10 @@ ACME_ENABLED=$(printf '%s' "$ACME_STATE" | python3 -c 'import sys,json; print(js
 if [ "$ACME_ENABLED" = "True" ]; then
   log "ACME already enabled — skipping"
 else
-  log "Enabling ACME provider on pki_int (roles: swage-wildcard, vault-tls)"
+  log "Enabling ACME provider on pki_int (roles: swage-wildcard, vault-tls, proxmox-tls)"
   vault write pki_int/config/acme \
-    allowed_roles="swage-wildcard,vault-tls" \
+    allowed_roles="swage-wildcard,vault-tls,proxmox-tls" \
+    default_directory_policy="role:swage-wildcard" \
     enabled=true >/dev/null || fail "acme config failed"
   log "ACME enabled"
 fi

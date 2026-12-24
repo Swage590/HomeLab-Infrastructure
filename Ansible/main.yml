@@ -1,22 +1,33 @@
 # Initial Wave of Configuration
 
+# Universal trust anchors (safe on all hosts: Ubuntu, Arch, Debian/Proxmox)
 - hosts: all
+  roles:
+    - role: certificates
+      become: true
+      tags: certificates
+
+# Standard VM & workstation OS baseline (excludes hypervisors/appliances)
+- hosts: managed_os
   roles:
     - role: base
       become: true
       tags: base
-    - role: certificates
-      become: true
-      tags: certificates
     - role: auto_reboot
       become: true
       tags: auto_reboot
 
-- hosts: proxmox
+- hosts: proxmox_guests
   roles:
     - role: proxmox
       become: true
       tags: proxmox
+
+# Physical Proxmox VE hypervisors (Vault Agent SSH+TLS, Authentik OIDC, splashscreen)
+- hosts: pve_hosts
+  roles:
+    - role: pve_host
+      tags: pve_host
 
 - hosts: general, client-machines
   roles:

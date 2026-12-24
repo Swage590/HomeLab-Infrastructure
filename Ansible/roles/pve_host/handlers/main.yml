@@ -1,0 +1,15 @@
+---
+- name: Reload systemd
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+- name: Restart vault-agent
+  ansible.builtin.systemd:
+    name: vault-agent
+    state: restarted
+
+- name: Validate and reload sshd
+  ansible.builtin.shell: sshd -t && systemctl reload ssh
+  args:
+    executable: /bin/bash
+  changed_when: true

@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Managed by Ansible (roles/pve_host).
+# Splits Vault Agent's atomic TLS bundle (/opt/vault-agent/pve-tls-bundle.pem)
+# into fullchain + private key, validates the pair, and installs into Proxmox
+# via `pvenode cert set --force --restart` only when the cert has changed.
+set -euo pipefail
+
+BUNDLE="/opt/vault-agent/pve-tls-bundle.pem"
+FULLCHAIN="/opt/vault-agent/pve-fullchain.pem"
+PRIVKEY="/opt/vault-agent/pve-privkey.pem"
+NODE="$(hostname -s)"
+CURRENT_CERT="/etc/pve/nodes/${NODE}/pveproxy-ssl.pem"
+
+if [[ ! -s "$BUNDLE" ]]; then
+  echo "pve-install-vault-cert: bundle $BUNDLE missing or empty" >&2
+  exit 1
+fi
+
+TMP_CHAIN="$(mktemp /opt/vault-agent/.chain.XXXXXX)"
+TMP_KEY="$(mktemp /opt/vault-agent/.key.XXXXXX)"
+trap 'rm -f "$TMP_CHAIN" "$TMP_KEY"' EXIT
+chmod 644 "$TMP_CHAIN"
+chmod 600 "$TMP_KEY"
+
+# Extract all CERTIFICATE blocks (leaf + issuing CA chain)
+awk '/-----BEGIN CERTIFICATE-----/,/-----END CERTIFICATE-----/' "$BUNDLE" > "$TMP_CHAIN"
+# Extract the PRIVATE KEY block (RSA or PKCS#8)
+awk '/-----BEGIN ([A-Z0-9 ]+ )?PRIVATE KEY-----/,/-----END ([A-Z0-9 ]+ )?PRIVATE KEY-----/' "$BUNDLE" > "$TMP_KEY"
+
+if [[ ! -s "$TMP_CHAIN" || ! -s "$TMP_KEY" ]]; then
+  echo "pve-install-vault-cert: failed to parse certificate or private key from bundle" >&2
+  exit 1
+fi
+
+# Verify certificate and private key match before touching Proxmox
+CERT_PUB="$(openssl x509 -in "$TMP_CHAIN" -pubkey -noout)"
+KEY_PUB="$(openssl pkey -in "$TMP_KEY" -pubout)"
+if [[ "$CERT_PUB" != "$KEY_PUB" ]]; then
+  echo "pve-install-vault-cert: certificate and private key public keys do not match!" >&2
+  exit 1
+fi
+
+# Verify certificate chains cleanly to the system trust store (Swage Root CA)
+if ! openssl verify "$TMP_CHAIN" >/dev/null 2>&1; then
+  echo "pve-install-vault-cert: warning: openssl verify against system CA failed (continuing)" >&2
+fi
+
+mv "$TMP_CHAIN" "$FULLCHAIN"
+mv "$TMP_KEY" "$PRIVKEY"
+chmod 644 "$FULLCHAIN"
+chmod 600 "$PRIVKEY"
+
+# Skip reload if identical certificate is already active on this node
+if [[ -f "$CURRENT_CERT" ]] && cmp -s "$FULLCHAIN" "$CURRENT_CERT"; then
+  exit 0
+fi
+
+exec /usr/bin/pvenode cert set "$FULLCHAIN" "$PRIVKEY" --force --restart
