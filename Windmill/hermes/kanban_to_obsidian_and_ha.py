@@ -231,13 +231,16 @@ def main(mode: str | None = None, event: dict[str, Any] | None = None) -> dict[s
         agent_comments = [
             c for c in comments if str(c.get("author") or "").strip().lower() not in {"swage", "user"}
         ]
-        latest_comment = agent_comments[-1]["body"] if agent_comments else ""
-        result_text = (
-            str(task.get("result") or "").strip()
-            or str(task.get("latest_summary") or "").strip()
-            or str(latest_comment).strip()
-            or str(task.get("last_failure_error") or "").strip()
-        )
+        latest_comment = str(agent_comments[-1]["body"]).strip() if agent_comments else ""
+        task_result = str(task.get("result") or "").strip() or str(task.get("latest_summary") or "").strip()
+        if note_status == "blocked" and latest_comment:
+            result_text = f"**Reason:** {task_result}\n\n{latest_comment}" if (task_result and task_result not in latest_comment) else latest_comment
+        else:
+            result_text = (
+                task_result
+                or latest_comment
+                or str(task.get("last_failure_error") or "").strip()
+            )
         if dep_total > 0 and note_status == "running":
             progress = f"Delegated subtasks: **{dep_done}/{dep_total}** completed."
             result_text = f"{progress}\n\n{result_text}".strip()
