@@ -138,6 +138,122 @@
         mode: "0644"
       notify: update-ca-trust
 
+# --- Termux (Android, unrooted single-user) ---------------------------------
+# Termux runs as a single unrooted Android user (u0_a474): never pass
+# owner/group on file tasks, and keep everything under $PREFIX / $HOME.
+# Guarded by is_termux so the Debian/Archlinux blocks above stay untouched.
+- name: Termux trust bundle & SSH CA configuration
+  when: is_termux | default(false) | bool
+  block:
+    - name: Ensure Termux TLS cert directory exists
+      ansible.builtin.file:
+        path: "{{ termux_prefix }}/etc/tls/certs"
+        state: directory
+        mode: "0700"
+
+    - name: Install Swage root CA cert (Termux)
+      ansible.builtin.copy:
+        content: "{{ _vault_pki_root.content | trim }}\n"
+        dest: "{{ termux_prefix }}/etc/tls/certs/swage-root-ca.crt"
+        mode: "0644"
+
+    - name: Install Swage intermediate CA cert (Termux)
+      ansible.builtin.copy:
+        content: "{{ _vault_pki_int.content | trim }}\n"
+        dest: "{{ termux_prefix }}/etc/tls/certs/swage-intermediate-ca.crt"
+        mode: "0644"
+
+    - name: Read Termux system CA bundle
+      ansible.builtin.slurp:
+        src: "{{ termux_prefix }}/etc/tls/cert.pem"
+      register: _termux_sys_ca
+      check_mode: false
+
+    # Upgrade-safe combined bundle: Termux system CAs first, then the Swage
+    # PKI anchors, so OS trust keeps working and Vault TLS verifies too.
+    - name: Write combined upgrade-safe CA bundle (Termux)
+      ansible.builtin.copy:
+        content: "{{ (_termux_sys_ca.content | b64decode) | trim }}\n{{ _vault_pki_root.content | trim }}\n{{ _vault_pki_int.content | trim }}\n"
+        dest: "{{ termux_prefix }}/etc/tls/swage-ca-bundle.pem"
+        mode: "0644"
+
+    - name: Export CA environment variables (Termux profile.d)
+      ansible.builtin.copy:
+        content: |
+          export SSL_CERT_FILE="{{ termux_prefix }}/etc/tls/swage-ca-bundle.pem"
+          export CURL_CA_BUNDLE="{{ termux_prefix }}/etc/tls/swage-ca-bundle.pem"
+          export REQUESTS_CA_BUNDLE="{{ termux_prefix }}/etc/tls/swage-ca-bundle.pem"
+          export NODE_EXTRA_CA_CERTS="{{ termux_prefix }}/etc/tls/certs/swage-root-ca.crt"
+          export VAULT_CACERT="{{ termux_prefix }}/etc/tls/swage-ca-bundle.pem"
+        dest: "{{ termux_prefix }}/etc/profile.d/swage-ca.sh"
+        mode: "0644"
+
+    # Termux interactive non-login shells read ~/.bashrc (not /etc/profile.d).
+    - name: Source CA exports from .bashrc (Termux interactive shells)
+      ansible.builtin.lineinfile:
+        path: "{{ termux_home }}/.bashrc"
+        line: '[ -f "{{ termux_prefix }}/etc/profile.d/swage-ca.sh" ] && . "{{ termux_prefix }}/etc/profile.d/swage-ca.sh"'
+        create: true
+        mode: "0600"
+
+    # Optional Android OS-level CA install helper: only when the user has run
+    # termux-setup-storage (~/storage is a bind of shared Android storage).
+    - name: Check Termux Android storage share
+      ansible.builtin.stat:
+        path: "{{ termux_home }}/storage/downloads"
+      register: _termux_storage
+      check_mode: false
+
+    - name: Export root CA to Android Downloads (OS CA install helper)
+      ansible.builtin.copy:
+        content: "{{ _vault_pki_root.content | trim }}\n"
+        dest: "{{ termux_home }}/storage/downloads/swage-root-ca.crt"
+        mode: "0644"
+      when: _termux_storage.stat.exists and _termux_storage.stat.isdir
+
+    - name: Remove legacy step-CA @cert-authority line (Termux known_hosts)
+      ansible.builtin.lineinfile:
+        path: "{{ termux_prefix }}/etc/ssh/ssh_known_hosts"
+        state: absent
+        regexp: '^@cert-authority \* ecdsa-sha2-nistp256 '
+        create: false
+
+    - name: Trust Vault SSH Host CA in Termux known_hosts
+      ansible.builtin.lineinfile:
+        path: "{{ termux_prefix }}/etc/ssh/ssh_known_hosts"
+        regexp: '^@cert-authority \* ssh-ed25519 '
+        line: "@cert-authority * {{ _vault_host_ca.content | trim }}"
+        state: present
+        create: true
+        mode: "0644"
+
+    - name: Install SSH client CA public key (Termux)
+      ansible.builtin.copy:
+        content: "{{ _vault_user_ca.content | trim }}\n"
+        dest: "{{ termux_prefix }}/etc/ssh/trusted_user_ca_keys"
+        mode: "0644"
+
+    - name: Install authorized principals (Termux)
+      ansible.builtin.copy:
+        content: "swage\nhermes\n"
+        dest: "{{ termux_prefix }}/etc/ssh/authorized_principals"
+        mode: "0600"
+
+    - name: Ensure Termux sshd_config.d directory exists
+      ansible.builtin.file:
+        path: "{{ termux_prefix }}/etc/ssh/sshd_config.d"
+        state: directory
+        mode: "0755"
+
+    - name: Enable TrustedUserCAKeys in Termux sshd config
+      ansible.builtin.copy:
+        content: |
+          TrustedUserCAKeys {{ termux_prefix }}/etc/ssh/trusted_user_ca_keys
+          AuthorizedPrincipalsFile {{ termux_prefix }}/etc/ssh/authorized_principals
+        dest: "{{ termux_prefix }}/etc/ssh/sshd_config.d/20-trusted-user-ca.conf"
+        mode: "0644"
+      notify: reload termux sshd
+
 # --- TrustedUserCAKeys (short-lived user certs from the client CA) ----------
 - name: Configure TrustedUserCAKeys
   when: ansible_facts['os_family'] in ["Debian", "Archlinux"]

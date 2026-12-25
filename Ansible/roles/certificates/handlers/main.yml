@@ -11,3 +11,24 @@
   ansible.builtin.service:
     name: "{{ 'sshd' if ansible_facts['os_family'] == 'Archlinux' else 'ssh' }}"
     state: reloaded
+
+# Termux has no systemd/service manager: validate config first (never kill
+# sshd on a bad config), then restart via runit if sshd is supervised, else
+# fall back to the standalone listener (runsv sshd is `want up` on phone, so
+# handing :8022 back to runsv is safe and does not drop active sessions).
+- name: reload termux sshd
+  ansible.builtin.shell:
+    executable: "{{ termux_prefix }}/bin/sh"
+    cmd: |
+      set -e
+      {{ termux_prefix }}/bin/sshd -t
+      if SVDIR={{ termux_prefix }}/var/service {{ termux_prefix }}/bin/sv status sshd 2>/dev/null | grep -q '^run:'; then
+        SVDIR={{ termux_prefix }}/var/service {{ termux_prefix }}/bin/sv restart sshd
+      else
+        pkill -x sshd || true
+        sleep 1
+        if ! pgrep -x sshd >/dev/null; then
+          {{ termux_prefix }}/bin/sshd
+        fi
+      fi
+  changed_when: true
