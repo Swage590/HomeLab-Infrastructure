@@ -230,7 +230,7 @@ def _strip_managed_sections(body: str) -> str:
     return cleaned.strip()
 
 
-def _extract_and_consume_reply(body: str) -> tuple[str, str]:
+def _extract_and_consume_reply(body: str, target_id: str | None = None) -> tuple[str, str]:
     matches = list(REPLY_HEADING_RE.finditer(body))
     if not matches:
         return "", body
@@ -239,8 +239,80 @@ def _extract_and_consume_reply(body: str) -> tuple[str, str]:
     if not visible:
         return "", body
     ts = datetime.now().strftime("%Y-%m-%d %H:%M")
-    archived = body[: last.start()].rstrip() + f"\n\n### Sent Reply ({ts})\n\n{visible}\n"
+    target_suffix = f" → {target_id}" if target_id else ""
+    archived = body[: last.start()].rstrip() + f"\n\n### Sent Reply ({ts}{target_suffix})\n\n{visible}\n"
     return visible, archived
+
+
+def _extract_dep_tasks(data: dict[str, Any]) -> list[dict[str, Any]]:
+    """Extract parent/blocking dependency task summaries from a Kanban task response."""
+    raw_links = data.get("links")
+    parent_ids = set(raw_links.get("parents") or []) if isinstance(raw_links, dict) else set()
+    raw_link_tasks = data.get("link_tasks")
+    if isinstance(raw_link_tasks, dict):
+        return [d for d in (raw_link_tasks.get("parents") or []) if isinstance(d, dict)]
+    if isinstance(raw_link_tasks, list):
+        if parent_ids:
+            return [d for d in raw_link_tasks if isinstance(d, dict) and d.get("id") in parent_ids]
+        return [d for d in raw_link_tasks if isinstance(d, dict)]
+    return []
+
+
+def _find_blocked_subtasks(
+    api_url: str,
+    headers: dict[str, str],
+    root_id: str,
+    root_data: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Return blocked prerequisite subtasks of a root card (direct first, then transitive BFS)."""
+    direct = _extract_dep_tasks(root_data)
+    blocked = [d for d in direct if str(d.get("status") or "").lower() == "blocked" and d.get("id")]
+    if blocked:
+        return blocked
+
+    # Transitive fallback for multi-hop DAGs where the blocked card isn't directly linked to root
+    seen: set[str] = {root_id}
+    queue: list[str] = [str(d["id"]) for d in direct if d.get("id")]
+    found: list[dict[str, Any]] = []
+    while queue:
+        tid = queue.pop(0)
+        if tid in seen:
+            continue
+        seen.add(tid)
+        resp = requests.get(f"{api_url}/api/plugins/kanban/tasks/{tid}", headers=headers, timeout=15)
+        if not resp.ok:
+            continue
+        data = resp.json()
+        task = data.get("task") or {}
+        if str(task.get("idempotency_key") or "").startswith("obsidian:"):
+            continue
+        if str(task.get("status") or "").lower() == "blocked":
+            found.append(task)
+            continue
+        for dep in _extract_dep_tasks(data):
+            dep_id = str(dep.get("id") or "").strip()
+            if dep_id and dep_id not in seen:
+                queue.append(dep_id)
+    return found
+
+
+def _select_blocked_targets(
+    blocked_subtasks: list[dict[str, Any]],
+    reply_text: str,
+) -> list[str]:
+    """Pick which blocked subtask(s) a parent-note reply should unblock.
+
+    - 1 blocked subtask -> route unconditionally to it.
+    - >1 blocked subtasks -> route to any blocked ID(s) explicitly named in the reply.
+    """
+    ids = [str(d.get("id") or "").strip() for d in blocked_subtasks if d.get("id")]
+    if len(ids) == 1:
+        return ids
+    if len(ids) > 1 and reply_text:
+        mentioned = [tid for tid in ids if re.search(rf"\b{re.escape(tid)}\b", reply_text)]
+        if mentioned:
+            return mentioned
+    return []
 
 
 def _parse_runtime_seconds(raw: Any) -> int:
@@ -331,6 +403,7 @@ def main(auto_promote_triage: bool = True) -> dict[str, Any]:
                     continue
 
                 kanban_id = str(fm.get("kanban_id") or "").strip()
+                existing_data: dict[str, Any] | None = None
                 if kanban_id:
                     check = requests.get(f"{api_url}/api/plugins/kanban/tasks/{kanban_id}", headers=headers, timeout=15)
                     if check.status_code == 404:
@@ -338,6 +411,7 @@ def main(auto_promote_triage: bool = True) -> dict[str, Any]:
                         kanban_id = ""
                     else:
                         check.raise_for_status()
+                        existing_data = check.json()
 
                 if not kanban_id:
                     ws_kind, ws_path = _resolve_workspace(fm)
@@ -381,31 +455,89 @@ def main(auto_promote_triage: bool = True) -> dict[str, Any]:
                         _record_state_task(new_id, "queued")
                     summary["created"].append({"file": path.name, "kanban_id": new_id})
                 else:
-                    reply_text, archived_body = _extract_and_consume_reply(body)
-                    if reply_text:
-                        c_resp = requests.post(
-                            f"{api_url}/api/plugins/kanban/tasks/{kanban_id}/comments",
-                            json={"body": reply_text, "author": "Swage"},
+                    existing_task = (existing_data or {}).get("task") or {}
+                    raw_status = str(existing_task.get("status") or "").lower()
+                    block_kind = str(existing_task.get("block_kind") or "").lower()
+                    dep_tasks = _extract_dep_tasks(existing_data or {})
+                    is_dep_parent = raw_status == "todo" and (block_kind == "dependency" or len(dep_tasks) > 0)
+
+                    if is_dep_parent:
+                        blocked_subtasks = _find_blocked_subtasks(api_url, headers, kanban_id, existing_data or {})
+                        reply_preview, _ = _extract_and_consume_reply(body)
+                        targets = _select_blocked_targets(blocked_subtasks, reply_preview)
+                        if not targets:
+                            if len(blocked_subtasks) > 1:
+                                ids_str = ", ".join(str(d.get("id")) for d in blocked_subtasks if d.get("id"))
+                                reason = f"multiple blocked subtasks ({ids_str}); mention task ID(s) in ## Reply or unblock in Hermes"
+                            else:
+                                reason = f"parent task {kanban_id} is waiting on active dependencies (no blocked subtasks to unblock)"
+                            summary["skipped"].append({"file": path.name, "kanban_id": kanban_id, "reason": reason})
+                            continue
+
+                        target_label = ", ".join(targets)
+                        reply_text, archived_body = _extract_and_consume_reply(body, target_id=target_label)
+                        for tid in targets:
+                            if reply_text:
+                                c_resp = requests.post(
+                                    f"{api_url}/api/plugins/kanban/tasks/{tid}/comments",
+                                    json={"body": reply_text, "author": "Swage"},
+                                    headers=headers,
+                                    timeout=15,
+                                )
+                                c_resp.raise_for_status()
+                            p_resp = requests.patch(
+                                f"{api_url}/api/plugins/kanban/tasks/{tid}",
+                                json={"status": "ready"},
+                                headers=headers,
+                                timeout=15,
+                            )
+                            p_resp.raise_for_status()
+                        if not path.exists():
+                            _record_state_task(kanban_id, "running")
+                            summary["resumed"].append({
+                                "file": path.name,
+                                "kanban_id": kanban_id,
+                                "routed_to": targets,
+                                "had_reply": bool(reply_text),
+                                "note_deleted": True,
+                            })
+                            continue
+                        fm["status"] = "running"
+                        fm["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+                        _atomic_write(path, _render_note(fm, archived_body))
+                        _record_state_task(kanban_id, "running")
+                        summary["resumed"].append({
+                            "file": path.name,
+                            "kanban_id": kanban_id,
+                            "routed_to": targets,
+                            "had_reply": bool(reply_text),
+                        })
+                    else:
+                        reply_text, archived_body = _extract_and_consume_reply(body)
+                        if reply_text:
+                            c_resp = requests.post(
+                                f"{api_url}/api/plugins/kanban/tasks/{kanban_id}/comments",
+                                json={"body": reply_text, "author": "Swage"},
+                                headers=headers,
+                                timeout=15,
+                            )
+                            c_resp.raise_for_status()
+                        p_resp = requests.patch(
+                            f"{api_url}/api/plugins/kanban/tasks/{kanban_id}",
+                            json={"status": "ready"},
                             headers=headers,
                             timeout=15,
                         )
-                        c_resp.raise_for_status()
-                    p_resp = requests.patch(
-                        f"{api_url}/api/plugins/kanban/tasks/{kanban_id}",
-                        json={"status": "ready"},
-                        headers=headers,
-                        timeout=15,
-                    )
-                    p_resp.raise_for_status()
-                    if not path.exists():
+                        p_resp.raise_for_status()
+                        if not path.exists():
+                            _record_state_task(kanban_id, "queued")
+                            summary["resumed"].append({"file": path.name, "kanban_id": kanban_id, "had_reply": bool(reply_text), "note_deleted": True})
+                            continue
+                        fm["status"] = "queued"
+                        fm["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+                        _atomic_write(path, _render_note(fm, archived_body))
                         _record_state_task(kanban_id, "queued")
-                        summary["resumed"].append({"file": path.name, "kanban_id": kanban_id, "had_reply": bool(reply_text), "note_deleted": True})
-                        continue
-                    fm["status"] = "queued"
-                    fm["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M")
-                    _atomic_write(path, _render_note(fm, archived_body))
-                    _record_state_task(kanban_id, "queued")
-                    summary["resumed"].append({"file": path.name, "kanban_id": kanban_id, "had_reply": bool(reply_text)})
+                        summary["resumed"].append({"file": path.name, "kanban_id": kanban_id, "had_reply": bool(reply_text)})
             except FileNotFoundError:
                 continue
             except Exception as exc:

@@ -247,15 +247,19 @@ def _summarize_blocked_children(
                             detail = str(c_comments[-1].get("body") or "").strip().splitlines()[0]
             except Exception:
                 pass
-        if len(detail) > 240:
-            detail = detail[:237].rstrip() + "..."
+        if len(detail) > 1000:
+            detail = detail[:997].rstrip() + "..."
         bullet = f"- **`{cid}`** ({title})"
         if detail:
             bullet += f": {detail}"
         lines.append(bullet)
     if not lines:
         return ""
-    return "**Blocked subtasks (unblock in Hermes):**\n" + "\n".join(lines)
+    if len(lines) == 1:
+        heading = "**Blocked subtask (write under `## Reply` and set `status: ready` to unblock):**"
+    else:
+        heading = "**Blocked subtasks (mention task ID(s) like `t_xxxxxxxx` under `## Reply` and set `status: ready`, or unblock in Hermes):**"
+    return f"{heading}\n" + "\n".join(lines)
 
 
 @contextmanager
@@ -587,7 +591,7 @@ def main(mode: str | None = None, event: dict[str, Any] | None = None) -> dict[s
                 continue
             fm["status"] = note_status
             fm["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M")
-            include_reply = raw_status in {"review", "blocked"}
+            include_reply = raw_status in {"review", "blocked"} or note_status == "blocked"
             new_body = _upsert_result_block(body, note_status, result_text, run_info, include_reply)
             _atomic_write(path, _render_note(fm, new_body))
             out["updated_notes"].append({"file": path.name, "kanban_id": kanban_id, "status": note_status})
