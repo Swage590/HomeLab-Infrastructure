@@ -1,31 +1,38 @@
 # requirements:
 # pyyaml
 # requests
-"""Windmill webhook + reconciliation script: Hermes Kanban -> Obsidian & Home Assistant.
+"""Windmill webhook + reconciliation script: Hermes Kanban <-> Obsidian & Home Assistant.
 
 Triggered two ways:
   1. Instant webhook from Hermes `~/.hermes/agent-hooks/hermes-windmill-notify.sh`
      (passes `mode` = waiting|resolved|notify and `event` payload).
-  2. Scheduled reconciliation (every 60s, no args) to mirror status, subtask
-     progress, and `## Hermes Result` back into `/mnt/obsidian/Hermes Queue/`.
+  2. Scheduled reconciliation (every 10s, staggered 5s from `obsidian_to_kanban`)
+     to mirror status, subtask progress, `## Hermes Result`, and two-way deletions
+     between `/mnt/obsidian/Hermes Queue/` and Hermes Kanban.
 """
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
 import re
 import tempfile
+import time
+from collections import deque
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 import requests
 import yaml
 
 QUEUE_DIR = Path(os.environ.get("OBSIDIAN_QUEUE_DIR", "/mnt/obsidian/Hermes Queue"))
 STATE_FILE = QUEUE_DIR / ".hermes-bridge-state.json"
+STATE_LOCK_FILE = QUEUE_DIR / ".hermes-bridge-state.lock"
+SENTINEL_FILES = ("README.md", "_Template - Hermes Task.md", "Hermes Queue Board.base")
 
 RESULT_START = "<!-- hermes-result:start -->"
 RESULT_END = "<!-- hermes-result:end -->"
@@ -251,17 +258,200 @@ def _summarize_blocked_children(
     return "**Blocked subtasks (unblock in Hermes):**\n" + "\n".join(lines)
 
 
-def _load_state() -> dict[str, Any]:
-    if STATE_FILE.exists():
+@contextmanager
+def _state_lock() -> Iterator[None]:
+    fh = None
+    try:
+        fh = open(STATE_LOCK_FILE, "a+", encoding="utf-8")
         try:
-            return json.loads(STATE_FILE.read_text(encoding="utf-8"))
-        except Exception:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        except OSError:
             pass
+        yield
+    finally:
+        if fh is not None:
+            try:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+            fh.close()
+
+
+def _load_state() -> dict[str, Any]:
+    with _state_lock():
+        if STATE_FILE.exists():
+            try:
+                loaded = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    return loaded
+            except Exception:
+                pass
     return {"tasks": {}}
 
 
-def _save_state(state: dict[str, Any]) -> None:
-    _atomic_write(STATE_FILE, json.dumps(state, indent=2, sort_keys=True) + "\n")
+def _commit_state_changes(updates: dict[str, Any], removals: set[str]) -> None:
+    """Merge only this run's task updates/removals under lock so concurrent creates are preserved."""
+    if not updates and not removals:
+        return
+    with _state_lock():
+        state: dict[str, Any] = {"tasks": {}}
+        if STATE_FILE.exists():
+            try:
+                loaded = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    state = loaded
+            except Exception:
+                pass
+        tasks = state.setdefault("tasks", {})
+        for tid, val in updates.items():
+            tasks[tid] = val
+        for tid in removals:
+            tasks.pop(tid, None)
+        _atomic_write(STATE_FILE, json.dumps(state, indent=2, sort_keys=True) + "\n")
+
+
+def _queue_mount_healthy() -> bool:
+    """Guard against CephFS mount hiccups appearing as an empty queue directory."""
+    return QUEUE_DIR.is_dir() and any((QUEUE_DIR / name).is_file() for name in SENTINEL_FILES)
+
+
+def _scan_queue_kanban_ids() -> set[str]:
+    ids: set[str] = set()
+    for path in QUEUE_DIR.glob("*.md"):
+        if path.name.startswith((".", "_")) or path.name.lower() in {"readme.md", "template.md", "index.md"}:
+            continue
+        try:
+            fm, _ = _split_frontmatter(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            continue
+        kid = str(fm.get("kanban_id") or "").strip()
+        if kid:
+            ids.add(kid)
+    return ids
+
+
+def _collect_cascade_delete_order(
+    api_url: str,
+    headers: dict[str, str],
+    root_id: str,
+    protected_ids: set[str],
+) -> list[tuple[str, str]]:
+    """Build a safe deletion list (root + exclusive delegated subtasks) ordered children-before-parents.
+
+    In Hermes Kanban DAGs, delegated subtasks created by `kanban-orchestrator` are
+    stored as transitive `parents` (prerequisites) of the root card. Walking upward
+    and pruning any node with a child outside the deletion set guarantees we never
+    delete another Obsidian card or a prerequisite shared with another active root.
+    Ordering children-before-parents prevents `recompute_ready()` from dispatching
+    downstream subtasks mid-cascade.
+    """
+    graph: dict[str, dict[str, Any]] = {}
+    queue: deque[str] = deque([root_id])
+
+    while queue:
+        tid = queue.popleft()
+        if tid in graph:
+            continue
+        resp = requests.get(f"{api_url}/api/plugins/kanban/tasks/{tid}", headers=headers, timeout=15)
+        if resp.status_code == 404:
+            continue
+        resp.raise_for_status()
+        data = resp.json()
+        task = data.get("task") or {}
+        links = data.get("links") or {}
+        idem = str(task.get("idempotency_key") or "").strip()
+        is_obsidian = idem.startswith("obsidian:")
+        if tid != root_id and (tid in protected_ids or is_obsidian):
+            continue
+        parents = {str(p) for p in (links.get("parents") or []) if p}
+        children = {str(c) for c in (links.get("children") or []) if c}
+        graph[tid] = {
+            "status": str(task.get("status") or "").lower(),
+            "parents": parents,
+            "children": children,
+        }
+        for p in parents:
+            if p not in graph:
+                queue.append(p)
+
+    if root_id not in graph:
+        return []
+
+    # Fixed-point prune: keep only subtasks whose children all live inside the deletion set
+    candidates = set(graph.keys())
+    changed = True
+    while changed:
+        changed = False
+        for tid in list(candidates):
+            if tid == root_id:
+                continue
+            if any(c not in candidates for c in graph[tid]["children"]):
+                candidates.discard(tid)
+                changed = True
+
+    # Topological order: children before parents (root first, prerequisites last)
+    remaining_children: dict[str, int] = {
+        tid: sum(1 for c in graph[tid]["children"] if c in candidates)
+        for tid in candidates
+    }
+    ready: deque[str] = deque()
+    if remaining_children.get(root_id, 0) == 0:
+        ready.append(root_id)
+    for tid in sorted(candidates):
+        if tid != root_id and remaining_children[tid] == 0:
+            ready.append(tid)
+
+    ordered: list[str] = []
+    seen_order: set[str] = set()
+    while ready:
+        tid = ready.popleft()
+        if tid in seen_order:
+            continue
+        seen_order.add(tid)
+        ordered.append(tid)
+        for p in graph[tid]["parents"]:
+            if p in candidates and p not in seen_order:
+                remaining_children[p] -= 1
+                if remaining_children[p] <= 0:
+                    ready.append(p)
+    for tid in sorted(candidates - seen_order):
+        ordered.append(tid)
+
+    return [(tid, graph[tid]["status"]) for tid in ordered]
+
+
+def _reclaim_and_delete_cascade(
+    api_url: str,
+    headers: dict[str, str],
+    root_id: str,
+    protected_ids: set[str],
+) -> tuple[list[str], list[str]]:
+    """Stop any active workers and delete root + exclusive subtasks from Hermes Kanban."""
+    targets = _collect_cascade_delete_order(api_url, headers, root_id, protected_ids)
+    reclaimed: list[str] = []
+    deleted: list[str] = []
+
+    for tid, status in targets:
+        if status == "running":
+            r = requests.post(
+                f"{api_url}/api/plugins/kanban/tasks/{tid}/reclaim",
+                json={"reason": "deleted from Obsidian Hermes Queue"},
+                headers=headers,
+                timeout=15,
+            )
+            if r.ok:
+                reclaimed.append(tid)
+            elif r.status_code not in (404, 409):
+                r.raise_for_status()
+
+    for tid, _ in targets:
+        d = requests.delete(f"{api_url}/api/plugins/kanban/tasks/{tid}", headers=headers, timeout=15)
+        if d.ok:
+            deleted.append(tid)
+        elif d.status_code != 404:
+            d.raise_for_status()
+
+    return deleted, reclaimed
 
 
 def main(mode: str | None = None, event: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -270,9 +460,15 @@ def main(mode: str | None = None, event: dict[str, Any] | None = None) -> dict[s
     hermes_token = secrets["hermes_dashboard_token"]
     ha_url = secrets.get("ha_url", "")
     ha_token = secrets.get("ha_token", "")
-    headers = {"Authorization": f"Bearer {hermes_token}"}
+    headers = {"Authorization": f"Bearer {hermes_token}", "Content-Type": "application/json"}
 
-    out: dict[str, Any] = {"webhook_forwarded": False, "updated_notes": [], "ha_notified": []}
+    out: dict[str, Any] = {
+        "webhook_forwarded": False,
+        "updated_notes": [],
+        "deleted_notes": [],
+        "deleted_kanban": [],
+        "ha_notified": [],
+    }
 
     # 1. Immediate HA pass-through when invoked as a Hermes agent hook webhook
     if mode in {"waiting", "resolved", "notify"}:
@@ -284,7 +480,8 @@ def main(mode: str | None = None, event: dict[str, Any] | None = None) -> dict[s
 
     state = _load_state()
     tasks_state: dict[str, Any] = state.setdefault("tasks", {})
-    dirty_state = False
+    state_updates: dict[str, Any] = {}
+    state_removals: set[str] = set()
     seen_ids: set[str] = set()
     scan_ok = True
 
@@ -303,6 +500,17 @@ def main(mode: str | None = None, event: dict[str, Any] | None = None) -> dict[s
         try:
             resp = requests.get(f"{api_url}/api/plugins/kanban/tasks/{kanban_id}", headers=headers, timeout=15)
             if resp.status_code == 404:
+                # Two-way delete: card was deleted in Hermes Kanban -> remove Obsidian Queue note
+                # (unless the user explicitly flipped it to `status: ready` to recreate).
+                if str(fm.get("status") or "").strip().lower() != "ready":
+                    try:
+                        path.unlink()
+                        out["deleted_notes"].append({"file": path.name, "kanban_id": kanban_id})
+                    except FileNotFoundError:
+                        pass
+                    seen_ids.discard(kanban_id)
+                    if kanban_id in tasks_state:
+                        state_removals.add(kanban_id)
                 continue
             resp.raise_for_status()
         except Exception:
@@ -394,19 +602,45 @@ def main(mode: str | None = None, event: dict[str, Any] | None = None) -> dict[s
                 )
                 out["ha_notified"].append({"kanban_id": kanban_id, "mode": ha_mode})
 
-            tasks_state[kanban_id] = {"status": note_status, "fingerprint": fingerprint}
-            dirty_state = True
+            state_updates[kanban_id] = {"status": note_status, "fingerprint": fingerprint}
+        elif kanban_id not in tasks_state:
+            # Ensure pre-existing linked notes are tracked so future Obsidian deletions cascade
+            state_updates[kanban_id] = {"status": note_status, "fingerprint": fingerprint}
 
-    # Prune bridge state for disposable queue notes Swage has deleted
+    # Two-way delete (Obsidian -> Kanban): if a tracked queue note was deleted from Obsidian,
+    # reclaim active workers and cascade-delete the root card + exclusive delegated subtasks.
     if scan_ok:
-        pruned = [tid for tid in list(tasks_state.keys()) if tid not in seen_ids]
-        for tid in pruned:
-            tasks_state.pop(tid, None)
-        if pruned:
-            out["pruned_deleted"] = pruned
-            dirty_state = True
+        if not _queue_mount_healthy():
+            out["mount_sentinel_missing"] = True
+        else:
+            missing = [
+                tid for tid in list(tasks_state.keys())
+                if tid not in seen_ids and tid not in state_removals
+            ]
+            if missing:
+                # Brief re-check to avoid acting on a non-atomic file replace mid-sync
+                time.sleep(0.5)
+                if _queue_mount_healthy():
+                    refreshed_ids = _scan_queue_kanban_ids()
+                    seen_ids |= refreshed_ids
+                    confirmed_missing = [tid for tid in missing if tid not in refreshed_ids]
+                    for tid in confirmed_missing:
+                        try:
+                            deleted_ids, reclaimed_ids = _reclaim_and_delete_cascade(
+                                api_url, headers, tid, protected_ids=seen_ids,
+                            )
+                            out["deleted_kanban"].append({
+                                "root_id": tid,
+                                "deleted_ids": deleted_ids,
+                                "reclaimed_ids": reclaimed_ids,
+                            })
+                            state_removals.add(tid)
+                            state_removals.update(deleted_ids)
+                        except Exception as exc:
+                            out.setdefault("delete_errors", []).append({"kanban_id": tid, "error": str(exc)})
+                else:
+                    out["mount_sentinel_missing"] = True
 
-    if dirty_state:
-        _save_state(state)
+    _commit_state_changes(state_updates, state_removals)
 
     return out

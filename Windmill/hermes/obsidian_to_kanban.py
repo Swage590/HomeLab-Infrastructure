@@ -3,12 +3,13 @@
 # requests
 """Windmill scheduled script: Obsidian Queue -> Hermes Kanban intake.
 
-Schedule: every 30s (e.g. `*/30 * * * * *` in Windmill 6-field cron).
+Schedule: every 10s (`0,10,20,30,40,50 * * * * *` in Windmill 6-field cron,
+staggered 5s from `kanban_to_obsidian_and_ha`).
 
 Reads Markdown task notes in `/mnt/obsidian/Hermes Queue/` with YAML frontmatter
-`status: ready` (after a short mtime settle window so `ob sync --continuous`
-never triggers mid-edit) and creates or resumes cards via Hermes's Kanban REST
-API (`http://hermes.swage:9120/api/plugins/kanban/...`).
+`status: ready` (after a short mtime settle window so `ob sync` never triggers
+mid-edit) and creates or resumes cards via Hermes's Kanban REST API
+(`http://hermes.swage:9120/api/plugins/kanban/...`).
 
 Also auto-promotes Webapp/CLI `triage` cards to `ready` assigned to
 `kanban-orchestrator`.
@@ -16,20 +17,25 @@ Also auto-promotes Webapp/CLI `triage` cards to `ready` assigned to
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
+import json
 import os
 import re
 import tempfile
 import time
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 import requests
 import yaml
 
 QUEUE_DIR = Path(os.environ.get("OBSIDIAN_QUEUE_DIR", "/mnt/obsidian/Hermes Queue"))
-SETTLE_SECONDS = float(os.environ.get("BRIDGE_SETTLE_SECONDS", "5"))
+STATE_FILE = QUEUE_DIR / ".hermes-bridge-state.json"
+STATE_LOCK_FILE = QUEUE_DIR / ".hermes-bridge-state.lock"
+SETTLE_SECONDS = float(os.environ.get("BRIDGE_SETTLE_SECONDS", "2"))
 ORCHESTRATOR_PROFILE = "kanban-orchestrator"
 LOCAL_WORKER_PROFILE = "local-pool"
 DEFAULT_MAX_RUNTIME_SECONDS = 3600
@@ -159,6 +165,44 @@ def _atomic_write(path: Path, content: str) -> None:
         except OSError:
             pass
         raise
+
+
+@contextmanager
+def _state_lock() -> Iterator[None]:
+    fh = None
+    try:
+        fh = open(STATE_LOCK_FILE, "a+", encoding="utf-8")
+        try:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        except OSError:
+            pass
+        yield
+    finally:
+        if fh is not None:
+            try:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+            fh.close()
+
+
+def _record_state_task(kanban_id: str, status: str) -> None:
+    """Register a newly created/resumed task in bridge state so rapid Obsidian deletions are tracked."""
+    if not kanban_id or not QUEUE_DIR.is_dir():
+        return
+    with _state_lock():
+        state: dict[str, Any] = {"tasks": {}}
+        if STATE_FILE.exists():
+            try:
+                loaded = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    state = loaded
+            except Exception:
+                pass
+        tasks = state.setdefault("tasks", {})
+        if kanban_id not in tasks:
+            tasks[kanban_id] = {"status": status, "fingerprint": ""}
+            _atomic_write(STATE_FILE, json.dumps(state, indent=2, sort_keys=True) + "\n")
 
 
 def _is_queue_note(path: Path) -> bool:
@@ -320,12 +364,21 @@ def main(auto_promote_triage: bool = True) -> dict[str, Any]:
                     created = resp.json()
                     new_id = created.get("id") or (created.get("task") or {}).get("id")
                     if not path.exists():
-                        summary["created"].append({"file": path.name, "kanban_id": new_id, "note_deleted": True})
+                        card_deleted = False
+                        if new_id:
+                            try:
+                                d = requests.delete(f"{api_url}/api/plugins/kanban/tasks/{new_id}", headers=headers, timeout=15)
+                                card_deleted = d.ok or d.status_code == 404
+                            except Exception:
+                                pass
+                        summary["created"].append({"file": path.name, "kanban_id": new_id, "note_deleted": True, "card_deleted": card_deleted})
                         continue
                     fm["kanban_id"] = new_id
                     fm["status"] = "queued"
                     fm["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M")
                     _atomic_write(path, _render_note(fm, body))
+                    if new_id:
+                        _record_state_task(new_id, "queued")
                     summary["created"].append({"file": path.name, "kanban_id": new_id})
                 else:
                     reply_text, archived_body = _extract_and_consume_reply(body)
@@ -345,11 +398,13 @@ def main(auto_promote_triage: bool = True) -> dict[str, Any]:
                     )
                     p_resp.raise_for_status()
                     if not path.exists():
+                        _record_state_task(kanban_id, "queued")
                         summary["resumed"].append({"file": path.name, "kanban_id": kanban_id, "had_reply": bool(reply_text), "note_deleted": True})
                         continue
                     fm["status"] = "queued"
                     fm["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M")
                     _atomic_write(path, _render_note(fm, archived_body))
+                    _record_state_task(kanban_id, "queued")
                     summary["resumed"].append({"file": path.name, "kanban_id": kanban_id, "had_reply": bool(reply_text)})
             except FileNotFoundError:
                 continue
