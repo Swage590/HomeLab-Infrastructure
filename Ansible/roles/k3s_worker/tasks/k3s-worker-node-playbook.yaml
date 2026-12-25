@@ -12,27 +12,31 @@
 
     # Phase 3A blue/green k3s-lb cutover: existing agents (Shadow-Barbarian)
     # were installed against the old data.swage endpoint; the agent reads
-    # K3S_URL from /etc/systemd/system/k3s-agent.service.env. A systemd drop-in
-    # Environment= is merged after EnvironmentFile= and wins, so it overrides
-    # the stale value without touching the token-bearing env file. Fresh
-    # installs above already get the new URL, so this only manages existing
-    # agents. Restarting k3s-agent briefly NotReady's the worker node —
-    # expected during the cutover; it rejoins automatically.
-    - name: Ensure k3s-agent.service drop-in directory exists
-      ansible.builtin.file:
-        path: /etc/systemd/system/k3s-agent.service.d
-        state: directory
+    # K3S_URL from /etc/systemd/system/k3s-agent.service.env. NOTE: systemd
+    # EnvironmentFile= settings OVERRIDE the unit's Environment= directives
+    # (verified live 2026-12-25: a drop-in Environment= lost the merge), so
+    # the env file's K3S_URL line must be edited in place. lineinfile touches
+    # only that one line — the K3S_TOKEN/K3S_DATASTORE_ENDPOINT lines are
+    # never read or rewritten, so no token exposure in diffs. Fresh installs
+    # above already get the new URL, so this only manages existing agents.
+    # Restarting k3s-agent briefly NotReady's the worker node — expected
+    # during the cutover; it rejoins automatically.
+    - name: Point k3s-agent at the k3s-lb endpoint (env file K3S_URL)
+      ansible.builtin.lineinfile:
+        path: /etc/systemd/system/k3s-agent.service.env
+        regexp: '^K3S_URL='
+        line: 'K3S_URL=https://{{ k3s_api_endpoint }}:6443'
         owner: root
         group: root
-        mode: "0755"
-      when: k3s_binary.stat.exists
-
-    - name: Deploy k3s-agent endpoint drop-in (k3s-lb.swage)
-      ansible.builtin.template:
-        src: k3s-worker-agent-endpoint-drop-in.conf.j2
-        dest: /etc/systemd/system/k3s-agent.service.d/10-k3s-lb-endpoint.conf
-        owner: root
-        group: root
-        mode: "0644"
       when: k3s_binary.stat.exists
       notify: Reload systemd and restart k3s-agent
+
+    # Remove the superseded (ineffective) drop-in deployed by the first
+    # attempt of this cutover; it lost the EnvironmentFile= merge and is
+    # kept only for historical clarity. No restart needed — the env-file
+    # change above already notifies the restart handler.
+    - name: Remove superseded k3s-agent endpoint drop-in
+      ansible.builtin.file:
+        path: /etc/systemd/system/k3s-agent.service.d/10-k3s-lb-endpoint.conf
+        state: absent
+      when: k3s_binary.stat.exists
