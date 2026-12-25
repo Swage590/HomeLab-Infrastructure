@@ -1,15 +1,23 @@
 ---
+# Termux hosts (is_termux=true) get only Termux-compatible tooling: the
+# pkg-managed packages below, the static linux_arm64 Vault CLI, and git/ssh/
+# kubeconfig configuration. Ansible, Terraform, 1Password CLI, and gcloud are
+# not installable/compatible on Termux and are skipped there.
 - name: Install Ansible
   ansible.builtin.include_tasks: ansible-playbook.yaml
+  when: not (is_termux | default(false) | bool)
 
 - name: Install Terraform
   ansible.builtin.include_tasks: terraform-playbook.yaml
+  when: not (is_termux | default(false) | bool)
 
 - name: Install 1Password CLI
   ansible.builtin.include_tasks: 1password-cli-playbook.yaml
+  when: not (is_termux | default(false) | bool)
 
 - name: Install Google Cloud CLI
   ansible.builtin.include_tasks: gcloud-playbook.yaml
+  when: not (is_termux | default(false) | bool)
 
 - name: Install Vault CLI
   ansible.builtin.include_tasks: vault-playbook.yaml
@@ -19,6 +27,12 @@
 
 - name: Install k9s
   ansible.builtin.include_tasks: k9s-playbook.yaml
+
+# Must run before Configure Git: community.general.git_config needs the git
+# binary to exist on Termux hosts.
+- name: Install Termux native packages
+  ansible.builtin.include_tasks: termux-packages.yaml
+  when: is_termux | default(false) | bool
 
 - name: Configure Git
   ansible.builtin.include_tasks: configure-git.yaml

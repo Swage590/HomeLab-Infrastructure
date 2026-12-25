@@ -49,3 +49,103 @@
     group: root
     mode: "0644"
   when: ansible_facts['os_family'] in ["Debian", "Archlinux"]
+
+# --- Termux (Android, unrooted single-user) ---------------------------------
+# Statically linked linux_arm64 Vault CLI + profile.d exports. Android lacks
+# /etc/resolv.conf, so Go binaries cannot resolve vault.swage; VAULT_ADDR
+# therefore uses the Keepalived VIP with VAULT_TLS_SERVER_NAME for SAN
+# verification. TLS trust comes from the certificates role (VAULT_CACERT in
+# $PREFIX/etc/profile.d/swage-ca.sh). Never pass owner/group on Termux.
+- name: Install HashiCorp Vault CLI (Termux)
+  when: is_termux | default(false) | bool
+  block:
+    - name: Resolve latest Vault version from HashiCorp checkpoint API
+      ansible.builtin.uri:
+        url: https://checkpoint-api.hashicorp.com/v1/check/vault
+        return_content: true
+      register: termux_vault_checkpoint
+      delegate_to: localhost
+      check_mode: false
+      when: jumpbox_termux_vault_version | default('') | length == 0
+
+    - name: Determine target Vault version
+      ansible.builtin.set_fact:
+        _termux_vault_version: >-
+          {{ jumpbox_termux_vault_version | regex_replace('^v', '')
+             if (jumpbox_termux_vault_version | default('') | length > 0)
+             else (termux_vault_checkpoint.json.current_version | regex_replace('^v', '')) }}
+
+    - name: Check installed Vault version on Termux
+      ansible.builtin.command:
+        argv:
+          - "{{ termux_prefix }}/bin/vault"
+          - version
+      register: termux_vault_installed
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Set Termux Vault install requirement
+      ansible.builtin.set_fact:
+        # `vault version` prints "Vault vX.Y.Z (commit), built <date>"; only
+        # the leading "Vault vX.Y.Z" tokens are compared for idempotency.
+        _termux_vault_needs_install: >-
+          {{ termux_vault_installed.rc != 0
+             or ((termux_vault_installed.stdout | trim).split(' ')[:2] | join(' '))
+                != ('Vault v' ~ _termux_vault_version) }}
+
+    # In check mode the download below is skipped unless the archive already
+    # exists: get_url needs its destination directory on disk (the cache dir
+    # task does not create it during dry-runs) and unarchive must list the
+    # real archive to report idempotently.
+    - name: Check Termux Vault archive presence
+      ansible.builtin.stat:
+        path: "{{ termux_home }}/.cache/vault_{{ _termux_vault_version }}.zip"
+      register: termux_vault_zip
+      check_mode: false
+
+    - name: Ensure Termux cache directory
+      ansible.builtin.file:
+        path: "{{ termux_home }}/.cache"
+        state: directory
+        mode: "0700"
+      when: _termux_vault_needs_install | bool
+
+    - name: Download Vault linux_arm64 release archive
+      ansible.builtin.get_url:
+        url: "https://releases.hashicorp.com/vault/{{ _termux_vault_version }}/vault_{{ _termux_vault_version }}_linux_arm64.zip"
+        dest: "{{ termux_home }}/.cache/vault_{{ _termux_vault_version }}.zip"
+        mode: "0600"
+      when: _termux_vault_needs_install | bool and (not ansible_check_mode or termux_vault_zip.stat.exists)
+
+    - name: Extract Vault binary into Termux bin
+      ansible.builtin.unarchive:
+        src: "{{ termux_home }}/.cache/vault_{{ _termux_vault_version }}.zip"
+        dest: "{{ termux_prefix }}/bin"
+        remote_src: true
+        include:
+          - vault
+        mode: "0755"
+      when: _termux_vault_needs_install | bool and (not ansible_check_mode or termux_vault_zip.stat.exists)
+
+    - name: Remove downloaded Vault archive
+      ansible.builtin.file:
+        path: "{{ termux_home }}/.cache/vault_{{ _termux_vault_version }}.zip"
+        state: absent
+      when: _termux_vault_needs_install | bool and (not ansible_check_mode or termux_vault_zip.stat.exists)
+
+    - name: Configure Vault environment for Termux shells
+      ansible.builtin.copy:
+        dest: "{{ termux_prefix }}/etc/profile.d/vault.sh"
+        content: |
+          export VAULT_ADDR="https://10.59.20.230:8200"
+          export VAULT_TLS_SERVER_NAME="vault.swage"
+        mode: "0644"
+
+    # Termux interactive non-login shells read ~/.bashrc (not /etc/profile.d).
+    - name: Source Vault exports from .bashrc (Termux interactive shells)
+      ansible.builtin.lineinfile:
+        path: "{{ termux_home }}/.bashrc"
+        line: '[ -f "{{ termux_prefix }}/etc/profile.d/vault.sh" ] && . "{{ termux_prefix }}/etc/profile.d/vault.sh"'
+        create: true
+        mode: "0600"
