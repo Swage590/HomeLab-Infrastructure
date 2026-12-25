@@ -1,6 +1,6 @@
-# Phase 3D: roles/data slimmed to the 1Password Connect stack only.
+# Phase 3D: roles/op-connect slimmed to the 1Password Connect stack only.
 # nginx-lb (-> k3s-lb LXC), MariaDB (-> mariadb.swage LXC), PostgreSQL
 # (-> postgres.swage LXC) and step-ca (decommissioned 2026-12-20) playbooks,
-# templates and handlers were removed; tavern now runs 1Password Connect only.
+# templates and handlers were removed; op-connect now runs 1Password Connect only.
 - name: Make sure that 1Password Connect is up and running
   include_tasks: onepassword-connect-playbook.yaml

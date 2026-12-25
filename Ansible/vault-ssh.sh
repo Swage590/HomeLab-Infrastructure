@@ -2,7 +2,7 @@
 # ============================================================================
 # vault-ssh — issue a short-lived Vault user cert and connect via SSH.
 # Usage: vault-ssh user@host [command...]
-#        vault-ssh swage@tavern
+#        vault-ssh swage@op-connect
 #        vault-ssh --ensure-cert hermes        (issue/refresh cert only, no connect)
 #
 # Auth paths (no silent fallback):

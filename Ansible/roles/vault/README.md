@@ -3,7 +3,7 @@
 Deploys a 3-node HashiCorp Vault Integrated Raft cluster with:
 - **GCP Cloud KMS** auto-unseal
 - **Keepalived floating VIP** (`10.59.20.230` → `vault.swage`) tracking the active Raft leader
-- **`vault-plugin-secrets-onepassword` v1.1.2** (connects to 1Password Connect on `tavern`)
+- **`vault-plugin-secrets-onepassword` v1.1.2** (connects to 1Password Connect on `op-connect`)
 - **Daily `00:00` Raft snapshot backups** to `/mnt/sharedrive/Backups/vault/`
 - **Staggered `auto_reboot_time`** (`03:00`, `03:20`, `03:40`) so Raft quorum is preserved during patching
 

@@ -39,7 +39,7 @@ groups:
     vault_gcp_kms_credentials_json: "op://Hermes/Vault GCP KMS/credentials_json"
     vault_keepalived_auth_pass: "op://Hermes/Vault Cluster/keepalived_auth_pass"
 
-  # Scoped to tavern (1Password Connect server outside k3s)
+  # Scoped to op-connect (1Password Connect server outside k3s)
   onepassword_connect:
     op_connect_credentials_json: "op://Hermes/Homelab Credentials File/1password-credentials.json"
 

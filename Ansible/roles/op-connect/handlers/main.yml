@@ -1,4 +1,4 @@
-# Phase 3D: handlers slimmed with roles/data — nginx-lb / MariaDB / PostgreSQL /
+# Phase 3D: handlers slimmed with roles/op-connect — nginx-lb / MariaDB / PostgreSQL /
 # couchDB / step-ca restart handlers removed (stacks migrated or decommissioned).
 - name: Restart 1Password Connect
   ansible.builtin.command:
