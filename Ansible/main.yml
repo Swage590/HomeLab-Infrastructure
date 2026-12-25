@@ -113,6 +113,31 @@
         that: nginx_lb_ps.stdout | trim == ''
         fail_msg: nginx-lb container still running after compose down
 
+# Phase 3B: after the Authentik/Windmill cutover to postgres.swage (10.59.20.11)
+# is verified, stop tavern's legacy PostgreSQL Docker Compose stack
+# (postgres-db-host + db-backup). Run ONLY with --tags postgres-stack-stop and
+# only after the pg_dumpall restore + consumer cutover succeeded — the untagged
+# `data` play above still declares/starts this stack until card 3D removes it.
+- hosts: tavern
+  become: true
+  tags: postgres-stack-stop
+  tasks:
+    - name: Stop and remove the PostgreSQL Docker Compose stack
+      community.docker.docker_compose_v2:
+        project_src: /opt/PostgreSQL/
+        state: absent
+        remove_volumes: false
+
+    - name: Verify the PostgreSQL containers are gone
+      ansible.builtin.command: docker ps --filter name=postgres-db -q
+      register: postgres_db_ps
+      changed_when: false
+
+    - name: Assert PostgreSQL containers are no longer running
+      ansible.builtin.assert:
+        that: postgres_db_ps.stdout | trim == ''
+        fail_msg: postgres-db containers still running after compose down
+
 - hosts: jumpbox
   roles:
     - role: jumpbox
@@ -146,6 +171,18 @@
     - role: smtp2webhook
       become: true
       tags: smtp2webhook
+
+# Phase 3B: native PostgreSQL 17 on postgres.swage (10.59.20.11) — replaces
+# tavern's PostgreSQL Docker Compose stack for Authentik & Windmill.
+# base/certificates/auto_reboot apply via the `hosts: all` / `managed_os`
+# plays; hermes-user via `ubuntu:!overflow`. This play installs and tunes the
+# PG 17 cluster (PGDG), opens pg_hba for LAN + k3s CIDRs, and deploys the
+# daily pg_dumpall backup timer to /mnt/backups (CephFS mp0).
+- hosts: postgres
+  become: true
+  roles:
+    - role: postgres
+      tags: postgres
 
 - hosts: llama_worker
   roles:

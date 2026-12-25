@@ -1,0 +1,120 @@
+---
+# Phase 3B: native PostgreSQL 17 on postgres.swage (10.59.20.11), replacing
+# tavern's PostgreSQL Docker Compose stack for Authentik & Windmill.
+
+- name: Ensure apt keyrings directory exists
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Download PGDG repository signing key
+  ansible.builtin.get_url:
+    url: "{{ postgres_pgdg_key_url }}"
+    dest: /etc/apt/keyrings/postgresql.asc
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Dearmor PGDG signing key
+  ansible.builtin.command:
+    cmd: gpg --yes --dearmor -o {{ postgres_pgdg_keyring }} /etc/apt/keyrings/postgresql.asc
+    creates: "{{ postgres_pgdg_keyring }}"
+
+- name: Configure PGDG apt repository (deb822)
+  ansible.builtin.template:
+    src: pgdg.sources.j2
+    dest: /etc/apt/sources.list.d/pgdg.sources
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install PostgreSQL {{ postgres_version }} from PGDG
+  ansible.builtin.apt:
+    name: "postgresql-{{ postgres_version }}"
+    state: present
+    update_cache: true
+
+- name: Ensure conf.d directory exists
+  ansible.builtin.file:
+    path: "{{ postgres_cluster_conf_dir }}/conf.d"
+    state: directory
+    owner: postgres
+    group: postgres
+    mode: "0755"
+
+- name: Deploy homelab postgresql.conf drop-in
+  ansible.builtin.template:
+    src: 99-homelab.conf.j2
+    dest: "{{ postgres_cluster_conf_dir }}/conf.d/99-homelab.conf"
+    owner: postgres
+    group: postgres
+    mode: "0644"
+    backup: true
+  notify: Restart PostgreSQL
+
+- name: Allow LAN and k3s CIDRs to connect with scram-sha-256
+  ansible.builtin.blockinfile:
+    path: "{{ postgres_cluster_conf_dir }}/pg_hba.conf"
+    marker: "# {mark} ANSIBLE MANAGED — homelab Phase 3B"
+    block: |
+      {% for network in postgres_hba_networks %}
+      host    all             all             {{ network }}            scram-sha-256
+      {% endfor %}
+    backup: true
+  notify: Reload PostgreSQL
+
+- name: Ensure PostgreSQL is enabled and running
+  ansible.builtin.systemd:
+    name: postgresql
+    state: started
+    enabled: true
+
+- name: Wait for PostgreSQL to accept connections on :5432
+  ansible.builtin.wait_for:
+    host: 127.0.0.1
+    port: 5432
+    timeout: 60
+
+- name: Ensure backup directory exists on CephFS mp0
+  ansible.builtin.file:
+    path: "{{ postgres_backup_dir }}"
+    state: directory
+    owner: "{{ postgres_backup_owner_uid }}"
+    group: "{{ postgres_backup_owner_gid }}"
+    mode: "0755"
+
+- name: Deploy pg_dumpall backup script
+  ansible.builtin.template:
+    src: postgres-backup.sh.j2
+    dest: /usr/local/bin/postgres-backup.sh
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Deploy postgres-backup.service
+  ansible.builtin.template:
+    src: postgres-backup.service.j2
+    dest: /etc/systemd/system/postgres-backup.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+
+- name: Deploy postgres-backup.timer
+  ansible.builtin.template:
+    src: postgres-backup.timer.j2
+    dest: /etc/systemd/system/postgres-backup.timer
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+
+- name: Enable and start postgres-backup.timer
+  ansible.builtin.systemd:
+    name: postgres-backup.timer
+    state: started
+    enabled: true
+    daemon_reload: true

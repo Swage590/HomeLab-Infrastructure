@@ -1,0 +1,12 @@
+[Unit]
+Description=Daily pg_dumpall backup for PostgreSQL {{ postgres_version }} (postgres.swage)
+Documentation=file:///usr/local/bin/postgres-backup.sh
+After=postgresql.service
+Wants=postgresql.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/postgres-backup.sh
+
+[Install]
+WantedBy=multi-user.target
