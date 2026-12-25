@@ -4,7 +4,7 @@
 - hosts: all
   roles:
     - role: certificates
-      become: true
+      become: "{{ not (is_termux | default(false) | bool) }}"
       tags: certificates
 
 # Standard VM & workstation OS baseline (excludes hypervisors/appliances)
@@ -118,7 +118,7 @@
 - hosts: jumpbox
   roles:
     - role: jumpbox
-      become: true
+      become: "{{ not (is_termux | default(false) | bool) }}"
       tags: jumpbox
 
 - hosts: rtxserver
