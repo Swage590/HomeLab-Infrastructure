@@ -1,0 +1,8 @@
+# Restart handler for the agent endpoint drop-in (Phase 3A k3s-lb cutover).
+# Restarting k3s-agent briefly NotReady's the worker node; it rejoins
+# automatically once the agent reconnects to the new endpoint.
+- name: Reload systemd and restart k3s-agent
+  ansible.builtin.systemd:
+    daemon_reload: true
+    name: k3s-agent
+    state: restarted

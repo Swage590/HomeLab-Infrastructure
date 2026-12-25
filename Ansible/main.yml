@@ -68,6 +68,15 @@
       become: true
       tags: k3s_worker
 
+# Phase 3A: dedicated k3s API load balancer (blue/green cutover from the
+# tavern nginx-lb Docker stack). Native nginx stream proxy on :6443 ->
+# control-plane masters (k3s-lb.swage, 10.59.20.10).
+- hosts: k3s-lb
+  become: true
+  roles:
+    - role: k3s-lb
+      tags: k3s-lb
+
 # Host Specific Configurations
 
 # Phase 2A: `prince` VM retired (Space Engineers backed up to CephFS,

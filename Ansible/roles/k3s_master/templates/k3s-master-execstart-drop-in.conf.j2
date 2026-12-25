@@ -1,0 +1,13 @@
+# Managed by Ansible (roles/k3s_master) — Phase 3A blue/green k3s-lb cutover.
+# Redefines ExecStart so the k3s API serving certificate carries the migration
+# TLS SANs from `k3s_master_tls_sans` (group_vars/k8s.yml). CLI flags override
+# config.yaml, so the full SAN list must live in ExecStart; the empty
+# `ExecStart=` line clears the unit's original command first. data.swage is
+# kept until Card 6 retires it. The node token is repeated here because
+# systemd cannot append to ExecStart — the deploying task uses no_log.
+#
+# The unit's EnvironmentFile directives (e.g. K3S_DATASTORE_ENDPOINT in
+# /etc/systemd/system/k3s.service.env) are untouched by this drop-in.
+[Service]
+ExecStart=
+ExecStart=/usr/local/bin/k3s server --token={{ k3s_token }}{% for san in k3s_master_tls_sans %} --tls-san {{ san }}{% endfor %}

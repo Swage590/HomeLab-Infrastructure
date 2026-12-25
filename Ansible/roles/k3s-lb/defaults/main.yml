@@ -1,0 +1,27 @@
+# k3s API load balancer settings (roles/k3s-lb).
+
+# TCP listen port for the k3s API stream proxy.
+k3s_lb_listen_port: 6443
+
+# Control-plane upstream servers — explicit IPs, NOT hostnames.
+# Rationale: this LXC's resolv.conf uses `search swages.net`, which resolves a
+# bare `Shadow-Knight` to the Traefik wildcard VIP (10.59.20.70) instead of the
+# real control-plane node. Using IPs removes that DNS ambiguity on this
+# cutover-critical path. Map:
+#   Shadow-Knight  = 10.59.20.221
+#   Shadow-Warrior = 10.59.20.222
+#   Shadow-Paladin = 10.59.20.223
+k3s_lb_upstream_servers:
+  - 10.59.20.221
+  - 10.59.20.222
+  - 10.59.20.223
+
+# Passive health checks: after `max_fails` failed attempts within `fail_timeout`
+# seconds, nginx marks the upstream server unavailable for `fail_timeout`.
+k3s_lb_max_fails: 3
+k3s_lb_fail_timeout: 10
+
+# Timeouts. proxy_timeout is generous so long-lived k3s watch streams are not
+# dropped mid-flight; k3s clients reconnect automatically regardless.
+k3s_lb_proxy_connect_timeout: 5
+k3s_lb_proxy_timeout: 900

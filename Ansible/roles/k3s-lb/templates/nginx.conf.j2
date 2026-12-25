@@ -1,0 +1,26 @@
+# Managed by Ansible (roles/k3s-lb) — k3s API server TCP load balancer.
+# Blue/green cutover from the tavern nginx-lb Docker stack. Pure L4 stream
+# proxy; there is no http{} block, so the packaged default site (port 80) is
+# not served.
+#
+# The stream module is loaded explicitly: on Ubuntu 26.04 libnginx-mod-stream
+# ships /usr/share/nginx/modules-available/mod-stream.conf but does NOT
+# auto-enable it into /etc/nginx/modules-enabled, so we load the .so directly.
+load_module "/usr/lib/nginx/modules/ngx_stream_module.so";
+
+events {}
+
+stream {
+    upstream k3s_api {
+{% for server in k3s_lb_upstream_servers %}
+        server {{ server }}:{{ k3s_lb_listen_port }} max_fails={{ k3s_lb_max_fails }} fail_timeout={{ k3s_lb_fail_timeout }}s;
+{% endfor %}
+    }
+
+    server {
+        listen {{ k3s_lb_listen_port }};
+        proxy_pass k3s_api;
+        proxy_connect_timeout {{ k3s_lb_proxy_connect_timeout }}s;
+        proxy_timeout {{ k3s_lb_proxy_timeout }}s;
+    }
+}

@@ -1,0 +1,18 @@
+# Fleet-wide k3s cutover settings (blue/green migration to the dedicated
+# k3s-lb HA LXC at k3s-lb.swage:6443). Non-secret; NOT synced by sync-vars.py
+# (the 1Password manifest does not map the k8s group), so this file is safe to
+# keep in plain git.
+
+# Extra --tls-san values added to the k3s API serving certificate on the
+# control-plane masters, on top of k3s_tls_san (data.swage). data.swage is
+# kept until Card 6 retires it so nothing breaks mid-migration.
+k3s_tls_san_extra:
+  - k3s-lb.swage
+
+# Full SAN list baked into the master ExecStart drop-in: the existing SAN
+# (k3s_tls_san from vault) plus the new LB SAN. Composed lazily so the vault
+# value stays the single source of truth for data.swage.
+k3s_master_tls_sans: "{{ [k3s_tls_san] + k3s_tls_san_extra }}"
+
+# K3S_URL host for agents (Shadow-Barbarian): the new dedicated LB.
+k3s_api_endpoint: k3s-lb.swage
