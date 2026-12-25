@@ -1,17 +1,6 @@
-- name: Make sure that the nginx-lb is up and running
-  include_tasks: nginx-lb-playbook.yaml
-
-- name: Make sure that the database is up and running
-  include_tasks: mariadb-playbook.yaml
-
-- name: Make sure that PostgreSQL is up and running
-  include_tasks: postgres-playbook.yaml
-
-# step-ca decommissioned 2026-12-20 (final backup archived to
-# /mnt/sharedrive/Backups/step-ca/step-ca-final-decommission-*.tar.gz and host
-# artifacts removed). Include removed so real runs don't resurrect it from the
-# last backup; playbook retained (paths updated to /opt/step-ca) per the
-# Proxmox LXC Migration plan. Re-add only if step-ca returns.
-
+# Phase 3D: roles/data slimmed to the 1Password Connect stack only.
+# nginx-lb (-> k3s-lb LXC), MariaDB (-> mariadb.swage LXC), PostgreSQL
+# (-> postgres.swage LXC) and step-ca (decommissioned 2026-12-20) playbooks,
+# templates and handlers were removed; tavern now runs 1Password Connect only.
 - name: Make sure that 1Password Connect is up and running
   include_tasks: onepassword-connect-playbook.yaml

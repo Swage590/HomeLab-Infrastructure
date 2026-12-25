@@ -1,0 +1,70 @@
+---
+- name: Install MariaDB server and client
+  ansible.builtin.apt:
+    name:
+      - mariadb-server
+      - mariadb-client
+    state: present
+    update_cache: true
+  notify: Restart MariaDB
+
+- name: Deploy homelab MariaDB configuration
+  ansible.builtin.template:
+    src: 99-homelab.cnf.j2
+    dest: /etc/mysql/mariadb.conf.d/99-homelab.cnf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart MariaDB
+
+- name: Ensure MariaDB is enabled and running
+  ansible.builtin.systemd:
+    name: mariadb
+    state: started
+    enabled: true
+
+- name: Wait for MariaDB to accept TCP connections
+  ansible.builtin.wait_for:
+    host: "{{ ansible_default_ipv4.address | default('127.0.0.1') }}"
+    port: 3306
+    timeout: 60
+
+- name: Ensure MariaDB backup directory exists
+  ansible.builtin.file:
+    path: "{{ mariadb_backup_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Deploy MariaDB backup script
+  ansible.builtin.template:
+    src: mariadb-backup.sh.j2
+    dest: /usr/local/bin/mariadb-backup.sh
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Deploy MariaDB backup systemd service
+  ansible.builtin.template:
+    src: mariadb-backup.service.j2
+    dest: /etc/systemd/system/mariadb-backup.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+
+- name: Deploy MariaDB backup systemd timer
+  ansible.builtin.template:
+    src: mariadb-backup.timer.j2
+    dest: /etc/systemd/system/mariadb-backup.timer
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+
+- name: Enable and start MariaDB backup timer
+  ansible.builtin.systemd:
+    name: mariadb-backup.timer
+    state: started
+    enabled: true

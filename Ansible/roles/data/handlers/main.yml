@@ -1,33 +1,5 @@
-- name: Restart nginx-lb
-  ansible.builtin.command:
-    cmd: docker compose -f docker-compose.yaml up -d
-  args:
-    chdir: "/opt/nginx-lb"
-
-- name: Restart MariaDB
-  ansible.builtin.command:
-    cmd: docker compose -f docker-compose.yaml up -d
-  args:
-    chdir: "/opt/MariaDB"
-
-- name: Restart PostgreSQL
-  ansible.builtin.command:
-    cmd: docker compose -f docker-compose.yaml up -d
-  args:
-    chdir: "/opt/PostgreSQL"
-
-- name: Restart couchDB
-  ansible.builtin.command:
-    cmd: docker compose -f docker-compose.yaml up -d
-  args:
-    chdir: "/opt/couchdb"
-
-- name: Restart step-ca
-  ansible.builtin.command:
-    cmd: docker compose -f docker-compose.yaml up -d
-  args:
-    chdir: "/opt/step-ca"
-
+# Phase 3D: handlers slimmed with roles/data — nginx-lb / MariaDB / PostgreSQL /
+# couchDB / step-ca restart handlers removed (stacks migrated or decommissioned).
 - name: Restart 1Password Connect
   ansible.builtin.command:
     cmd: docker compose -f docker-compose.yaml up -d --force-recreate

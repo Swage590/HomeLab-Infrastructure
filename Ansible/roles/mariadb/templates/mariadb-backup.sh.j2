@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Managed by Ansible — roles/mariadb
+# Per-database gzipped dumps of the homelab MariaDB to {{ mariadb_backup_dir }}.
+# Runs as root via systemd (unix_socket auth — no password needed).
+# Databases that do not exist yet are skipped (pre-cutover safety).
+set -euo pipefail
+
+BACKUP_DIR="{{ mariadb_backup_dir }}"
+RETENTION_DAYS={{ mariadb_backup_retention_days }}
+TIMESTAMP="$(date +%Y%m%d_%H%M%S)"
+DATABASES=({{ mariadb_backup_databases | join(' ') }})
+
+mkdir -p "$BACKUP_DIR"
+
+for DB in "${DATABASES[@]}"; do
+  if ! mariadb -N -B -e "SHOW DATABASES LIKE '${DB}';" | grep -qx "$DB"; then
+    echo "SKIP: database '${DB}' does not exist yet" >&2
+    continue
+  fi
+  OUT="${BACKUP_DIR}/${DB}_${TIMESTAMP}.sql.gz"
+  mariadb-dump --single-transaction --routines --triggers --databases "$DB" | gzip > "$OUT"
+  echo "Wrote $OUT ($(du -h "$OUT" | cut -f1))"
+done
+
+# Retention cleanup
+find "$BACKUP_DIR" -name '*.sql.gz' -mtime +"${RETENTION_DAYS}" -delete
+echo "Retention cleanup done (> ${RETENTION_DAYS} days)"

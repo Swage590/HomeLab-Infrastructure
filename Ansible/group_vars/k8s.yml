@@ -4,15 +4,24 @@
 # keep in plain git.
 
 # Extra --tls-san values added to the k3s API serving certificate on the
-# control-plane masters, on top of k3s_tls_san (data.swage). data.swage is
-# kept until Card 6 retires it so nothing breaks mid-migration.
+# control-plane masters, on top of k3s_tls_san (1P `Home Lab/k3s/url`, which
+# still includes the retiring data.swage). Phase 3D retires the data.swage DNS
+# record; the stale SAN on the serving cert is harmless and the 1P item cleanup
+# is deferred to Swage (Hermes SA is read-only on the Home Lab vault).
 k3s_tls_san_extra:
   - k3s-lb.swage
 
 # Full SAN list baked into the master ExecStart drop-in: the existing SAN
 # (k3s_tls_san from vault) plus the new LB SAN. Composed lazily so the vault
-# value stays the single source of truth for data.swage.
+# value stays the single source of truth.
 k3s_master_tls_sans: "{{ [k3s_tls_san] + k3s_tls_san_extra }}"
 
 # K3S_URL host for agents (Shadow-Barbarian): the new dedicated LB.
 k3s_api_endpoint: k3s-lb.swage
+
+# Phase 3C: the k3s control-plane datastore moves from tavern's MariaDB docker
+# stack (data.swage:3306) to the mariadb.swage LXC (10.59.20.13:3306). The
+# endpoint URL (incl. the k3s DB password) lives in the 1P `Home Lab/K3s/
+# password` item — updating that item is deferred to Swage (read-only SA); the
+# live masters are cut over via the `k3s-datastore-cutover` tagged play, which
+# regex-replaces only the host portion of K3S_DATASTORE_ENDPOINT.

@@ -1,8 +1,0 @@
-services:
-  nginx-lb:
-    image: nginx:latest
-    container_name: nginx-lb
-    network_mode: host
-    volumes:
-      - /opt/nginx-lb/nginx.conf:/etc/nginx/nginx.conf:ro
-    restart: unless-stopped
