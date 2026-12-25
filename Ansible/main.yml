@@ -36,13 +36,20 @@
       tags: docker
     
 
-- hosts: storage, general, client-machines, vault
+# Phase 2B: `storage` removed from the sharedrive play — the storehouse LXC
+# gets CephFS via a Proxmox host `mp0` bind-mount (/mnt/sharedrive) instead of
+# an in-guest kernel/FUSE CephFS mount, so roles/sharedrive must not run on it.
+- hosts: general, client-machines, vault
   roles:
     - role: sharedrive
       become: true
       tags: sharedrive
 
+# Phase 2B: storehouse is now an unprivileged LXC (CT 100) with an mp0 bind
+# mount; smb-server pins the Samba user to uid/gid 1000 via host_vars so it
+# owns the CephFS content as the host identity (see roles/smb-server).
 - hosts: storage
+  become: true
   roles:
     - role: smb-server
       tags: smb-server

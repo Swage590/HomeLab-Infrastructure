@@ -1,0 +1,14 @@
+# storehouse serves CephFS via a host mp0 bind-mount into an unprivileged LXC.
+# The container idmap maps container UID/GID 1000 <-> host 1000 (swage), so the
+# Samba user must be uid/gid 1000 to own /mnt/sharedrive content as the same
+# host identity that owns the CephFS data (host 1000:1000).
+#
+# NOTE: this file lives inside host_vars/storehouse/ because ansible-core >= 2.19
+# ignores a sibling host_vars/storehouse.yml file when the host_vars/storehouse/
+# directory exists (directory wins). Keep host-specific vars inside the directory.
+#
+# NOTE: the `storage`/smb-server play runs BEFORE the `hermes-user` play in
+# main.yml, so swage claims UID/GID 1000 first; hermes gets the next free UID
+# (1001) on this host. Do not reorder those plays without re-checking this.
+smb_user_uid: 1000
+smb_user_gid: 1000
