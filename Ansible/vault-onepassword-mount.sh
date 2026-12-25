@@ -78,7 +78,7 @@ else
 fi
 
 # --- configure: token via stdin JSON so it never appears in argv/history
-printf '{"op_connect_host":"%s","op_connect_token":"***"}' \
+printf '{"op_connect_host":"%s","op_connect_token":"%s"}' \
   "$CONNECT_HOST" "$CRED" \
   | vault write "$MOUNT_PATH/config" - >/dev/null \
   || fail "writing ${MOUNT_PATH}/config failed"

@@ -80,13 +80,11 @@
     - role: k3s-lb
       tags: k3s-lb
 
-# Phase 3C: k3s control-plane maintenance window + datastore cutover plays.
-# Sequence (see runbook): k3s-stop on all masters -> dump/restore onto
-# mariadb.swage -> k3s-datastore-cutover (rewrites the endpoint host) ->
-# k3s-start (knight first via --limit, then the rest) -> verify cluster.
+# Utility maintenance plays for k3s control-plane masters. Guarded with `never`
+# so untagged full playbook runs never stop/restart the k3s cluster.
 - hosts: master_node
   become: true
-  tags: k3s-stop
+  tags: [never, k3s-stop]
   tasks:
     - name: Stop k3s on the control-plane master
       ansible.builtin.systemd:
@@ -95,29 +93,12 @@
 
 - hosts: master_node
   become: true
-  tags: k3s-start
+  tags: [never, k3s-start]
   tasks:
     - name: Start k3s on the control-plane master
       ansible.builtin.systemd:
         name: k3s
         state: started
-
-# Phase 3C: one-time datastore cutover. Rewrites the K3S_DATASTORE_ENDPOINT
-# host in /etc/systemd/system/k3s.service.env on every master from
-# data.swage:3306 to mariadb.swage:3306. Regex replace only — the password is
-# never touched or logged (no_log suppresses check-mode diff of the secret
-# line). Run ONLY with --tags k3s-datastore-cutover, AFTER the dump/restore
-# onto mariadb.swage succeeded.
-- hosts: master_node
-  become: true
-  tags: k3s-datastore-cutover
-  tasks:
-    - name: Point K3S_DATASTORE_ENDPOINT at mariadb.swage
-      ansible.builtin.replace:
-        path: /etc/systemd/system/k3s.service.env
-        regexp: 'tcp\(data\.swage:3306\)'
-        replace: 'tcp(mariadb.swage:3306)'
-      no_log: true
 
 # Host Specific Configurations
 
@@ -130,63 +111,9 @@
       become: true
       tags: data
 
-# Phase 3A blue/green cutover (nginx-lb) and Phase 3B (PostgreSQL) stop plays
-# were one-shot and have been executed; the stacks are stopped and card 3D
-# removes their declarations from roles/data, so they are deleted here.
-
-# Phase 3C: after the MariaDB dump/restore + consumer cutover to mariadb.swage
-# (10.59.20.13) is verified, stop tavern's legacy MariaDB Docker Compose stack
-# (maria-db-host + maria-db-backup + Adminer). Run ONLY with --tags
-# mariadb-stack-stop and only after the restore succeeded — card 3D slimmed
-# roles/data to the 1Password Connect playbook, so nothing restarts it.
-- hosts: tavern
-  become: true
-  tags: mariadb-stack-stop
-  tasks:
-    - name: Stop and remove the MariaDB Docker Compose stack
-      community.docker.docker_compose_v2:
-        project_src: /opt/MariaDB/
-        state: absent
-        remove_volumes: false
-
-    - name: Verify the MariaDB containers are gone
-      ansible.builtin.command: docker ps --filter name=maria -q
-      register: maria_db_ps
-      changed_when: false
-
-    - name: Assert MariaDB containers are no longer running
-      ansible.builtin.assert:
-        that: maria_db_ps.stdout | trim == ''
-        fail_msg: maria-db containers still running after compose down
-
-# Phase 3D: one-time tavern cleanup AFTER the MariaDB stack is stopped and the
-# migration archive in /mnt/sharedrive/Backups/database/mariadb_migration_* is
-# verified: unmount/disable the CephFS share (tavern leaves the sharedrive role
-# — no longer in [general]) and remove the migrated app stack directories.
-# Run ONLY with --tags tavern-cleanup.
-- hosts: tavern
-  become: true
-  tags: tavern-cleanup
-  tasks:
-    - name: Stop and disable the CephFS share mount
-      ansible.builtin.systemd:
-        name: mnt-sharedrive.mount
-        state: stopped
-        enabled: false
-
-    - name: Unmount /mnt/sharedrive
-      ansible.builtin.mount:
-        path: /mnt/sharedrive
-        state: unmounted
-
-    - name: Remove migrated app stack directories
-      ansible.builtin.file:
-        path: "{{ item }}"
-        state: absent
-      loop:
-        - /opt/nginx-lb
-        - /opt/MariaDB
-        - /opt/PostgreSQL
+# Phase 3A–3D one-shot migration plays (nginx-lb-stop, postgres-stack-stop,
+# k3s-datastore-cutover, mariadb-stack-stop, tavern-cleanup) have all been
+# executed and removed; roles/data now manages 1Password Connect only.
 
 - hosts: jumpbox
   roles:
