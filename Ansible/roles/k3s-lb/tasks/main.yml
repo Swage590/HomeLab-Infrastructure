@@ -22,11 +22,33 @@
     cmd: nginx -t
   changed_when: false
 
+- name: Flush handlers so the reloaded config is live before the port wait
+  ansible.builtin.meta: flush_handlers
+
 - name: Ensure nginx is enabled and running
   ansible.builtin.systemd:
     name: nginx
     enabled: true
     state: started
+
+# Self-heal: a previously failed apply can leave nginx RUNNING with the old
+# packaged config in memory while the correct stream config is already on disk
+# (template task then reports ok -> handler never notified). Probe the listen
+# port and reload once if the stream port is not serving.
+- name: Probe whether the k3s stream port is already serving
+  ansible.builtin.command:
+    cmd: ss -tlnH
+  register: k3s_lb_port_probe
+  changed_when: false
+  failed_when: false
+
+- name: Reload nginx when the running config predates the templated config
+  ansible.builtin.systemd:
+    name: nginx
+    state: reloaded
+  when:
+    - not k3s_lb_port_probe.skipped | default(false)
+    - (':' ~ k3s_lb_listen_port ~ ' ') not in (k3s_lb_port_probe.stdout | default(''))
 
 - name: Wait for the k3s API stream port to accept connections
   ansible.builtin.wait_for:
