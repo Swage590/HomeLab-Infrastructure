@@ -88,6 +88,31 @@
       become: true
       tags: data
 
+# Phase 3A blue/green cutover: the legacy nginx-lb Docker stack above is
+# superseded by the dedicated k3s-lb LXC (k3s-lb.swage:6443, roles/k3s-lb).
+# This play runs AFTER the data play so a full run leaves nginx-lb stopped.
+# Card 3D (Tavern shrink / data.swage retirement) removes the nginx-lb
+# declaration from roles/data entirely.
+- hosts: tavern
+  become: true
+  tags: nginx-lb-stop
+  tasks:
+    - name: Stop and remove the nginx-lb Docker Compose stack
+      community.docker.docker_compose_v2:
+        project_src: /opt/nginx-lb/
+        state: absent
+        remove_volumes: false
+
+    - name: Verify the nginx-lb container is gone
+      ansible.builtin.command: docker ps --filter name=nginx-lb -q
+      register: nginx_lb_ps
+      changed_when: false
+
+    - name: Assert nginx-lb is no longer running
+      ansible.builtin.assert:
+        that: nginx_lb_ps.stdout | trim == ''
+        fail_msg: nginx-lb container still running after compose down
+
 - hosts: jumpbox
   roles:
     - role: jumpbox
