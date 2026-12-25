@@ -5,7 +5,34 @@
 
     - name: Install k3s if not installed
       ansible.builtin.shell: |
-        curl -sfL https://get.k3s.io | K3S_URL=https://{{ k3s_tls_san }}:6443 K3S_TOKEN={{ k3s_token }} sh -
+        curl -sfL https://get.k3s.io | K3S_URL=https://{{ k3s_api_endpoint | default(k3s_tls_san) }}:6443 K3S_TOKEN={{ k3s_token }} sh -
       environment:
         K3S_DATASTORE_ENDPOINT: "{{ k3s_datastore_endpoint }}"
       when: not k3s_binary.stat.exists
+
+    # Phase 3A blue/green k3s-lb cutover: existing agents (Shadow-Barbarian)
+    # were installed against the old data.swage endpoint; the agent reads
+    # K3S_URL from /etc/systemd/system/k3s-agent.service.env. A systemd drop-in
+    # Environment= is merged after EnvironmentFile= and wins, so it overrides
+    # the stale value without touching the token-bearing env file. Fresh
+    # installs above already get the new URL, so this only manages existing
+    # agents. Restarting k3s-agent briefly NotReady's the worker node —
+    # expected during the cutover; it rejoins automatically.
+    - name: Ensure k3s-agent.service drop-in directory exists
+      ansible.builtin.file:
+        path: /etc/systemd/system/k3s-agent.service.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      when: k3s_binary.stat.exists
+
+    - name: Deploy k3s-agent endpoint drop-in (k3s-lb.swage)
+      ansible.builtin.template:
+        src: k3s-worker-agent-endpoint-drop-in.conf.j2
+        dest: /etc/systemd/system/k3s-agent.service.d/10-k3s-lb-endpoint.conf
+        owner: root
+        group: root
+        mode: "0644"
+      when: k3s_binary.stat.exists
+      notify: Reload systemd and restart k3s-agent

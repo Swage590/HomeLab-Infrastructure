@@ -1,0 +1,10 @@
+# Restart handler for the master ExecStart drop-in (TLS SAN migration).
+# Restarting k3s regenerates the API serving certificate with the new SANs.
+# During the blue/green cutover this role MUST be applied ONE master at a
+# time (`--limit Shadow-Knight`, then Warrior, then Paladin), waiting for
+# `kubectl get nodes` all Ready between each — never run all masters at once.
+- name: Reload systemd and restart k3s
+  ansible.builtin.systemd:
+    daemon_reload: true
+    name: k3s
+    state: restarted

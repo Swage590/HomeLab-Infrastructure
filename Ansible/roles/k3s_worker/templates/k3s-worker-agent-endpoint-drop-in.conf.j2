@@ -1,0 +1,7 @@
+# Managed by Ansible (roles/k3s_worker) — Phase 3A blue/green k3s-lb cutover.
+# Points the k3s agent at the dedicated LB instead of the stale
+# data.swage value in k3s-agent.service.env. Drop-in Environment= directives
+# are merged after EnvironmentFile= and take precedence, so this overrides the
+# env file without modifying it (the env file also carries K3S_TOKEN).
+[Service]
+Environment=K3S_URL=https://{{ k3s_api_endpoint }}:6443
