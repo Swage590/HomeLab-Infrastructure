@@ -1,6 +1,13 @@
 smb_user_name: "exampleuser"
 smb_user_password: "password1234"
 
+# Optional uid/gid pinning for the Samba user. Required on unprivileged LXCs
+# with `lxc.idmap: u 1000 1000 1` so the SMB user maps to the host identity
+# (uid/gid 1000) that owns the CephFS content shared via the host mp0 bind
+# mount. null = let the system pick the next free id (default behavior).
+smb_user_uid: null
+smb_user_gid: null
+
 # Share configuration (scoped to local Kernel or FUSE CephFS mount)
 smb_share_name: "exampleshare"
 smb_share_comment: "Shared Storage"

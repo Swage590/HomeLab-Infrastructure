@@ -4,7 +4,19 @@
     name: "{{ smb_packages }}"
     state: present
 
-- name: Ensure share mount point directory exists
+# Check mount state FIRST. On hosts where the share path is a host-provided
+# bind mount (e.g. the storehouse unprivileged LXC with a Proxmox mp0), we
+# must NOT create or chown the mount point: doing so would clobber the CephFS
+# root ownership (host 1000:1000) that the SMB user (uid/gid 1000 via
+# lxc.idmap) relies on.
+- name: Check if share path is an active mount point
+  ansible.builtin.command:
+    cmd: "mountpoint -q {{ smb_share_path }}"
+  register: smb_mountpoint_check
+  failed_when: false
+  changed_when: false
+
+- name: Ensure share mount point directory exists (only when not mounted)
   become: true
   ansible.builtin.file:
     path: "{{ smb_share_path }}"
@@ -12,13 +24,7 @@
     owner: root
     group: root
     mode: "0755"
-
-- name: Check if share path is an active mount point
-  ansible.builtin.command:
-    cmd: "mountpoint -q {{ smb_share_path }}"
-  register: smb_mountpoint_check
-  failed_when: false
-  changed_when: false
+  when: smb_mountpoint_check.rc != 0
 
 - name: Attempt to activate systemd mount unit if unmounted
   become: true
@@ -43,9 +49,19 @@
     - smb_mountpoint_check.rc != 0
     - smb_mountpoint_recheck is defined and smb_mountpoint_recheck.rc != 0
 
+- name: Ensure SMB user group exists (pinned gid on idmap LXCs)
+  become: true
+  ansible.builtin.group:
+    name: "{{ smb_user_name }}"
+    gid: "{{ smb_user_gid | default(omit, true) }}"
+    state: present
+
 - name: Ensure user exists in passwd without overriding login shell
+  become: true
   ansible.builtin.user:
     name: "{{ smb_user_name }}"
+    group: "{{ smb_user_name }}"
+    uid: "{{ smb_user_uid | default(omit, true) }}"
     shell: /bin/bash
     state: present
 
