@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Daily pg_dumpall backup for postgres.swage — managed by Ansible roles/postgres.
+# Dumps the whole cluster (roles + all databases) to gzipped SQL on CephFS mp0.
+set -euo pipefail
+
+BACKUP_DIR="{{ postgres_backup_dir }}"
+RETENTION_DAYS={{ postgres_backup_retention_days }}
+BACKUP_UID={{ postgres_backup_owner_uid }}
+BACKUP_GID={{ postgres_backup_owner_gid }}
+
+STAMP="$(date +%F_%H%M%S)"
+OUT="${BACKUP_DIR}/pgsql_ALL_${STAMP}.sql.gz"
+
+mkdir -p "${BACKUP_DIR}"
+
+# Peer-auth as the postgres OS user over the local socket (no password needed).
+runuser -u postgres -- pg_dumpall | gzip > "${OUT}.tmp"
+mv "${OUT}.tmp" "${OUT}"
+chown "${BACKUP_UID}:${BACKUP_GID}" "${OUT}"
+chmod 0644 "${OUT}"
+
+# Retention: drop dumps older than N days.
+find "${BACKUP_DIR}" -name 'pgsql_ALL_*.sql.gz' -mtime "+${RETENTION_DAYS}" -delete
+
+echo "backup complete: ${OUT}"

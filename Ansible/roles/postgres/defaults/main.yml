@@ -1,0 +1,38 @@
+---
+# PostgreSQL 17 major version (matches tavern's postgres:17 container, 17.12)
+postgres_version: 17
+
+# PGDG apt repository (Ubuntu 26.04 "resolute" ships only PG 18 in the distro
+# repo; PGDG provides postgresql-17 for resolute — exact minor match with tavern)
+postgres_pgdg_suite: "{{ ansible_facts['distribution_release'] }}-pgdg"
+postgres_pgdg_repo_uri: https://download.postgresql.org/pub/repos/apt
+postgres_pgdg_key_url: https://www.postgresql.org/media/keys/ACCC4CF8.asc
+postgres_pgdg_keyring: /etc/apt/keyrings/postgresql.gpg
+
+# Cluster config dir (Debian/Ubuntu packaging layout)
+postgres_cluster_conf_dir: "/etc/postgresql/{{ postgres_version }}/main"
+
+# Server tuning (2 GB / 2 vCPU LXC)
+postgres_listen_addresses: '*'
+postgres_max_connections: 500
+postgres_shared_buffers: 512MB
+postgres_effective_cache_size: 1GB
+postgres_work_mem: 8MB
+postgres_password_encryption: scram-sha-256
+
+# Networks allowed to reach PostgreSQL over TCP (pg_hba.conf).
+# 10.59.20.0/24 covers k3s nodes (pod traffic SNATs to node IPs); the pod and
+# service CIDRs are included for direct routing / future CNI changes.
+postgres_hba_networks:
+  - 10.59.20.0/24
+  - 10.42.0.0/16
+  - 10.43.0.0/16
+
+# Daily pg_dumpall backups -> CephFS via mp0 (host: /mnt/sharedrive/Backups/database)
+postgres_backup_dir: /mnt/backups/postgres
+postgres_backup_retention_days: 14
+postgres_backup_schedule: "*-*-* 02:15:00"
+# CephFS mp0 is owned by host uid/gid 1000 (idmap 1000->1000); backup output
+# is chowned so the homelab user identity can manage it.
+postgres_backup_owner_uid: 1000
+postgres_backup_owner_gid: 1000

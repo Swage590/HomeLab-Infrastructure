@@ -1,0 +1,17 @@
+# Homelab tuning drop-in — managed by Ansible roles/postgres (Phase 3B)
+# Sizing target: 2 GB / 2 vCPU LXC (postgres.swage, 10.59.20.11)
+
+listen_addresses = '{{ postgres_listen_addresses }}'
+max_connections = {{ postgres_max_connections }}
+
+# Memory tuning
+shared_buffers = {{ postgres_shared_buffers }}
+effective_cache_size = {{ postgres_effective_cache_size }}
+work_mem = {{ postgres_work_mem }}
+
+# Auth: match tavern's PG 17 role hashes (scram-sha-256)
+password_encryption = {{ postgres_password_encryption }}
+
+# Logging (moderate verbosity for a small homelab box)
+log_min_duration_statement = 1000
+log_line_prefix = '%m [%p] %u@%d '
