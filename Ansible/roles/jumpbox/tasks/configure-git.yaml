@@ -1,30 +1,61 @@
 ---
-- name: Configure Git Email
-  community.general.git_config:
-    name: user.email
-    scope: global
-    value: "{{ jumpbox_git_email }}"
+# community.general.git_config requires the git binary to exist on the host.
+# On Termux, git is installed by termux-packages.yaml earlier in the role, but
+# during --check dry-runs before the first live apply git is not installed yet
+# (command tasks are skipped in check mode), so guard git configuration until
+# the binary exists. On Linux jumpboxes git is always present, so the guard is
+# transparent there; after the first live apply on Termux it configures git in
+# full and proves changed=0 idempotency.
+- name: Check Git binary availability (Termux)
+  ansible.builtin.stat:
+    path: "{{ termux_prefix }}/bin/git"
+  register: termux_git_bin
+  when: is_termux | default(false) | bool
 
-- name: Configure Git Name
-  community.general.git_config:
-    name: user.name
-    scope: global
-    value: "{{ jumpbox_git_name }}"
+- name: Set Git configuration readiness
+  ansible.builtin.set_fact:
+    _jumpbox_git_ready: >-
+      {{ (not (is_termux | default(false) | bool)) or termux_git_bin.stat.exists }}
 
-- name: Configure Git to use SSH for commit signing
-  community.general.git_config:
-    name: commit.gpgsign
-    scope: global
-    value: "true"
+- name: Configure Git
+  when: _jumpbox_git_ready | bool
+  block:
+    - name: Configure Git Email
+      community.general.git_config:
+        name: user.email
+        scope: global
+        value: "{{ jumpbox_git_email }}"
 
-- name: Configure Git to use SSH format for GPG
-  community.general.git_config:
-    name: gpg.format
-    scope: global
-    value: "ssh"
+    - name: Configure Git Name
+      community.general.git_config:
+        name: user.name
+        scope: global
+        value: "{{ jumpbox_git_name }}"
 
-- name: Configure Git signing key
-  community.general.git_config:
-    name: user.signingkey
-    scope: global
-    value: "{{ jumpbox_git_signing_key }}"
+    - name: Configure Git commit signing (SSH)
+      when: jumpbox_git_signing_enabled | default(true) | bool
+      block:
+        - name: Configure Git to use SSH for commit signing
+          community.general.git_config:
+            name: commit.gpgsign
+            scope: global
+            value: "true"
+
+        - name: Configure Git to use SSH format for GPG
+          community.general.git_config:
+            name: gpg.format
+            scope: global
+            value: "ssh"
+
+        - name: Configure Git signing key
+          community.general.git_config:
+            name: user.signingkey
+            scope: global
+            value: "{{ jumpbox_git_signing_key }}"
+
+    - name: Disable Git commit signing (Termux and other signing-disabled hosts)
+      community.general.git_config:
+        name: commit.gpgsign
+        scope: global
+        value: "false"
+      when: not (jumpbox_git_signing_enabled | default(true) | bool)

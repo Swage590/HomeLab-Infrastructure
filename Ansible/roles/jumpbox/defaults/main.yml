@@ -1,9 +1,26 @@
 ---
 jumpbox_git_signing_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHNVigjWD/3m7VN4DxPG8nadvsq6eBb/NBNH0iomRVih"
 
+# SSH commit signing (gpg.format=ssh + user.signingkey). Disabled on Termux,
+# where unsigned commits are preferred; always true on Linux jumpboxes.
+jumpbox_git_signing_enabled: true
+
 # Optional version pins for Ubuntu/Debian installs (leave empty for latest stable)
 jumpbox_kubectl_minor_version: ""
 jumpbox_k9s_version: ""
 
 # Target user for kubeconfig installation (~/.kube/config)
 jumpbox_kubeconfig_user: "swage"
+
+# Termux native packages installed via pkg(1) (never apt/python-apt on Termux).
+jumpbox_termux_packages:
+  - git
+  - kubectl
+  - k9s
+  - gh
+  - jq
+  - tmux
+
+# HashiCorp Vault CLI version for Termux (empty = resolve latest stable from
+# the HashiCorp checkpoint API at run time).
+jumpbox_termux_vault_version: ""

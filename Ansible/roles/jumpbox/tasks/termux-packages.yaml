@@ -1,0 +1,35 @@
+---
+# Termux native package management via pkg(1). Never use ansible.builtin.apt
+# on Termux: there is no python-apt and $PREFIX is not root-owned.
+#
+# The dpkg-query probes run with check_mode: false so the missing-package list
+# is still computed during --check dry-runs; the pkg install task is a command
+# task, which Ansible skips in check mode, so dry-runs never mutate the phone.
+- name: Check Termux package installation status
+  ansible.builtin.command:
+    argv:
+      - "{{ termux_prefix }}/bin/dpkg-query"
+      - "-W"
+      - "-f=${Status}"
+      - "{{ item }}"
+  loop: "{{ jumpbox_termux_packages }}"
+  loop_control:
+    label: "{{ item }}"
+  register: termux_pkg_status
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Build missing Termux package list
+  ansible.builtin.set_fact:
+    _termux_missing_packages: >-
+      {{ termux_pkg_status.results
+         | rejectattr('stdout', 'search', 'install ok installed')
+         | map(attribute='item')
+         | list }}
+
+- name: Install missing Termux packages via pkg
+  ansible.builtin.command:
+    argv: "{{ [termux_prefix ~ '/bin/pkg', 'install', '-y'] + _termux_missing_packages }}"
+  when: _termux_missing_packages | length > 0
+  changed_when: true
