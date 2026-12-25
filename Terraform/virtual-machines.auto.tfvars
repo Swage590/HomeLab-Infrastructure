@@ -4,9 +4,9 @@ vms = {
   Shadow-Paladin   = { name = "Shadow-Paladin", node_name = "paladin", cpu = 2, memory = 8, mac = "02:00:00:0a:15:03", ip = "10.59.20.223" }
   Shadow-Barbarian = { name = "Shadow-Barbarian", node_name = "barbarian", cpu = 2, memory = 8, mac = "02:00:00:0a:15:04", ip = "10.59.20.224" }
   # Phase 3D: shrunk 8 -> 2 GB after MariaDB/PostgreSQL/nginx-lb migrated off
-  # (mariadb.swage / postgres.swage / k3s-lb.swage). tavern now runs
+  # (mariadb.swage / postgres.swage / k3s-lb.swage). op-connect now runs
   # 1Password Connect only; disk untouched.
-  Tavern           = { name = "Tavern", node_name = "warrior", cpu = 2, memory = 2, mac = "02:00:00:0a:15:06", ip = "10.59.20.7" }
+  op-connect       = { name = "op-connect", node_name = "warrior", cpu = 2, memory = 2, mac = "02:00:00:0a:15:06", ip = "10.59.20.7" }
   Vault-1          = { name = "Vault-1", node_name = "knight", cpu = 2, memory = 4, mac = "02:00:00:0a:15:08", ip = "10.59.20.231", ha = false }
   Vault-2          = { name = "Vault-2", node_name = "warrior", cpu = 2, memory = 4, mac = "02:00:00:0a:15:09", ip = "10.59.20.232", ha = false }
   Vault-3          = { name = "Vault-3", node_name = "paladin", cpu = 2, memory = 4, mac = "02:00:00:0a:15:0a", ip = "10.59.20.233", ha = false }

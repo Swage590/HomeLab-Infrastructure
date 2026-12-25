@@ -126,14 +126,14 @@ resource "unifi_dns_record" "vault_vip" {
   value       = "10.59.20.230"
 }
 
-# Internal DNS record for 1Password Connect running on tavern (outside k3s)
+# Internal DNS record for 1Password Connect running on op-connect (outside k3s)
 resource "unifi_dns_record" "onepassword_connect" {
   name        = "connect.${lower(var.domain)}"
   enabled     = true
   port        = 0
   record_type = "A"
   ttl         = 300
-  value       = var.vms["Tavern"].ip
+  value       = var.vms["op-connect"].ip
 }
 
 # Cloud-Init Snippet
@@ -238,9 +238,8 @@ resource "proxmox_virtual_environment_vm" "ubuntu_vm" {
       initialization[0].ip_config,
     ]
 
-    replace_triggered_by = [
-      proxmox_virtual_environment_file.user_data[each.key]
-    ]
+    # NOTE: no replace_triggered_by on the cloud-init snippet — editing a
+    # user-data snippet must never destroy/replace a running VM.
   }
 }
 
