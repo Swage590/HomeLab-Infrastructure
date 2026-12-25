@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Phase 2 closer: register + mount the 1Password Connect secrets engine at
-# onepassword/, configured against the Connect server on tavern.
+# onepassword/, configured against the Connect server on op-connect.
 #
 # Runs under your OIDC admin session (swage-admin policy) — NO root token
 # needed. Prereqs:

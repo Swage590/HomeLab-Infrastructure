@@ -29,9 +29,9 @@
     - role: pve_host
       tags: pve_host
 
-# Phase 3D: onepassword_connect added so tavern keeps docker (1Password
-# Connect stack) after leaving [general] (MariaDB/PostgreSQL/nginx-lb migrated
-# off; tavern shrunk to 2c/2G, 1Password Connect only).
+# Phase 3D: onepassword_connect added so op-connect (renamed from tavern) keeps
+# docker (1Password Connect stack) after leaving [general] (MariaDB/PostgreSQL/
+# nginx-lb migrated off; op-connect shrunk to 2c/2G, 1Password Connect only).
 - hosts: general, client-machines, onepassword_connect
   roles:
     - role: docker
@@ -105,15 +105,15 @@
 # Phase 2A: `prince` VM retired (Space Engineers backed up to CephFS,
 # smtp2webhook migrated to the `smtp` LXC in Phase 1A, descry retired).
 
-- hosts: tavern
+- hosts: onepassword_connect
   roles:
-    - role: data
+    - role: op-connect
       become: true
-      tags: data
+      tags: op-connect
 
 # Phase 3A–3D one-shot migration plays (nginx-lb-stop, postgres-stack-stop,
 # k3s-datastore-cutover, mariadb-stack-stop, tavern-cleanup) have all been
-# executed and removed; roles/data now manages 1Password Connect only.
+# executed and removed; roles/op-connect now manages 1Password Connect only.
 
 - hosts: jumpbox
   roles:
