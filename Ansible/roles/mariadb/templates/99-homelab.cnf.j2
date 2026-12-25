@@ -1,0 +1,7 @@
+# Managed by Ansible — roles/mariadb (mariadb.swage LXC)
+# Loaded after 50-server.cnf (lexical order), so these override the
+# Ubuntu defaults (bind-address = 127.0.0.1).
+[mysqld]
+bind-address = {{ mariadb_bind_address }}
+max_connections = {{ mariadb_max_connections }}
+innodb_buffer_pool_size = {{ mariadb_innodb_buffer_pool_size }}

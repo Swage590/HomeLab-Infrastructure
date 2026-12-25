@@ -29,7 +29,10 @@
     - role: pve_host
       tags: pve_host
 
-- hosts: general, client-machines
+# Phase 3D: onepassword_connect added so tavern keeps docker (1Password
+# Connect stack) after leaving [general] (MariaDB/PostgreSQL/nginx-lb migrated
+# off; tavern shrunk to 2c/2G, 1Password Connect only).
+- hosts: general, client-machines, onepassword_connect
   roles:
     - role: docker
       become: true
@@ -77,6 +80,45 @@
     - role: k3s-lb
       tags: k3s-lb
 
+# Phase 3C: k3s control-plane maintenance window + datastore cutover plays.
+# Sequence (see runbook): k3s-stop on all masters -> dump/restore onto
+# mariadb.swage -> k3s-datastore-cutover (rewrites the endpoint host) ->
+# k3s-start (knight first via --limit, then the rest) -> verify cluster.
+- hosts: master_node
+  become: true
+  tags: k3s-stop
+  tasks:
+    - name: Stop k3s on the control-plane master
+      ansible.builtin.systemd:
+        name: k3s
+        state: stopped
+
+- hosts: master_node
+  become: true
+  tags: k3s-start
+  tasks:
+    - name: Start k3s on the control-plane master
+      ansible.builtin.systemd:
+        name: k3s
+        state: started
+
+# Phase 3C: one-time datastore cutover. Rewrites the K3S_DATASTORE_ENDPOINT
+# host in /etc/systemd/system/k3s.service.env on every master from
+# data.swage:3306 to mariadb.swage:3306. Regex replace only — the password is
+# never touched or logged (no_log suppresses check-mode diff of the secret
+# line). Run ONLY with --tags k3s-datastore-cutover, AFTER the dump/restore
+# onto mariadb.swage succeeded.
+- hosts: master_node
+  become: true
+  tags: k3s-datastore-cutover
+  tasks:
+    - name: Point K3S_DATASTORE_ENDPOINT at mariadb.swage
+      ansible.builtin.replace:
+        path: /etc/systemd/system/k3s.service.env
+        regexp: 'tcp\(data\.swage:3306\)'
+        replace: 'tcp(mariadb.swage:3306)'
+      no_log: true
+
 # Host Specific Configurations
 
 # Phase 2A: `prince` VM retired (Space Engineers backed up to CephFS,
@@ -88,55 +130,63 @@
       become: true
       tags: data
 
-# Phase 3A blue/green cutover: the legacy nginx-lb Docker stack above is
-# superseded by the dedicated k3s-lb LXC (k3s-lb.swage:6443, roles/k3s-lb).
-# This play runs AFTER the data play so a full run leaves nginx-lb stopped.
-# Card 3D (Tavern shrink / data.swage retirement) removes the nginx-lb
-# declaration from roles/data entirely.
+# Phase 3A blue/green cutover (nginx-lb) and Phase 3B (PostgreSQL) stop plays
+# were one-shot and have been executed; the stacks are stopped and card 3D
+# removes their declarations from roles/data, so they are deleted here.
+
+# Phase 3C: after the MariaDB dump/restore + consumer cutover to mariadb.swage
+# (10.59.20.13) is verified, stop tavern's legacy MariaDB Docker Compose stack
+# (maria-db-host + maria-db-backup + Adminer). Run ONLY with --tags
+# mariadb-stack-stop and only after the restore succeeded — card 3D slimmed
+# roles/data to the 1Password Connect playbook, so nothing restarts it.
 - hosts: tavern
   become: true
-  tags: nginx-lb-stop
+  tags: mariadb-stack-stop
   tasks:
-    - name: Stop and remove the nginx-lb Docker Compose stack
+    - name: Stop and remove the MariaDB Docker Compose stack
       community.docker.docker_compose_v2:
-        project_src: /opt/nginx-lb/
+        project_src: /opt/MariaDB/
         state: absent
         remove_volumes: false
 
-    - name: Verify the nginx-lb container is gone
-      ansible.builtin.command: docker ps --filter name=nginx-lb -q
-      register: nginx_lb_ps
+    - name: Verify the MariaDB containers are gone
+      ansible.builtin.command: docker ps --filter name=maria -q
+      register: maria_db_ps
       changed_when: false
 
-    - name: Assert nginx-lb is no longer running
+    - name: Assert MariaDB containers are no longer running
       ansible.builtin.assert:
-        that: nginx_lb_ps.stdout | trim == ''
-        fail_msg: nginx-lb container still running after compose down
+        that: maria_db_ps.stdout | trim == ''
+        fail_msg: maria-db containers still running after compose down
 
-# Phase 3B: after the Authentik/Windmill cutover to postgres.swage (10.59.20.11)
-# is verified, stop tavern's legacy PostgreSQL Docker Compose stack
-# (postgres-db-host + db-backup). Run ONLY with --tags postgres-stack-stop and
-# only after the pg_dumpall restore + consumer cutover succeeded — the untagged
-# `data` play above still declares/starts this stack until card 3D removes it.
+# Phase 3D: one-time tavern cleanup AFTER the MariaDB stack is stopped and the
+# migration archive in /mnt/sharedrive/Backups/database/mariadb_migration_* is
+# verified: unmount/disable the CephFS share (tavern leaves the sharedrive role
+# — no longer in [general]) and remove the migrated app stack directories.
+# Run ONLY with --tags tavern-cleanup.
 - hosts: tavern
   become: true
-  tags: postgres-stack-stop
+  tags: tavern-cleanup
   tasks:
-    - name: Stop and remove the PostgreSQL Docker Compose stack
-      community.docker.docker_compose_v2:
-        project_src: /opt/PostgreSQL/
+    - name: Stop and disable the CephFS share mount
+      ansible.builtin.systemd:
+        name: mnt-sharedrive.mount
+        state: stopped
+        enabled: false
+
+    - name: Unmount /mnt/sharedrive
+      ansible.builtin.mount:
+        path: /mnt/sharedrive
+        state: unmounted
+
+    - name: Remove migrated app stack directories
+      ansible.builtin.file:
+        path: "{{ item }}"
         state: absent
-        remove_volumes: false
-
-    - name: Verify the PostgreSQL containers are gone
-      ansible.builtin.command: docker ps --filter name=postgres-db -q
-      register: postgres_db_ps
-      changed_when: false
-
-    - name: Assert PostgreSQL containers are no longer running
-      ansible.builtin.assert:
-        that: postgres_db_ps.stdout | trim == ''
-        fail_msg: postgres-db containers still running after compose down
+      loop:
+        - /opt/nginx-lb
+        - /opt/MariaDB
+        - /opt/PostgreSQL
 
 - hosts: jumpbox
   roles:
@@ -164,7 +214,7 @@
 
 # Phase 1A: smtp2webhook migrated from prince to the dedicated `smtp` LXC
 # (smtp.swage, 10.59.20.15). base/certificates/auto_reboot apply via the
-# `hosts: all` play; hermes-user via `ubuntu:!overflow`. This play deploys
+# `hosts: all` play; hermes-user via `ubuntu`. This play deploys
 # only the SMTP-to-Discord-webhook service itself.
 - hosts: smtp
   roles:
@@ -175,7 +225,7 @@
 # Phase 3B: native PostgreSQL 17 on postgres.swage (10.59.20.11) — replaces
 # tavern's PostgreSQL Docker Compose stack for Authentik & Windmill.
 # base/certificates/auto_reboot apply via the `hosts: all` / `managed_os`
-# plays; hermes-user via `ubuntu:!overflow`. This play installs and tunes the
+# plays; hermes-user via `ubuntu`. This play installs and tunes the
 # PG 17 cluster (PGDG), opens pg_hba for LAN + k3s CIDRs, and deploys the
 # daily pg_dumpall backup timer to /mnt/backups (CephFS mp0).
 - hosts: postgres
@@ -183,6 +233,20 @@
   roles:
     - role: postgres
       tags: postgres
+
+# Phase 3C: native MariaDB on mariadb.swage (10.59.20.13) — replaces tavern's
+# MariaDB Docker Compose stack (13.1.2) as the k3s control-plane datastore +
+# BookStack/PhotoPrism/Uptime Kuma backing DB. base/certificates/auto_reboot
+# apply via the `hosts: all` / `managed_os` plays; hermes-user via `ubuntu`.
+# This play installs/tunes the server (bind 0.0.0.0, 300 max connections,
+# 768M InnoDB buffer pool for the 2 GB LXC) and deploys the daily per-DB dump
+# timer to /mnt/backups (CephFS mp0). App DB users/grants are migrated from
+# tavern during the cutover run (passwords preserved), not created here.
+- hosts: mariadb
+  become: true
+  roles:
+    - role: mariadb
+      tags: mariadb
 
 - hosts: llama_worker
   roles:
@@ -197,10 +261,11 @@
       tags: vault
 
 # Phase 5B: dedicated hermes OS user — Vault SSH client cert principal=hermes.
-# Play patterns exclude the decommissioned `overflow` VM; Windows client PCs
+# The decommissioned `overflow` VM was removed from the inventory in Phase 3D,
+# so the old `!overflow` exclusion workaround is gone; Windows client PCs
 # (RTX-Greed / x1-carbon) are outside the `ubuntu` group and skipped.
 
-- hosts: ubuntu:!overflow
+- hosts: ubuntu
   roles:
     - role: hermes-user
       become: true

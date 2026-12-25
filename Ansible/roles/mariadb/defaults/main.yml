@@ -1,0 +1,28 @@
+---
+# Native MariaDB on the mariadb.swage LXC (10.59.20.13) — Phase 3C.
+# Replaces tavern's MariaDB Docker Compose stack (13.1.2) as the backing DB
+# for the k3s control-plane datastore + BookStack + PhotoPrism + Uptime Kuma.
+#
+# Version note: Ubuntu 26.04 ships MariaDB 11.8 LTS (vs tavern's 13.1.2 docker
+# image). App schemas are simple/legacy, but the cutover runbook requires a
+# scratch-DB test restore BEFORE the real restore (13.1 -> 11.8 downgrade);
+# fallback is the upstream MariaDB apt repo if the test restore fails.
+#
+# App DB users/grants are NOT created here — they are migrated from tavern
+# during cutover (preserving passwords); only the server itself is managed.
+
+mariadb_bind_address: "0.0.0.0"
+mariadb_max_connections: 300
+# 2 GB LXC — leave headroom for the OS + connection buffers.
+mariadb_innodb_buffer_pool_size: "768M"
+
+# Daily per-database gzipped dumps to the CephFS mp0 mount (root_squash=no).
+mariadb_backup_dir: "/mnt/backups/mariadb"
+mariadb_backup_retention_days: 14
+# App databases + the mysql system DB (archive only; restores are per-app-DB).
+mariadb_backup_databases:
+  - k3s
+  - photoprism
+  - uptime_kuma
+  - bookstack
+  - mysql
