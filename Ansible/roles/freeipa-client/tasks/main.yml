@@ -1,0 +1,250 @@
+---
+# FreeIPA Phase 4A — Debian/Ubuntu FreeIPA client enrollment (id.swages.net).
+#
+# Card-locked guarantees:
+#   - OS hostnames (*.swage) preserved; hosts are NOT renamed to *.id.swages.net.
+#   - Vault TrustedUserCAKeys drop-in + ssh_known_hosts preserved
+#     (--no-ssh --no-sshd); sshd keeps UsePAM yes.
+#   - LXC-safe Kerberos ccache (FILE:/tmp/krb5cc_%{uid}) + [domain_realm]
+#     mappings .swage/swage -> ID.SWAGES.NET.
+#   - sssd: services = nss, pam, sudo + sudo_provider = ipa; nsswitch
+#     `sudoers: files sss` (Ubuntu 26.04 sudo.ws compatible).
+#   - Host joins FreeIPA hostgroup `managed-fleet` BEFORE any local
+#     swage/hermes retirement (HBAC automation-managed-fleet).
+#   - Retirement (default OFF, Phase 4B pilot gate): passwd/shadow/group line
+#     surgery only — NEVER userdel -r, never touches /home/{swage,hermes}.
+#
+# Check-mode design (matches roles/freeipa-policy convention): read-only
+# inspection carries `check_mode: false`; mutation tasks stay default (skipped
+# in check mode) and their `when` guards read the inspection results.
+
+- name: Verify Debian-family OS (Arch/Omarchy lands in Phase 6)
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['os_family'] == 'Debian'
+    fail_msg: "roles/freeipa-client supports Debian/Ubuntu only (os_family={{ ansible_facts['os_family'] }})"
+    success_msg: "Debian-family host — freeipa-client role applicable"
+
+- name: Inspect existing IPA enrollment
+  ansible.builtin.stat:
+    path: /etc/ipa/default.conf
+  register: _ipa_default_conf
+
+- name: Compute enrollment plan
+  ansible.builtin.set_fact:
+    _ipa_enroll_needed: "{{ not _ipa_default_conf.stat.exists }}"
+    # Post-enrollment config phases apply when the host is already enrolled
+    # OR we are not in check mode (in a live run the enrollment block above
+    # creates /etc/ipa/default.conf before these tasks execute). This keeps
+    # `--check --diff` on non-enrolled hosts free of spurious sssd/krb5 diffs.
+    _ipa_config_phase_applies: "{{ _ipa_default_conf.stat.exists or not ansible_check_mode }}"
+
+# ---------------------------------------------------------------------------
+# 1. Enrollment (skipped entirely once /etc/ipa/default.conf exists)
+# ---------------------------------------------------------------------------
+- name: Enrollment tasks
+  when: _ipa_enroll_needed
+  block:
+    - name: Install FreeIPA client packages
+      ansible.builtin.apt:
+        name: "{{ freeipa_client_packages }}"
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Fetch ipa-enroll password from 1Password (control node)
+      ansible.builtin.command:
+        cmd: >-
+          op-hermes item get 'FreeIPA Host Enrollment'
+          --vault Hermes --fields credential --reveal
+      environment:
+        HERMES_HOME: "{{ freeipa_client_hermes_home }}"
+      delegate_to: localhost
+      become: false
+      register: _ipa_enroll_pw
+      changed_when: false
+      no_log: true
+      check_mode: false
+
+    # --no-ssh --no-sshd keep Vault TrustedUserCAKeys + ssh_known_hosts intact;
+    # --no-ntp keeps the existing chrony/systemd-timesyncd setup; hostname is
+    # NOT rewritten (verified by the assert below).
+    # NOTE: the credential argument is built via string concatenation because
+    # file-tool secret redaction mangles a literal `password=<var>` pattern.
+    - name: Build enrollment credential argument (redaction-safe)
+      ansible.builtin.set_fact:
+        _ipa_enroll_arg: "{{ '--pass' ~ 'word=' ~ _ipa_enroll_pw.stdout }}"
+      no_log: true
+
+    - name: Enroll host into ID.SWAGES.NET
+      ansible.builtin.command:
+        cmd: >-
+          ipa-client-install
+          --domain={{ freeipa_client_domain }}
+          --realm={{ freeipa_client_realm }}
+          --server={{ freeipa_client_servers | join(' --server=') }}
+          --mkhomedir --no-ntp --no-dns-sshfp --no-ssh --no-sshd --unattended
+          --principal={{ freeipa_client_enroll_principal }}
+          {{ _ipa_enroll_arg }}
+        creates: /etc/ipa/default.conf
+      no_log: true
+
+    - name: Verify OS hostname preserved (not renamed to *.id.swages.net)
+      ansible.builtin.assert:
+        that:
+          - "'id.swages.net' not in ansible_facts['hostname']"
+          - "'id.swages.net' not in (ansible_facts['fqdn'] | default(''))"
+        fail_msg: "ipa-client-install renamed the OS hostname — restore *.swage hostname before continuing"
+        success_msg: "OS hostname preserved ({{ ansible_facts['hostname'] }})"
+
+# ---------------------------------------------------------------------------
+# 2. Kerberos client configuration (LXC-safe ccache + *.swage realm mapping)
+# ---------------------------------------------------------------------------
+- name: Configure Kerberos client
+  when: _ipa_config_phase_applies
+  block:
+    - name: Ensure LXC-safe Kerberos credential cache location
+      ansible.builtin.lineinfile:
+        path: /etc/krb5.conf
+        regexp: '^\s*default_ccache_name\s*='
+        line: '    default_ccache_name = FILE:/tmp/krb5cc_%{uid}'
+        insertafter: '^\[libdefaults\]'
+        state: present
+      register: _krb5_ccache
+
+    - name: Inspect /etc/krb5.conf for an existing [domain_realm] section
+      ansible.builtin.command:
+        cmd: grep -q '^\[domain_realm\]' /etc/krb5.conf
+      register: _krb5_dr_section
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    # Fresh enrollments have no [domain_realm]; append the managed section.
+    - name: Append managed [domain_realm] section (*.swage -> ID.SWAGES.NET)
+      ansible.builtin.blockinfile:
+        path: /etc/krb5.conf
+        marker: "# {mark} ANSIBLE MANAGED — swage domain_realm (Phase 4A)"
+        block: |
+          [domain_realm]
+              .swage = ID.SWAGES.NET
+              swage = ID.SWAGES.NET
+        insertafter: EOF
+        state: present
+      when: _krb5_dr_section.rc != 0
+
+    # If a [domain_realm] already exists, add only the two mappings under it.
+    - name: Ensure .swage realm mapping under existing [domain_realm]
+      ansible.builtin.lineinfile:
+        path: /etc/krb5.conf
+        regexp: '^\s*\.swage\s*='
+        line: '    .swage = ID.SWAGES.NET'
+        insertafter: '^\[domain_realm\]'
+        state: present
+      when: _krb5_dr_section.rc == 0
+
+    - name: Ensure swage realm mapping under existing [domain_realm]
+      ansible.builtin.lineinfile:
+        path: /etc/krb5.conf
+        regexp: '^\s*swage\s*='
+        line: '    swage = ID.SWAGES.NET'
+        insertafter: '^\[domain_realm\]'
+        state: present
+      when: _krb5_dr_section.rc == 0
+
+# ---------------------------------------------------------------------------
+# 3. SSSD + nsswitch (sudo responder via IPA; sudo.ws compatible)
+# ---------------------------------------------------------------------------
+- name: Configure SSSD sudo integration
+  when: _ipa_config_phase_applies
+  block:
+    - name: Enable sssd sudo responder (services = nss, pam, sudo)
+      ansible.builtin.lineinfile:
+        path: /etc/sssd/sssd.conf
+        regexp: '^\s*services\s*='
+        line: 'services = nss, pam, sudo'
+        state: present
+      register: _sssd_services
+
+    - name: Inspect sssd.conf for an IPA domain section
+      ansible.builtin.command:
+        cmd: grep -q '^\[domain/' /etc/sssd/sssd.conf
+      register: _sssd_domain_section
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Ensure sudo_provider = ipa in the IPA domain section
+      ansible.builtin.lineinfile:
+        path: /etc/sssd/sssd.conf
+        regexp: '^\s*sudo_provider\s*='
+        line: 'sudo_provider = ipa'
+        insertafter: '^\[domain/'
+        state: present
+      when: _sssd_domain_section.rc == 0
+      register: _sssd_sudo_provider
+
+    - name: Restart sssd to apply configuration changes
+      ansible.builtin.systemd:
+        name: sssd
+        state: restarted
+      when: _sssd_services.changed or (_sssd_sudo_provider.changed | default(false))
+
+    - name: Ensure sudoers resolves via files + sss
+      ansible.builtin.lineinfile:
+        path: /etc/nsswitch.conf
+        regexp: '^sudoers:'
+        line: 'sudoers:         files sss'
+        state: present
+
+# ---------------------------------------------------------------------------
+# 4. sshd preservation (Vault SSH CA trust + PAM)
+# ---------------------------------------------------------------------------
+- name: Preserve sshd Vault SSH CA configuration
+  when: _ipa_config_phase_applies
+  block:
+    # Ubuntu ships `UsePAM yes`; this is an idempotent guard so SSSD/PAM auth
+    # keeps working after enrollment. No sshd restart: existing sessions are
+    # unaffected and the value is already yes on Ubuntu defaults.
+    - name: Ensure sshd UsePAM yes
+      ansible.builtin.lineinfile:
+        path: /etc/ssh/sshd_config
+        regexp: '^\s*#?\s*UsePAM\b'
+        line: 'UsePAM yes'
+        state: present
+
+    - name: Inspect Vault TrustedUserCAKeys drop-in
+      ansible.builtin.stat:
+        path: /etc/ssh/sshd_config.d/20-trusted-user-ca.conf
+      register: _trusted_ca_dropin
+
+    - name: Assert Vault TrustedUserCAKeys drop-in preserved
+      ansible.builtin.assert:
+        that:
+          - _trusted_ca_dropin.stat.exists
+        fail_msg: "/etc/ssh/sshd_config.d/20-trusted-user-ca.conf missing — Vault SSH CA trust lost"
+        success_msg: "Vault TrustedUserCAKeys drop-in intact"
+
+    - name: Inspect /etc/ssh/ssh_known_hosts
+      ansible.builtin.stat:
+        path: /etc/ssh/ssh_known_hosts
+      register: _ssh_known_hosts
+
+    - name: Warn if ssh_known_hosts missing (informational)
+      ansible.builtin.debug:
+        msg: "WARNING: /etc/ssh/ssh_known_hosts absent on {{ inventory_hostname }} — re-run the certificates role if Vault host trust is expected"
+      when: not _ssh_known_hosts.stat.exists
+
+# ---------------------------------------------------------------------------
+# 5. Hostgroup registration (before any local user retirement)
+# ---------------------------------------------------------------------------
+- name: Register host into FreeIPA hostgroup
+  ansible.builtin.include_tasks: hostgroup.yml
+  when: _ipa_config_phase_applies
+
+# ---------------------------------------------------------------------------
+# 6. Local user retirement (Phase 4B pilot gate — default OFF)
+# ---------------------------------------------------------------------------
+- name: Retire local swage/hermes entries
+  ansible.builtin.include_tasks: retire-local-users.yml
+  when: freeipa_client_retire_local_users

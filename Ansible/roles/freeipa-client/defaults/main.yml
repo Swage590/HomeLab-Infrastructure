@@ -1,0 +1,46 @@
+---
+# FreeIPA Phase 4A — roles/freeipa-client defaults
+# Debian/Ubuntu FreeIPA client enrollment for the id.swages.net realm
+# (Arch/Omarchy support lands in Phase 6). CRITICAL: existing OS hostnames
+# (*.swage) are preserved — hosts are NOT renamed to *.id.swages.net.
+
+freeipa_client_domain: id.swages.net
+freeipa_client_realm: ID.SWAGES.NET
+freeipa_client_servers:
+  - ipa-1.id.swages.net
+  - ipa-2.id.swages.net
+
+freeipa_client_packages:
+  - freeipa-client
+  - sssd
+  - sssd-tools
+  - libsss-sudo
+
+# Enrollment account (least-privilege Enrollment Administrator).
+# Password lives in 1Password `Hermes` vault, item `FreeIPA Host Enrollment`,
+# field `credential` (fetched on the control node via op-hermes, no_log).
+freeipa_client_enroll_principal: ipa-enroll
+freeipa_client_hermes_home: /home/swage/.hermes
+
+# Hostgroup every enrolled fleet host joins (HBAC automation-managed-fleet +
+# sudo automation-sudo-nopasswd key off this group). Created in Phase 3.
+freeipa_client_hostgroup: managed-fleet
+
+# --- Local user retirement (Phase 4B pilot gate) -----------------------------
+# Removing local swage/hermes entries is OFF by default; the Phase 4B smtp
+# pilot enables it per-host AFTER SSSD resolution + hostgroup membership verify.
+# NEVER userdel -r: only /etc/passwd, /etc/shadow, /etc/group line surgery.
+# /home/swage and /home/hermes are never touched or chowned by this role.
+freeipa_client_retire_local_users: false
+freeipa_client_legacy_users:
+  - swage
+  - hermes
+# Expected SSSD-resolved uid:gid for each legacy user (Phase 3 renumbering).
+freeipa_client_expected_uids:
+  swage: "1000:1000"
+  hermes: "1001:1001"
+
+# Admin kinit on IPA-1 for the hostgroup-add-member step (same credential
+# flow as roles/freeipa-policy: 1Password `FreeIPA Admin` on the control node).
+freeipa_client_admin_1p_item: "FreeIPA Admin"
+freeipa_client_admin_1p_vault: Hermes
