@@ -7,6 +7,13 @@
 - name: Set logon Splashscreen
   ansible.builtin.include_tasks: logon-splashscreen-playbook.yaml
 
+- name: Set GRUB2 & Plymouth Boot Splashscreen
+  ansible.builtin.include_tasks:
+    file: boot-splash-playbook.yaml
+    apply:
+      tags: [boot_splash]
+  tags: [boot_splash]
+
 - name: Configure Email
   ansible.builtin.include_tasks: mailx-playbook.yaml
 

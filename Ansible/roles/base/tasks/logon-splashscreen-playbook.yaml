@@ -1,8 +1,22 @@
-- name: Ensure timg is installed (Debian)
+---
+- name: Ensure timg is installed (Debian/Ubuntu)
   ansible.builtin.apt:
     name: timg
     state: present
   when: ansible_facts['os_family'] == "Debian"
+
+- name: Ensure timg is installed (Arch/Omarchy)
+  community.general.pacman:
+    name: timg
+    state: present
+  when: ansible_facts['os_family'] == "Archlinux"
+
+- name: Ensure timg is installed (Rocky/RHEL, best-effort if EPEL enabled)
+  ansible.builtin.dnf:
+    name: timg
+    state: present
+  when: ansible_facts['os_family'] == "RedHat"
+  failed_when: false
 
 - name: Copy the SPLASHTEXT script
   ansible.builtin.copy:
@@ -49,18 +63,41 @@
     modification_time: preserve
     access_time: preserve
 
-- name: Check if custom banner image exists on controller
+- name: Compute normalized host banner key (strips trailing numeric/hyphen HA suffix)
+  ansible.builtin.set_fact:
+    _banner_name: "{{ ansible_facts['hostname'] | regex_replace('[-0-9]+$', '') }}"
+
+- name: Check if active CephFS theme banner exists on controller
   ansible.builtin.stat:
-    path: "{{ role_path }}/files/custom-banners/{{ ansible_facts['hostname'] | regex_replace('[0-9]+$', '') }}.png"
+    path: "{{ theme_active_dir | default('/mnt/sharedrive/Lab/themes/active') }}/ssh-banners/{{ _banner_name }}.png"
   delegate_to: localhost
-  register: custom_banner_file
+  register: cephfs_banner_file
   become: false
 
-- name: Copy custom banner image
+- name: Check if legacy repo custom banner exists on controller
+  ansible.builtin.stat:
+    path: "{{ role_path }}/files/custom-banners/{{ _banner_name }}.png"
+  delegate_to: localhost
+  register: legacy_banner_file
+  become: false
+  when: not cephfs_banner_file.stat.exists
+
+- name: Copy custom banner image from active CephFS theme
   ansible.builtin.copy:
-    src: "files/custom-banners/{{ ansible_facts['hostname'] | regex_replace('[0-9]+$', '') }}.png"
+    src: "{{ cephfs_banner_file.stat.path }}"
     dest: /etc/profile.d/custom.png
     owner: root
     group: root
     mode: "0644"
-  when: custom_banner_file.stat.exists
+  when: cephfs_banner_file.stat.exists
+
+- name: Copy legacy custom banner image (fallback when theme banner not yet generated)
+  ansible.builtin.copy:
+    src: "{{ legacy_banner_file.stat.path }}"
+    dest: /etc/profile.d/custom.png
+    owner: root
+    group: root
+    mode: "0644"
+  when:
+    - not cephfs_banner_file.stat.exists
+    - legacy_banner_file.stat.exists | default(false)

@@ -1,0 +1,134 @@
+---
+# Deploy GRUB2 & Plymouth boot splashscreens from the active CephFS theme.
+# Safely skips LXC/Docker containers and is a no-op until boot artwork exists.
+
+- name: Configure GRUB2 & Plymouth boot branding on non-container hosts
+  when: ansible_facts['virtualization_type'] | default('') not in ['lxc', 'docker', 'container']
+  block:
+    - name: Check if active GRUB splash exists on controller
+      ansible.builtin.stat:
+        path: "{{ theme_active_dir | default('/mnt/sharedrive/Lab/themes/active') }}/boot/grub-splash.png"
+      delegate_to: localhost
+      register: _theme_grub_splash
+      become: false
+
+    - name: Check if /etc/default/grub exists on target (skips Limine workstations)
+      ansible.builtin.stat:
+        path: /etc/default/grub
+      register: _target_grub_default
+
+    - name: Deploy GRUB2 splash image
+      ansible.builtin.copy:
+        src: "{{ _theme_grub_splash.stat.path }}"
+        dest: /boot/grub/splash.png
+        owner: root
+        group: root
+        mode: "0644"
+      when:
+        - _theme_grub_splash.stat.exists
+        - _target_grub_default.stat.exists
+      notify: Rebuild GRUB config
+
+    - name: Point GRUB_BACKGROUND at /boot/grub/splash.png
+      ansible.builtin.lineinfile:
+        path: /etc/default/grub
+        regexp: '^#?GRUB_BACKGROUND='
+        line: 'GRUB_BACKGROUND="/boot/grub/splash.png"'
+      when:
+        - _theme_grub_splash.stat.exists
+        - _target_grub_default.stat.exists
+      notify: Rebuild GRUB config
+
+    - name: Check if active Plymouth assets exist on controller
+      ansible.builtin.stat:
+        path: "{{ theme_active_dir | default('/mnt/sharedrive/Lab/themes/active') }}/boot/{{ item }}"
+      loop:
+        - plymouth-emblem.png
+        - plymouth-spinner.png
+      delegate_to: localhost
+      register: _theme_plymouth_assets
+      become: false
+
+    - name: Check if Plymouth themes directory exists on target
+      ansible.builtin.stat:
+        path: /usr/share/plymouth/themes
+      register: _target_plymouth_dir
+
+    - name: Deploy custom Expedition Plymouth theme
+      when:
+        - _target_plymouth_dir.stat.exists
+        - _theme_grub_splash.stat.exists
+        - _theme_plymouth_assets.results | selectattr('stat.exists') | list | length == 2
+      block:
+        - name: Create expedition Plymouth theme directory
+          ansible.builtin.file:
+            path: /usr/share/plymouth/themes/expedition
+            state: directory
+            owner: root
+            group: root
+            mode: "0755"
+
+        - name: Copy Plymouth theme images
+          ansible.builtin.copy:
+            src: "{{ theme_active_dir | default('/mnt/sharedrive/Lab/themes/active') }}/boot/{{ item.src }}"
+            dest: "/usr/share/plymouth/themes/expedition/{{ item.dest }}"
+            owner: root
+            group: root
+            mode: "0644"
+          loop:
+            - { src: "grub-splash.png", dest: "background.png" }
+            - { src: "plymouth-emblem.png", dest: "emblem.png" }
+            - { src: "plymouth-spinner.png", dest: "spinner.png" }
+          notify: Rebuild Plymouth theme
+
+        - name: Write expedition.plymouth descriptor
+          ansible.builtin.copy:
+            dest: /usr/share/plymouth/themes/expedition/expedition.plymouth
+            owner: root
+            group: root
+            mode: "0644"
+            content: |
+              [Plymouth Theme]
+              Name=Expedition
+              Description=Homelab Expedition Theme Splash
+              ModuleName=script
+
+              [script]
+              ImageDir=/usr/share/plymouth/themes/expedition
+              ScriptFile=/usr/share/plymouth/themes/expedition/expedition.script
+          notify: Rebuild Plymouth theme
+
+        - name: Write expedition.script (static background + emblem + rotating rune spinner)
+          ansible.builtin.copy:
+            dest: /usr/share/plymouth/themes/expedition/expedition.script
+            owner: root
+            group: root
+            mode: "0644"
+            content: |
+              Window.SetBackgroundTopColor(0.086, 0.098, 0.114);
+              Window.SetBackgroundBottomColor(0.086, 0.098, 0.114);
+
+              bg_image = Image("background.png");
+              scaled_bg = bg_image.Scale(Window.GetWidth(), Window.GetHeight());
+              bg_sprite = Sprite(scaled_bg);
+              bg_sprite.SetZ(-100);
+
+              emblem_image = Image("emblem.png");
+              emblem_sprite = Sprite(emblem_image);
+              emblem_sprite.SetX(Window.GetWidth() / 2 - emblem_image.GetWidth() / 2);
+              emblem_sprite.SetY(Window.GetHeight() / 2 - emblem_image.GetHeight() / 2 - 40);
+              emblem_sprite.SetZ(10);
+
+              spinner_image = Image("spinner.png");
+              spinner_sprite = Sprite(spinner_image);
+              spinner_sprite.SetX(Window.GetWidth() / 2 - spinner_image.GetWidth() / 2);
+              spinner_sprite.SetY(Window.GetHeight() / 2 + emblem_image.GetHeight() / 2 + 10);
+              spinner_sprite.SetZ(20);
+
+              angle = 0;
+              fun refresh_callback() {
+                angle += 0.08;
+                spinner_sprite.SetImage(spinner_image.Rotate(angle));
+              }
+              Plymouth.SetRefreshFunction(refresh_callback);
+          notify: Rebuild Plymouth theme

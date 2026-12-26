@@ -5,15 +5,13 @@ case $- in
     *) return 0 2>/dev/null || exit 0 ;;
 esac
 
-figurine -f "smslant.flf" Welcome To
-
 if [ -f "/etc/profile.d/custom.png" ] && command -v timg >/dev/null 2>&1; then
+    figurine -f "smslant.flf" "Welcome To $(hostname -s)"
     timg "/etc/profile.d/custom.png"
 else
+    figurine -f "smslant.flf" Welcome To
     # Choose a random entry
     random_entry=$(shuf -n 1 /etc/profile.d/fontlist)
-
-    # Use the variable
     figurine -f "$random_entry.flf" "$(hostname -f)"
 fi
 

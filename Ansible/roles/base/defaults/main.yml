@@ -15,3 +15,6 @@ email_domain: swages.cloud
 
 base_user: swage
 ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHNVigjWD/3m7VN4DxPG8nadvsq6eBb/NBNH0iomRVih"
+
+# Active theme outputs built by ~/homelab-themes/build-and-sync.sh on CephFS
+theme_active_dir: "/mnt/sharedrive/Lab/themes/active"

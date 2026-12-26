@@ -1,0 +1,68 @@
+---
+# Rebrand Proxmox VE Web UI logos/favicon from the active CephFS theme and
+# install a dpkg Post-Invoke hook so pve-manager upgrades re-apply it cleanly.
+# Safe no-op until proxmox-logo.png / favicon.ico exist in theme_active_dir.
+
+- name: Check active CephFS Proxmox branding assets on controller
+  ansible.builtin.stat:
+    path: "{{ theme_active_dir | default('/mnt/sharedrive/Lab/themes/active') }}/brand/{{ item }}"
+  loop:
+    - proxmox-logo.png
+    - favicon.ico
+    - crest-emblem.png
+  delegate_to: localhost
+  register: _pve_brand_assets
+  become: false
+
+- name: Apply Proxmox VE Web UI branding when theme assets exist
+  when: _pve_brand_assets.results | selectattr('stat.exists') | list | length > 0
+  block:
+    - name: Ensure /usr/local/share/expedition-theme/pve exists
+      ansible.builtin.file:
+        path: /usr/local/share/expedition-theme/pve
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Copy available Proxmox branding assets to node
+      ansible.builtin.copy:
+        src: "{{ item.stat.path }}"
+        dest: "/usr/local/share/expedition-theme/pve/{{ item.item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop: "{{ _pve_brand_assets.results }}"
+      when: item.stat.exists
+      register: _pve_brand_copied
+
+    - name: Install Proxmox branding reapply helper script
+      ansible.builtin.copy:
+        dest: /usr/local/sbin/apply-expedition-pve-branding.sh
+        owner: root
+        group: root
+        mode: "0755"
+        content: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          SRC="/usr/local/share/expedition-theme/pve"
+          DST="/usr/share/pve-manager/images"
+          [[ -d "${DST}" ]] || exit 0
+          [[ -f "${SRC}/proxmox-logo.png" ]] && install -m 0644 "${SRC}/proxmox-logo.png" "${DST}/proxmox_logo.png"
+          [[ -f "${SRC}/favicon.ico" ]] && install -m 0644 "${SRC}/favicon.ico" "${DST}/favicon.ico"
+          [[ -f "${SRC}/crest-emblem.png" ]] && install -m 0644 "${SRC}/crest-emblem.png" "${DST}/logo-128.png"
+      register: _pve_brand_script
+
+    - name: Install dpkg Post-Invoke hook to preserve branding across pve-manager upgrades
+      ansible.builtin.copy:
+        dest: /etc/apt/apt.conf.d/99-expedition-pve-branding
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          DPkg::Post-Invoke { "if [ -x /usr/local/sbin/apply-expedition-pve-branding.sh ]; then /usr/local/sbin/apply-expedition-pve-branding.sh; fi"; };
+
+    - name: Apply Proxmox VE Web UI branding now
+      ansible.builtin.command: /usr/local/sbin/apply-expedition-pve-branding.sh
+      when: _pve_brand_copied.changed or _pve_brand_script.changed
+      changed_when: true

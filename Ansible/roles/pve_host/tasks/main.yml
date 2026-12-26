@@ -35,3 +35,18 @@
     apply:
       tags: [pve_splashscreen, splashscreen, pve_host]
   tags: [pve_splashscreen, splashscreen, pve_host]
+
+- name: Configure Proxmox VE Web UI branding
+  ansible.builtin.include_tasks:
+    file: branding.yml
+    apply:
+      tags: [pve_branding, pve_host]
+  tags: [pve_branding, pve_host]
+
+- name: Configure GRUB2 boot splashscreen (reusing base role task)
+  ansible.builtin.include_role:
+    name: base
+    tasks_from: boot-splash-playbook.yaml
+    apply:
+      tags: [pve_boot_splash, boot_splash, pve_host]
+  tags: [pve_boot_splash, boot_splash, pve_host]
