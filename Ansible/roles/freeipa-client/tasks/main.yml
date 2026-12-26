@@ -66,21 +66,33 @@
       no_log: true
       check_mode: false
 
+    # The enroll password contains shell metacharacters, so it must NEVER be
+    # interpolated into a shell command string as --password=<value> argv (the
+    # shell mangles it and the internal kinit fails with "Password incorrect").
+    # Instead: kinit the enroll principal via a stdin pipe (the value lands
+    # inside single quotes, where $ ` ! \ " are literal), as root so the TGT
+    # sits in root's credential cache, then run ipa-client-install WITHOUT
+    # --password so it reuses the cached ticket. Verified on k3s-lb 2026-12-26:
+    # stdin-pipe kinit succeeds where argv --password failed.
+    - name: Kinit enroll principal via stdin pipe (root ccache, no_log)
+      ansible.builtin.shell:
+        cmd: |
+          set -euo pipefail
+          printf '%s\n' '{{ _ipa_enroll_pw.stdout }}' | kinit '{{ freeipa_client_enroll_principal }}@{{ freeipa_client_realm }}'
+        executable: /bin/bash
+      become: true
+      no_log: true
+      changed_when: true
+
     # --no-ssh --no-sshd keep Vault TrustedUserCAKeys + ssh_known_hosts intact;
     # --no-ntp keeps the existing chrony/systemd-timesyncd setup; hostname is
     # NOT rewritten (verified by the assert below).
-    # NOTE: the credential argument is built via string concatenation because
-    # file-tool secret redaction mangles a literal `password=<var>` pattern.
-    - name: Build enrollment credential argument (redaction-safe)
-      ansible.builtin.set_fact:
-        _ipa_enroll_arg: "{{ '--pass' ~ 'word=' ~ _ipa_enroll_pw.stdout }}"
-      no_log: true
-
     - name: Enroll host into ID.SWAGES.NET
       # --hostname pins the IPA host record to the OS FQDN (smtp.swage).
       # ipa-client-install rejects non-FQDN hostnames ("invalid hostname: not
       # fully qualified"), and hostgroup.yml keys hostgroup-add-member off the
       # same FQDN so the host record and the HBAC/sudo hostgroup membership match.
+      # No --password: the task above cached a TGT for the enroll principal.
       ansible.builtin.command:
         cmd: >-
           ipa-client-install
@@ -90,7 +102,6 @@
           --hostname={{ ansible_facts['fqdn'] }}
           --mkhomedir --no-ntp --no-dns-sshfp --no-ssh --no-sshd --unattended
           --principal={{ freeipa_client_enroll_principal }}
-          {{ _ipa_enroll_arg }}
         creates: /etc/ipa/default.conf
       no_log: true
 
