@@ -4,7 +4,7 @@
 # via FreeIPA multi-master replication. Idempotent: every object is show-then-add.
 #
 # CLI reference (verified against ipa 4.13.4 on IPA-1, 2026-12-26):
-#   user-add LOGIN --uid=<uidNumber> --gidnumber=<gid> --noprivate --sshpubkey= --shell= --homedir= --first= --last=
+#   user-add LOGIN --sshpubkey= --shell= --homedir= --first= --last=   (UID/GID auto-assigned by DNA; UPG auto-created)
 #   group-add NAME --gid=<int> --desc=
 #   hostgroup-add NAME --desc=   /   hostgroup-add-member NAME --hosts=
 #   hbacrule-add NAME --hostcat=all --servicecat=all --desc=
@@ -19,17 +19,20 @@ ipa_domain: id.swages.net
 ipa_realm: ID.SWAGES.NET
 ipa_admin_user: admin
 
-# --- Users (pinned UID/GID; private groups pre-created below) -----------------
+# --- Users (auto-assigned UID/GID + UPG inside the LXC-safe ID range) ---------
+# Swage decision 2026-12-26 (Decisions #8/#10): users & groups are NOT pinned.
+# UIDs/GIDs are auto-assigned by DNA inside 10000-59999 (Proxmox LXC-safe), so
+# no supplementary group GID lands in 200000+ (which would break setgroups()
+# inside default unprivileged LXCs). user-add auto-creates each user's private
+# group (UPG); no separate private-group creation is needed.
 # swage: interactive admin — strong generated password stored in 1Password
 #        (Hermes vault, item "FreeIPA User: swage"; Swage approved 2026-12-26 —
 #        Hermes SA is read-only on 'Home Lab', may move to Home Lab later);
-#        password expiry extended.
+#        password expiry extended to the policy max.
 # hermes: automation/service account — NO password (Vault SSH cert + key only);
 #        account stays ENABLED so cert SSH + NOPASSWD sudo work.
 ipa_users:
   - login: swage
-    uid_number: 1000
-    gid_number: 1000
     first: Swage
     last: Admin
     shell: /bin/bash
@@ -39,19 +42,12 @@ ipa_users:
     password_1p_item: "FreeIPA User: swage"
     password_vault: "Hermes"
   - login: hermes
-    uid_number: 1001
-    gid_number: 1001
     first: Hermes
     last: Service
     shell: /bin/bash
     home: /home/hermes
     ssh_pubkey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIGW9L0S/GrsTdTSWoC5z2//WdU+80ndmZj1bG8yvPET hermes@Hermes.Swage"
     set_password: false
-
-# --- Private groups (pinned GIDs, created before the users) ------------------
-ipa_private_groups:
-  - { name: swage,  gid: 1000, desc: "Swage private group" }
-  - { name: hermes, gid: 1001, desc: "Hermes private group" }
 
 # --- Option A groups (EXACT 7) + memberships ---------------------------------
 ipa_groups:
@@ -61,7 +57,7 @@ ipa_groups:
   - { name: proxmox-admins,    desc: "Proxmox OIDC admins (proxmox-admins-authentik -> Administrator)", members: [swage] }
   - { name: k8s-admins,        desc: "k3s cluster-admin via Authentik OIDC", members: [swage] }
   - { name: homelab-users,     desc: "General web SSO / ForwardAuth apps", members: [swage] }
-  - { name: smb-users,         desc: "Storehouse /mnt/sharedrive SMB read-write", members: [swage] }
+  - { name: smb-users,         desc: "Storehouse /mnt/sharedrive SMB read-write (+ hermes for ipa-backup/obsidian archival)", members: [swage, hermes] }
 
 # --- Hostgroups --------------------------------------------------------------
 ipa_hostgroups:
