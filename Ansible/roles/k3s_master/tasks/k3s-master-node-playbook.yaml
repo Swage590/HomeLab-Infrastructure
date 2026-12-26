@@ -5,23 +5,21 @@
 
     - name: Install k3s if not installed
       ansible.builtin.shell: |
-        curl -sfL https://get.k3s.io | sh -s - server --token={{ k3s_token }}{% for san in k3s_master_tls_sans %} --tls-san {{ san }}{% endfor %}
+        curl -sfL https://get.k3s.io | sh -s - server --token={{ k3s_token }}{% for san in k3s_master_tls_sans %} --tls-san {{ san }}{% endfor %}{% for component in k3s_master_disable_components | default([]) %} --disable {{ component }}{% endfor %}
       environment:
         K3S_DATASTORE_ENDPOINT: "{{ k3s_datastore_endpoint }}"
       when: not k3s_binary.stat.exists
 
-    # Phase 3A blue/green k3s-lb cutover: the API serving certificate must
-    # carry the new LB SAN (k3s-lb.swage). CLI flags override config.yaml, so
-    # the full SAN list has to live in ExecStart; systemd cannot append to
-    # ExecStart, so a drop-in redefines it (empty ExecStart= clears the
-    # original). The node token is repeated here — the task uses no_log to
-    # keep it out of logs/diffs. data.swage stays in k3s_master_tls_sans
-    # (group_vars/k8s.yml) until Card 6 retires it.
+    # Manage k3s server ExecStart via systemd drop-in so all control-plane
+    # masters carry the full TLS SAN list (`k3s_master_tls_sans`) and disabled
+    # bundled components (`k3s_master_disable_components`, e.g. traefik and
+    # servicelb). CLI flags override config.yaml; systemd cannot append to
+    # ExecStart, so the drop-in clears and redefines it (the deploying task
+    # uses no_log because the node token is included).
     #
-    # NOTE: restarting k3s regenerates the API serving certificate with the
-    # new SANs. During the cutover this role MUST be applied ONE master at a
-    # time (`--limit Shadow-Knight`, then Warrior, then Paladin), waiting for
-    # `kubectl get nodes` all Ready between each — never all masters at once.
+    # NOTE: apply this role ONE master at a time (`--limit Shadow-Knight`, then
+    # Warrior, then Paladin), waiting for `kubectl get nodes` all Ready between
+    # each — never restart all control-plane masters at once.
     - name: Ensure k3s.service drop-in directory exists
       ansible.builtin.file:
         path: /etc/systemd/system/k3s.service.d
@@ -30,7 +28,7 @@
         group: root
         mode: "0755"
 
-    - name: Deploy k3s master ExecStart drop-in (migration TLS SANs)
+    - name: Deploy k3s master ExecStart drop-in (TLS SANs and disabled components)
       ansible.builtin.template:
         src: k3s-master-execstart-drop-in.conf.j2
         dest: /etc/systemd/system/k3s.service.d/10-tls-san-migration.conf
@@ -39,3 +37,12 @@
         mode: "0644"
       no_log: true
       notify: Reload systemd and restart k3s
+
+    - name: Remove legacy bundled Traefik manifests when traefik is disabled
+      ansible.builtin.file:
+        path: "/var/lib/rancher/k3s/server/manifests/{{ item }}"
+        state: absent
+      loop:
+        - traefik.yaml
+        - traefik-config.yaml
+      when: "'traefik' in (k3s_master_disable_components | default([]))"

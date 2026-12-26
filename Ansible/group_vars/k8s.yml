@@ -16,6 +16,12 @@ k3s_tls_san_extra:
 # value stays the single source of truth.
 k3s_master_tls_sans: "{{ [k3s_tls_san] + k3s_tls_san_extra }}"
 
+# Bundled k3s components disabled on control-plane servers because they are
+# managed via Flux (`default/traefik` and `metallb-system/metallb`).
+k3s_master_disable_components:
+  - traefik
+  - servicelb
+
 # K3S_URL host for agents (Shadow-Barbarian): the new dedicated LB.
 k3s_api_endpoint: k3s-lb.swage
 
