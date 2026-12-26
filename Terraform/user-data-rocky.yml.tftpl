@@ -1,0 +1,42 @@
+#cloud-config
+# FreeIPA Phase 1 — Rocky Linux 10 bootstrap for IPA-1/IPA-2 (id.swages.net realm).
+# Break-glass `localadmin` user + Swage/Hermes SSH keys. NO step-ca / Smallstep setup.
+hostname: ${fqdn}
+create_hostname_file: true
+fqdn: ${fqdn}
+prefer_fqdn_over_hostname: true
+
+# Break-glass local administrator (wheel + NOPASSWD sudo) for FreeIPA host bootstrap
+users:
+  - name: localadmin
+    gecos: FreeIPA break-glass local administrator
+    passwd: "${password_hash}"
+    lock_passwd: false
+    groups: [wheel]
+    shell: /bin/bash
+    ssh_authorized_keys:
+      - ${swage_ssh_key}
+      - ${hermes_ssh_key}
+
+package_update: true
+
+packages:
+  - qemu-guest-agent
+  - vim-enhanced
+  - curl
+  - jq
+  - chrony
+  - python3
+  - ca-certificates
+  - openssh-server
+
+write_files:
+  - path: /etc/sudoers.d/localadmin
+    permissions: '0440'
+    owner: root:root
+    content: |
+      localadmin ALL=(ALL) NOPASSWD:ALL
+
+runcmd:
+  - systemctl enable --now qemu-guest-agent
+  - systemctl enable --now chronyd
