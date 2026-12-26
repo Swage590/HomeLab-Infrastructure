@@ -199,6 +199,7 @@
       ansible.builtin.stat:
         path: "{{ staging_dir }}/{{ inventory_hostname | lower }}-host-cert.pub"
       delegate_to: localhost
+      become: false   # control-node stat only; play-level become would sudo on the control node (no NOPASSWD for the control user)
       register: staged_cert
 
     - name: Skip host (certificate already fresh or host unreachable)
