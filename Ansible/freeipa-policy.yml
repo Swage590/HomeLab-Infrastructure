@@ -1,0 +1,17 @@
+---
+# FreeIPA Phase 3 — standalone policy playbook.
+# Runs the freeipa-policy role against IPA-1 only (run_once inside the role);
+# changes replicate to IPA-2 via FreeIPA multi-master replication.
+#
+# Preferred invocation (through the wrapper, which targets main.yml):
+#   ANSIBLE_USER=localadmin homelab-ansible --limit freeipa --tags freeipa-policy
+# This standalone form is equivalent for direct ansible-playbook use:
+#   ANSIBLE_USER=localadmin ansible-playbook -i inventory.ini freeipa-policy.yml \
+#     --vault-password-file ./vault-password.sh
+- name: FreeIPA Phase 3 core identity & access policy
+  hosts: IPA-1
+  become: true
+  gather_facts: false
+  roles:
+    - role: freeipa-policy
+      tags: freeipa-policy
