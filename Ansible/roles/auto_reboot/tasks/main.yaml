@@ -42,3 +42,52 @@
         state: started
         enabled: true
 
+# FreeIPA Phase 2A: RedHat family (Rocky 10 IPA-1/IPA-2) — dnf-utils
+# `needs-restarting -r` replaces needrestart. Same check-reboot.sh/service/timer
+# layout; the reboot window is staggered per-host via `auto_reboot_time`
+# (04:00 IPA-1 / 04:20 IPA-2) so both identity servers never reboot together.
+- name: Configure unattended auto-reboot checks (RedHat)
+  when: ansible_facts['os_family'] == "RedHat"
+  block:
+    - name: Ensure dnf-utils is installed (provides needs-restarting)
+      ansible.builtin.dnf:
+        name: dnf-utils
+        state: present
+
+    - name: Deploy the check-reboot bash script (RedHat)
+      ansible.builtin.template:
+        src: check-reboot-redhat.sh.j2
+        dest: /usr/local/bin/check-reboot.sh
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Deploy the check-reboot systemd service
+      ansible.builtin.template:
+        src: check-reboot.service.j2
+        dest: /etc/systemd/system/check-reboot.service
+        owner: root
+        group: root
+        mode: '0644'
+      notify: Reload systemd daemon
+
+    - name: Deploy the check-reboot systemd timer
+      ansible.builtin.template:
+        src: check-reboot.timer.j2
+        dest: /etc/systemd/system/check-reboot.timer
+        owner: root
+        group: root
+        mode: '0644'
+      notify: Reload systemd daemon
+
+    - name: Flush handlers before enabling check-reboot timer
+      ansible.builtin.meta: flush_handlers
+
+    # Check-mode guard: the unit files are only templated (not written) during
+    # a dry run, so systemd cannot find the timer until the live apply.
+    - name: Enable and start the check-reboot timer
+      ansible.builtin.systemd:
+        name: check-reboot.timer
+        state: started
+        enabled: true
+      when: not ansible_check_mode

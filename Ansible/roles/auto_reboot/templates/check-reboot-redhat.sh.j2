@@ -1,0 +1,27 @@
+#!/bin/bash
+
+# FreeIPA Phase 2A: RedHat family (Rocky 10) reboot check via dnf-utils.
+# `needs-restarting -r` exit codes: 0 = no reboot required, 1 = reboot
+# required, anything else = tooling error (never reboot on an error).
+
+if ! command -v needs-restarting &> /dev/null; then
+    echo "Error: 'needs-restarting' (dnf-utils) is not installed."
+    exit 1
+fi
+
+needs-restarting -r
+RC=$?
+
+case $RC in
+    0)
+        echo "$(date): No services require a restart. System is up to date."
+        ;;
+    1)
+        echo "$(date): Services need restarting. Rebooting system..."
+        /sbin/reboot
+        ;;
+    *)
+        echo "$(date): needs-restarting failed with exit code $RC; not rebooting."
+        exit $RC
+        ;;
+esac

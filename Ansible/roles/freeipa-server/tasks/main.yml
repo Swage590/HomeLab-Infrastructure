@@ -1,0 +1,171 @@
+---
+# ============================================================================
+# FreeIPA Phase 2A — roles/freeipa-server (prerequisite prep only)
+# ============================================================================
+# Prepares IPA-1/IPA-2 (Rocky 10) for the id.swages.net HA FreeIPA cluster:
+#   * 4 GB swapfile (Dogtag/389-ds OOM guard on 4 GB RAM VMs)
+#   * chronyd + firewalld (FreeIPA service ports)
+#   * EL10 AppStream ipa-server + ipa-server-dns packages
+#   * nightly ipa-backup timer shipping to storehouse CephFS
+# Cluster bootstrap (ipa-server-install / ipa-replica-install) is Phase 2B.
+# CA trust / SSH CA wiring comes from roles/certificates (hosts: all play).
+
+# --- Packages -----------------------------------------------------------------
+- name: Install FreeIPA server packages and prerequisites (EL10 AppStream)
+  ansible.builtin.dnf:
+    name:
+      - ipa-server
+      - ipa-server-dns
+      - chrony
+      - firewalld
+      - rsync
+    state: present
+
+# --- Swap ---------------------------------------------------------------------
+- name: Check for existing swapfile
+  ansible.builtin.stat:
+    path: "{{ freeipa_swapfile_path }}"
+  register: _swapfile_stat
+
+- name: Create swapfile
+  when: not _swapfile_stat.stat.exists
+  block:
+    # dd (not fallocate): fallocated extents on XFS are unusable by swapon.
+    - name: Allocate swapfile
+      ansible.builtin.command:
+        cmd: "dd if=/dev/zero of={{ freeipa_swapfile_path }} bs=1M count={{ freeipa_swapfile_size_mb }}"
+        creates: "{{ freeipa_swapfile_path }}"
+
+    - name: Set swapfile permissions (root-only)
+      ansible.builtin.file:
+        path: "{{ freeipa_swapfile_path }}"
+        owner: root
+        group: root
+        mode: "0600"
+      # Check-mode guard: dd above is skipped during a dry run, so the file
+      # does not exist yet for the file module.
+      when: not ansible_check_mode
+
+    - name: Format swapfile
+      ansible.builtin.command:
+        cmd: "mkswap {{ freeipa_swapfile_path }}"
+
+- name: Ensure swapfile fstab entry
+  ansible.builtin.lineinfile:
+    path: /etc/fstab
+    regexp: '^{{ freeipa_swapfile_path | regex_escape }}\s+\S+\s+swap\s'
+    line: "{{ freeipa_swapfile_path }} none swap sw 0 0"
+    state: present
+
+- name: Read active swap devices
+  ansible.builtin.command:
+    cmd: swapon --show --noheadings --output=NAME
+  register: _swapon_active
+  changed_when: false
+  check_mode: false
+  failed_when: false
+
+- name: Activate swapfile
+  ansible.builtin.command:
+    cmd: "swapon {{ freeipa_swapfile_path }}"
+  when: freeipa_swapfile_path not in (_swapon_active.stdout_lines | default([]))
+
+# --- chronyd -------------------------------------------------------------------
+- name: Ensure chronyd is enabled and running
+  ansible.builtin.systemd:
+    name: chronyd
+    state: started
+    enabled: true
+
+# --- firewalld ------------------------------------------------------------------
+# Check-mode guards: firewalld is not preinstalled on the Rocky 10 cloud image,
+# so the unit/dbus do not exist during a dry run (dnf above is skipped there).
+- name: Ensure firewalld is enabled and running
+  ansible.builtin.systemd:
+    name: firewalld
+    state: started
+    enabled: true
+  when: not ansible_check_mode
+
+- name: Open FreeIPA service ports in firewalld
+  ansible.posix.firewalld:
+    service: "{{ item }}"
+    state: enabled
+    permanent: true
+    immediate: true
+  loop: "{{ freeipa_firewall_services }}"
+  when: not ansible_check_mode
+
+# --- Nightly ipa-backup shipping -------------------------------------------------
+- name: Ensure backup SSH key directory exists
+  ansible.builtin.file:
+    path: "{{ freeipa_backup_ssh_key | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Check for backup transport key
+  ansible.builtin.stat:
+    path: "{{ freeipa_backup_ssh_key }}"
+  register: _backup_key_stat
+
+- name: Generate backup transport keypair
+  # Phase 2B follow-up: authorize the printed pubkey for hermes@storehouse so
+  # the timer can rsync to /mnt/sharedrive/Backups/freeipa during the live
+  # backup test.
+  ansible.builtin.command:
+    cmd: "ssh-keygen -t ed25519 -N '' -C ipa-backup@{{ inventory_hostname }} -f {{ freeipa_backup_ssh_key }}"
+    creates: "{{ freeipa_backup_ssh_key }}"
+  when: not _backup_key_stat.stat.exists
+
+- name: Read backup transport public key
+  ansible.builtin.slurp:
+    src: "{{ freeipa_backup_ssh_key }}.pub"
+  register: _backup_pubkey
+  check_mode: false
+  # Check-mode guard: ssh-keygen above is skipped during a dry run.
+  when: not ansible_check_mode or _backup_key_stat.stat.exists
+
+- name: Show backup transport public key (authorize on storehouse in Phase 2B)
+  ansible.builtin.debug:
+    msg: "{{ (_backup_pubkey.content | b64decode) | trim }}"
+  when: not ansible_check_mode or _backup_key_stat.stat.exists
+
+- name: Deploy the ipa-backup shipping script
+  ansible.builtin.template:
+    src: ipa-backup-ship.sh.j2
+    dest: /usr/local/sbin/ipa-backup-ship.sh
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Deploy the ipa-backup systemd service
+  ansible.builtin.template:
+    src: ipa-backup.service.j2
+    dest: /etc/systemd/system/ipa-backup.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd daemon
+
+- name: Deploy the ipa-backup systemd timer
+  ansible.builtin.template:
+    src: ipa-backup.timer.j2
+    dest: /etc/systemd/system/ipa-backup.timer
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd daemon
+
+- name: Flush handlers before enabling ipa-backup timer
+  ansible.builtin.meta: flush_handlers
+
+# Check-mode guard: the unit files are only templated (not written) during a
+# dry run, so systemd cannot find the timer until the live apply.
+- name: Enable and start the ipa-backup timer
+  ansible.builtin.systemd:
+    name: ipa-backup.timer
+    state: started
+    enabled: true
+  when: not ansible_check_mode
