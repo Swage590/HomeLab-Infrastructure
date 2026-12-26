@@ -21,7 +21,9 @@ ipa_admin_user: admin
 
 # --- Users (pinned UID/GID; private groups pre-created below) -----------------
 # swage: interactive admin — strong generated password stored in 1Password
-#        (Home Lab vault, item "FreeIPA User: swage"); password expiry extended.
+#        (Hermes vault, item "FreeIPA User: swage"; Swage approved 2026-12-26 —
+#        Hermes SA is read-only on 'Home Lab', may move to Home Lab later);
+#        password expiry extended.
 # hermes: automation/service account — NO password (Vault SSH cert + key only);
 #        account stays ENABLED so cert SSH + NOPASSWD sudo work.
 ipa_users:
@@ -35,7 +37,7 @@ ipa_users:
     ssh_pubkey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHNVigjWD/3m7VN4DxPG8nadvsq6eBb/NBNH0iomRVih"
     set_password: true
     password_1p_item: "FreeIPA User: swage"
-    password_vault: "Home Lab"
+    password_vault: "Hermes"
   - login: hermes
     uid_number: 1001
     gid_number: 1001
