@@ -9,7 +9,7 @@
 #   - /home/swage and /home/hermes are NEVER touched, chowned, or deleted.
 #   - No active user processes may exist for the legacy users (Hermes must
 #     stop hermes-gateway before enrolling Hermes in Phase 4E).
-#   - SSSD must resolve swage (1000:1000) and hermes (1001:1001) with a
+#   - SSSD must resolve swage (10000:10000) and hermes (10001:10001) with a
 #     forced `-s sssd` lookup BEFORE the local entries are removed, and the
 #     host must already be in the `managed-fleet` hostgroup (hostgroup.yml
 #     runs earlier in the role) so HBAC automation-managed-fleet + the
@@ -58,21 +58,29 @@
     fail_msg: "sudo -l -U hermes did not resolve the IPA automation rule — keep local sudoers drop-in and investigate"
     success_msg: "hermes sudo policy resolves via IPA"
 
-- name: Inspect running processes of legacy users
-  ansible.builtin.command:
-    cmd: ps -u {{ item }} -o pid=
+# Inspect running processes of legacy users. The Ansible SSH session itself
+# runs as the connecting user (hermes), so transient session processes
+# (sshd/sshd-session, shells, sudo, ps, the user systemd manager and its
+# sd-pam helper) are excluded; any OTHER process (e.g. hermes-gateway) still
+# fails the assert below and must be stopped first.
+- name: Inspect running processes of legacy users (excluding transient session procs)
+  ansible.builtin.shell:
+    cmd: >-
+      ps -u {{ item }} -o pid=,comm=
+      | grep -vE '^[[:space:]]*[0-9]+[[:space:]]+(sshd|sshd-session|bash|sh|sudo|ps|systemd|\(sd-pam\))[[:space:]]*$'
+      || true
   loop: "{{ freeipa_client_legacy_users }}"
   register: _legacy_procs
   changed_when: false
   failed_when: false
   check_mode: false
 
-- name: Assert no active processes block retirement (stop services first)
+- name: Assert no active user processes remain for legacy users
   ansible.builtin.assert:
     that:
       - item.stdout_lines | length == 0
     fail_msg: "Processes still running as {{ item.item }} (stop the service, e.g. hermes-gateway, before retiring)"
-    success_msg: "No active processes for {{ item.item }}"
+    success_msg: "No active user processes for {{ item.item }}"
   loop: "{{ _legacy_procs.results }}"
   loop_control:
     label: "{{ item.item }}"

@@ -35,10 +35,12 @@ freeipa_client_retire_local_users: false
 freeipa_client_legacy_users:
   - swage
   - hermes
-# Expected SSSD-resolved uid:gid for each legacy user (Phase 3 renumbering).
+# Expected SSSD-resolved uid:gid for each legacy user. Phase 3 renumbering moved
+# all FreeIPA identities into the 10000-59999 idrange (swage=10000, hermes=10001);
+# the old local 1000/1001 pins are obsolete and would fail the retirement assert.
 freeipa_client_expected_uids:
-  swage: "1000:1000"
-  hermes: "1001:1001"
+  swage: "10000:10000"
+  hermes: "10001:10001"
 
 # Admin kinit on IPA-1 for the hostgroup-add-member step (same credential
 # flow as roles/freeipa-policy: 1Password `FreeIPA Admin` on the control node).

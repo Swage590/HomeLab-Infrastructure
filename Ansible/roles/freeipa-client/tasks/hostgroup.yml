@@ -50,12 +50,12 @@
 
 - name: Add host to managed-fleet hostgroup
   ansible.builtin.command:
-    cmd: ipa hostgroup-add-member {{ freeipa_client_hostgroup }} --hosts={{ ansible_facts['hostname'] }}
+    cmd: ipa hostgroup-add-member {{ freeipa_client_hostgroup }} --hosts={{ ansible_facts['fqdn'] }}
   delegate_to: ipa-1
   become: true
   when:
     - _hg_show.rc == 0
-    - ansible_facts['hostname'] not in _hg_show.stdout
+    - ansible_facts['fqdn'] not in _hg_show.stdout
   register: _hg_add
   changed_when: "'Added member' in _hg_add.stdout"
   failed_when: false

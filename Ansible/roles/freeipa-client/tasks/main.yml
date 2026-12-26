@@ -56,7 +56,7 @@
       ansible.builtin.command:
         cmd: >-
           op-hermes item get 'FreeIPA Host Enrollment'
-          --vault Hermes --fields credential --reveal
+          --vault Hermes --fields password --reveal
       environment:
         HERMES_HOME: "{{ freeipa_client_hermes_home }}"
       delegate_to: localhost
@@ -77,12 +77,17 @@
       no_log: true
 
     - name: Enroll host into ID.SWAGES.NET
+      # --hostname pins the IPA host record to the OS FQDN (smtp.swage).
+      # ipa-client-install rejects non-FQDN hostnames ("invalid hostname: not
+      # fully qualified"), and hostgroup.yml keys hostgroup-add-member off the
+      # same FQDN so the host record and the HBAC/sudo hostgroup membership match.
       ansible.builtin.command:
         cmd: >-
           ipa-client-install
           --domain={{ freeipa_client_domain }}
           --realm={{ freeipa_client_realm }}
           --server={{ freeipa_client_servers | join(' --server=') }}
+          --hostname={{ ansible_facts['fqdn'] }}
           --mkhomedir --no-ntp --no-dns-sshfp --no-ssh --no-sshd --unattended
           --principal={{ freeipa_client_enroll_principal }}
           {{ _ipa_enroll_arg }}
@@ -243,8 +248,12 @@
   when: _ipa_config_phase_applies
 
 # ---------------------------------------------------------------------------
-# 6. Local user retirement (Phase 4B pilot gate — default OFF)
-# ---------------------------------------------------------------------------
+# 6. Local user retirement (Phase 4B pilot gate — default OFF).
+#    In check mode only run when the host is ALREADY enrolled — enrollment
+#    itself is skipped in check mode, so the "enroll first" assert inside
+#    retire-local-users.yml would otherwise fail the required --check --diff
+#    gate on a fresh host. Live runs always enroll first, so retirement
+#    proceeds unconditionally.
 - name: Retire local swage/hermes entries
   ansible.builtin.include_tasks: retire-local-users.yml
-  when: freeipa_client_retire_local_users
+  when: freeipa_client_retire_local_users and (not ansible_check_mode or _ipa_default_conf.stat.exists)
