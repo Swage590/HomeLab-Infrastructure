@@ -41,9 +41,9 @@ variable "rocky_cloud_image_url" {
 }
 
 variable "rocky_cloud_image_file_name" {
-  description = "The file name for the downloaded Rocky cloud image in the datastore"
+  description = "The file name for the downloaded Rocky cloud image in the datastore. Must end in .iso or .img: PVE's download-url API rejects other extensions for content_type=iso (ISO_EXT_RE_0 = /\\.(?:iso|img)/i). The file content stays qcow2 — PVE imports it as a VM disk regardless of extension, same as the Ubuntu .img cloud image."
   type        = string
-  default     = "Rocky-10-GenericCloud-Base.latest.x86_64.qcow2"
+  default     = "Rocky-10-GenericCloud-Base.latest.x86_64.img"
 }
 
 variable "domain" {
