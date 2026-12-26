@@ -138,6 +138,29 @@
         mode: "0644"
       notify: update-ca-trust
 
+# FreeIPA Phase 2A: RedHat family (Rocky 10 IPA-1/IPA-2) — pki ca-trust
+# anchors; the shared `update-ca-trust` handler runs `update-ca-trust extract`.
+- name: Trust anchors (RedHat)
+  when: ansible_facts['os_family'] == "RedHat"
+  block:
+    - name: Install Swage root CA cert (RedHat anchor)
+      ansible.builtin.copy:
+        content: "{{ _vault_pki_root.content | trim }}\n"
+        dest: /etc/pki/ca-trust/source/anchors/swage-root-ca.crt
+        owner: root
+        group: root
+        mode: "0644"
+      notify: update-ca-trust
+
+    - name: Install Swage intermediate CA cert (RedHat anchor)
+      ansible.builtin.copy:
+        content: "{{ _vault_pki_int.content | trim }}\n"
+        dest: /etc/pki/ca-trust/source/anchors/swage-intermediate-ca.crt
+        owner: root
+        group: root
+        mode: "0644"
+      notify: update-ca-trust
+
 # --- Termux (Android, unrooted single-user) ---------------------------------
 # Termux runs as a single unrooted Android user (u0_a474): never pass
 # owner/group on file tasks, and keep everything under $PREFIX / $HOME.
@@ -258,7 +281,7 @@
 
 # --- TrustedUserCAKeys (short-lived user certs from the client CA) ----------
 - name: Configure TrustedUserCAKeys
-  when: ansible_facts['os_family'] in ["Debian", "Archlinux"]
+  when: ansible_facts['os_family'] in ["Debian", "Archlinux", "RedHat"]
   block:
     - name: Install SSH client CA public key
       ansible.builtin.copy:
@@ -287,7 +310,7 @@
 
 # --- System-wide SSH Host CA trust (/etc/ssh/ssh_known_hosts) ---------------
 - name: Configure system-wide Vault SSH Host CA trust
-  when: ansible_facts['os_family'] in ["Debian", "Archlinux"]
+  when: ansible_facts['os_family'] in ["Debian", "Archlinux", "RedHat"]
   block:
     - name: Remove legacy step-CA @cert-authority line from /etc/ssh/ssh_known_hosts
       ansible.builtin.lineinfile:
@@ -316,7 +339,7 @@
 
 # --- step-ca cleanup (provisioner model retired) ----------------------------
 - name: Remove step-ca provisioner artifacts
-  when: ansible_facts['os_family'] in ["Debian", "Archlinux"]
+  when: ansible_facts['os_family'] in ["Debian", "Archlinux", "RedHat"]
   block:
     - name: Remove provisioner password file
       ansible.builtin.file:

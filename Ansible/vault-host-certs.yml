@@ -14,6 +14,7 @@
 # Usage:
 #   ansible-playbook vault-host-certs.yml                 # default group: ubuntu
 #   ansible-playbook vault-host-certs.yml -e target_group=vault
+#   ansible-playbook vault-host-certs.yml -e target_group=freeipa -e control_ssh_user=localadmin
 #
 # Requires: authenticated `vault` CLI on the control node (VAULT_TOKEN env or
 # ambient login), ssh access to targets as control_ssh_user.
@@ -33,6 +34,18 @@
     host_cert_ttl: "8760h"          # 1 year
     renew_before_days: 30
     staging_dir: /tmp/vault-host-certs-staging
+    # FreeIPA Phase 2A: hosts whose DNS name does not resolve from the control
+    # node yet (the Rocky IPA VMs are reachable by IP until Phase 2B BIND
+    # serves id.swages.net via the UCG Max forward zone).
+    host_addresses:
+      ipa-1: "10.59.20.241"
+      ipa-2: "10.59.20.242"
+    # Extra cert principals per host (lowercased inventory name) on top of
+    # <short> and <short>.<dns_suffix>. FreeIPA hosts need their FQDN and the
+    # internal *.swage alias covered.
+    host_extra_principals:
+      ipa-1: ["ipa-1.id.swages.net", "ipa-1.swage"]
+      ipa-2: ["ipa-2.id.swages.net", "ipa-2.swage"]
 
   tasks:
     - name: Resolve target host list
@@ -84,8 +97,9 @@
     - name: Probe current host certificate state
       ansible.builtin.shell: |
         set -uo pipefail
+        TARGET="{{ host_addresses.get(item | lower, item | lower + '.' + dns_suffix) }}"
         OUT=$(ssh -o BatchMode=yes -o ConnectTimeout=8 \
-              {{ control_ssh_user }}@{{ item | lower }}.{{ dns_suffix }} \
+              {{ control_ssh_user }}@${TARGET} \
               'echo __OK__; cat {{ ca_marker_path }} 2>/dev/null || echo __NOMARK__; ssh-keygen -L -f {{ ssh_host_key_path }}-cert.pub 2>/dev/null || echo __NOCERT__' 2>/dev/null)
         case "$OUT" in
           *__OK__*) ;;
@@ -134,13 +148,19 @@
         export VAULT_ADDR="{{ vault_addr }}"
         export VAULT_CACERT="{{ vault_cacert }}"
         SHORT="{{ item | lower }}"
+        TARGET="{{ host_addresses.get(SHORT, SHORT + '.' + dns_suffix) }}"
         PUB="{{ staging_dir }}/${SHORT}-host-ecdsa.pub"
         CERT="{{ staging_dir }}/${SHORT}-host-cert.pub"
-        ssh -o BatchMode=yes {{ control_ssh_user }}@${SHORT}.{{ dns_suffix }} \
+        ssh -o BatchMode=yes {{ control_ssh_user }}@${TARGET} \
           'cat {{ ssh_host_key_path }}.pub' > "$PUB"
+        EXTRA_PRINCIPALS="{{ host_extra_principals.get(SHORT, []) | join(',') }}"
+        PRINCIPALS="${SHORT},{{ SHORT }}.{{ dns_suffix }}"
+        if [ -n "$EXTRA_PRINCIPALS" ]; then
+          PRINCIPALS="${PRINCIPALS},${EXTRA_PRINCIPALS}"
+        fi
         vault write -format=json ssh-host-signer/sign/host \
           "public_key=@$PUB" \
-          "valid_principals=${SHORT},${SHORT}.{{ dns_suffix }}" \
+          "valid_principals=${PRINCIPALS}" \
           cert_type=host ttl={{ host_cert_ttl }} \
           | jq -r .data.signed_key > "$CERT"
         test -s "$CERT"
@@ -251,7 +271,8 @@
     # NOTE: single-task handler — this ansible build does not resolve
     # block-style handlers ("requested handler ... was not found").
     - name: Validate and reload sshd
-      ansible.builtin.shell: sshd -t && systemctl reload ssh
+      # RedHat family (Rocky IPA VMs) uses sshd.service; Debian/Ubuntu ssh.service.
+      ansible.builtin.shell: sshd -t && { systemctl reload sshd 2>/dev/null || systemctl reload ssh; }
       args:
         executable: /bin/bash
       changed_when: true

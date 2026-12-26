@@ -9,7 +9,7 @@
 
 - name: reload sshd
   ansible.builtin.service:
-    name: "{{ 'sshd' if ansible_facts['os_family'] == 'Archlinux' else 'ssh' }}"
+    name: "{{ 'sshd' if ansible_facts['os_family'] in ['Archlinux', 'RedHat'] else 'ssh' }}"
     state: reloaded
 
 # Termux has no systemd/service manager: validate config first (never kill

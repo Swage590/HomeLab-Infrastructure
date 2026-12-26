@@ -175,6 +175,21 @@
     - role: mariadb
       tags: mariadb
 
+# FreeIPA Phase 2A: Rocky 10 HA identity servers for the id.swages.net realm
+# (IPA-1/IPA-2). certificates apply via the `hosts: all` play (RedHat block);
+# this play adds the RedHat auto_reboot support (staggered 04:00/04:20) and
+# the FreeIPA server prerequisites (4 GB swapfile, chronyd, firewalld,
+# ipa-server + ipa-server-dns packages, nightly ipa-backup timer shipping to
+# storehouse CephFS). Cluster bootstrap (ipa-server-install / ipa-replica-install)
+# is Phase 2B and intentionally not part of this play.
+- hosts: freeipa
+  become: true
+  roles:
+    - role: auto_reboot
+      tags: auto_reboot
+    - role: freeipa-server
+      tags: freeipa-server
+
 - hosts: llama_worker
   roles:
     - role: llama-worker

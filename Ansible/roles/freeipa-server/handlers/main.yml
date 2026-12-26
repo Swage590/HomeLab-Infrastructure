@@ -1,0 +1,4 @@
+---
+- name: Reload systemd daemon for ipa-backup units
+  ansible.builtin.systemd:
+    daemon_reload: yes

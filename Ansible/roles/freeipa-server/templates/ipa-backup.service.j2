@@ -1,0 +1,8 @@
+[Unit]
+Description=Nightly FreeIPA backup + ship to {{ freeipa_backup_remote_host }}
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ipa-backup-ship.sh

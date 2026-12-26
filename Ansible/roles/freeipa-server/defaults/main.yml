@@ -1,0 +1,33 @@
+---
+# FreeIPA Phase 2A — roles/freeipa-server defaults
+# Prerequisite prep for the id.swages.net HA FreeIPA cluster (IPA-1/IPA-2,
+# Rocky 10). Cluster bootstrap (ipa-server-install / ipa-replica-install) is
+# Phase 2B and intentionally NOT part of this role.
+
+# --- Swap --------------------------------------------------------------------
+# 4 GB swapfile prevents Dogtag/389-ds OOM kills on the 4 GB RAM VMs.
+freeipa_swapfile_path: /swapfile
+freeipa_swapfile_size_mb: 4096
+
+# --- firewalld (FreeIPA service ports 53/80/88/389/443/464/636) ------------
+freeipa_firewall_services:
+  - freeipa-ldap    # 389/tcp+udp  (LDAP)
+  - freeipa-ldaps   # 636/tcp      (LDAPS)
+  - dns             # 53/tcp+udp   (BIND, --setup-dns)
+  - ntp             # 123/udp      (chronyd NTP service)
+  - kerberos        # 88/tcp+udp
+  - kpasswd         # 464/tcp+udp
+  - http            # 80/tcp       (Dogtag CA UI / web)
+  - https           # 443/tcp
+
+# --- Nightly ipa-backup shipping --------------------------------------------
+# ipa-backup runs locally, then rsyncs the newest archive to the storehouse
+# LXC CephFS mount (/mnt/sharedrive). The IPA VMs have no CephFS mount of
+# their own, so transport is SSH push; the dedicated transport keypair is
+# generated on-target (Phase 2B: authorize the pubkey for hermes@storehouse).
+freeipa_backup_remote_host: storehouse.swage
+freeipa_backup_remote_user: hermes
+freeipa_backup_remote_path: /mnt/sharedrive/Backups/freeipa
+freeipa_backup_retention_days: 14
+freeipa_backup_timer_calendar: "*-*-* 03:15:00"
+freeipa_backup_ssh_key: /etc/ipa-backup/id_ed25519

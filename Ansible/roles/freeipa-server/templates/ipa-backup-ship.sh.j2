@@ -1,0 +1,41 @@
+#!/bin/bash
+# ============================================================================
+# FreeIPA Phase 2A — nightly ipa-backup + ship to storehouse CephFS
+# ============================================================================
+# 1. Runs `ipa-backup` locally (requires a bootstrapped IPA server — Phase 2B;
+#    before bootstrap this fails loudly and the timer run shows as failed).
+# 2. rsyncs the newest archive to {{ freeipa_backup_remote_host }}
+#    ({{ freeipa_backup_remote_user }}@{{ freeipa_backup_remote_host }}) over the
+#    dedicated transport key at {{ freeipa_backup_ssh_key }}.
+# 3. Prunes archives older than {{ freeipa_backup_retention_days }} days, both
+#    remote (CephFS) and local staging.
+set -euo pipefail
+
+BACKUP_DIR="/var/lib/ipa/backup"
+REMOTE="{{ freeipa_backup_remote_user }}@{{ freeipa_backup_remote_host }}"
+REMOTE_PATH="{{ freeipa_backup_remote_path }}"
+SSH_KEY="{{ freeipa_backup_ssh_key }}"
+RETENTION_DAYS="{{ freeipa_backup_retention_days }}"
+SSH_OPTS="-i ${SSH_KEY} -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o BatchMode=yes"
+
+# --- 1. Local IPA backup archive ---------------------------------------------
+ipa-backup --archive
+
+# --- 2. Ship newest archive to the remote backup path -------------------------
+# Newest entry by mtime (directory or .tgz); find|sort|awk avoids SIGPIPE
+# failures under `set -o pipefail` (no `head` in the pipe).
+LATEST="$(find "${BACKUP_DIR}" -maxdepth 1 -mindepth 1 \( -type d -o -name '*.tgz' \) -printf '%T@ %p\n' | sort -rn | awk 'NR==1 { sub(/^[^ ]+ /, ""); print }')"
+
+if [ -z "${LATEST}" ]; then
+    echo "$(date): no backup archive found in ${BACKUP_DIR}; nothing to ship." >&2
+    exit 1
+fi
+
+ssh ${SSH_OPTS} "${REMOTE}" "mkdir -p '${REMOTE_PATH}'"
+rsync -a -e "ssh ${SSH_OPTS}" "${LATEST}" "${REMOTE}:${REMOTE_PATH}/"
+echo "$(date): shipped $(basename "${LATEST}") to ${REMOTE}:${REMOTE_PATH}/"
+
+# --- 3. Retention pruning (~14 days) -------------------------------------------
+ssh ${SSH_OPTS} "${REMOTE}" "find '${REMOTE_PATH}' -mindepth 1 -maxdepth 1 -mtime +${RETENTION_DAYS} -exec rm -rf {} +"
+find "${BACKUP_DIR}" -maxdepth 1 -mindepth 1 -mtime +${RETENTION_DAYS} -exec rm -rf {} +
+echo "$(date): retention prune done (> ${RETENTION_DAYS} days)."
