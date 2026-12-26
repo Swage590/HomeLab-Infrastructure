@@ -138,35 +138,72 @@ matte_dark_bg() {
     -alpha off -compose CopyOpacity -composite -shave 4x4 "${dst}"
 }
 
+# Trim faint transparent margins (alpha < 15%) and zoom subject to fill ~94% of a square canvas
+fit_trimmed_square() {
+  local src="$1"
+  local dst="$2"
+  local size="$3"
+  local fill_pct="${4:-94}"
+  local inner=$(( size * fill_pct / 100 ))
+  local bbox
+  bbox=$(magick "${src}" -alpha extract -threshold 15% -format '%@' info: 2>/dev/null || true)
+  if [[ -n "${bbox}" && "${bbox}" != "0x0+0+0" ]]; then
+    magick "${src}" -crop "${bbox}" +repage -resize "${inner}x${inner}" -background none -gravity center -extent "${size}x${size}" "${dst}"
+  else
+    magick "${src}" -resize "${size}x${size}" "${dst}"
+  fi
+}
+
+# Trim faint transparent margins and fit tightly inside a WxH box (for wide logos like Proxmox 172x30)
+fit_trimmed_rect() {
+  local src="$1"
+  local dst="$2"
+  local w="$3"
+  local h="$4"
+  local bbox
+  bbox=$(magick "${src}" -alpha extract -threshold 15% -format '%@' info: 2>/dev/null || true)
+  if [[ -n "${bbox}" && "${bbox}" != "0x0+0+0" ]]; then
+    magick "${src}" -crop "${bbox}" +repage -resize "${w}x${h}" -background none -gravity center -extent "${w}x${h}" "${dst}"
+  else
+    magick "${src}" -resize "${w}x${h}" -background none -gravity center -extent "${w}x${h}" "${dst}"
+  fi
+}
+
 # 1. Brand identity + derived favicons, Proxmox header logo, OVMF BMP
 if [[ -f "${SRC_DIR}/brand/crest-emblem.png" ]]; then
-  matte_dark_bg "${SRC_DIR}/brand/crest-emblem.png" "${ACTIVE_DIR}/brand/crest-emblem.png"
-  magick "${ACTIVE_DIR}/brand/crest-emblem.png" -resize 512x512 "${ACTIVE_DIR}/brand/favicon-512.png"
-  magick "${ACTIVE_DIR}/brand/crest-emblem.png" -resize 180x180 "${ACTIVE_DIR}/brand/apple-touch-icon.png"
-  magick "${ACTIVE_DIR}/brand/crest-emblem.png" -define icon:auto-resize=64,48,32,16 "${ACTIVE_DIR}/brand/favicon.ico"
-  magick "${ACTIVE_DIR}/brand/crest-emblem.png" -resize 256x256 "${ACTIVE_DIR}/boot/plymouth-emblem.png"
+  tmp_crest="$(mktemp --suffix=.png)"
+  matte_dark_bg "${SRC_DIR}/brand/crest-emblem.png" "${tmp_crest}"
+  fit_trimmed_square "${tmp_crest}" "${ACTIVE_DIR}/brand/crest-emblem.png" 1024 94
+  fit_trimmed_square "${tmp_crest}" "${ACTIVE_DIR}/brand/favicon-512.png" 512 96
+  fit_trimmed_square "${tmp_crest}" "${ACTIVE_DIR}/brand/apple-touch-icon.png" 180 92
+  magick "${ACTIVE_DIR}/brand/favicon-512.png" -define icon:auto-resize=64,48,32,16 "${ACTIVE_DIR}/brand/favicon.ico"
+  fit_trimmed_square "${tmp_crest}" "${ACTIVE_DIR}/boot/plymouth-emblem.png" 256 94
   # OVMF UEFI BIOS splash: 800x600 24-bit uncompressed BMP centered on pure black
   magick "${ACTIVE_DIR}/brand/crest-emblem.png" -resize 360x360 -background "#000000" -gravity center -extent 800x600 -alpha remove -type TrueColor BMP3:"${ACTIVE_DIR}/boot/ovmf-splash.bmp"
+  rm -f "${tmp_crest}"
 fi
 
 if [[ -f "${SRC_DIR}/brand/crest-wide.png" ]]; then
-  matte_dark_bg "${SRC_DIR}/brand/crest-wide.png" "${ACTIVE_DIR}/brand/crest-wide.png"
-  magick "${ACTIVE_DIR}/brand/crest-wide.png" -resize 172x30 -background none -gravity center -extent 172x30 "${ACTIVE_DIR}/brand/proxmox-logo.png"
+  tmp_wide="$(mktemp --suffix=.png)"
+  matte_dark_bg "${SRC_DIR}/brand/crest-wide.png" "${tmp_wide}"
+  fit_trimmed_rect "${tmp_wide}" "${ACTIVE_DIR}/brand/crest-wide.png" 1200 320
+  fit_trimmed_rect "${tmp_wide}" "${ACTIVE_DIR}/brand/proxmox-logo.png" 172 30
+  rm -f "${tmp_wide}"
 fi
 
 for f in avatar-owner.png avatar-default.png; do
   [[ -f "${SRC_DIR}/brand/${f}" ]] && magick "${SRC_DIR}/brand/${f}" -resize 512x512 "${ACTIVE_DIR}/brand/${f}"
 done
 
-# 2. Canonical icons -> transparent matted 512px PNG + 128px PNG + multi-res ICO
+# 2. Canonical icons -> transparent matted, auto-zoomed 512px PNG + 128px PNG + multi-res ICO
 shopt -s nullglob
 for src in "${SRC_DIR}"/icons/*.png; do
   base="$(basename "${src}" .png)"
   tmp_matted="$(mktemp --suffix=.png)"
   matte_dark_bg "${src}" "${tmp_matted}"
-  magick "${tmp_matted}" -resize 512x512 "${ACTIVE_DIR}/icons/${base}.png"
-  magick "${tmp_matted}" -resize 128x128 "${ACTIVE_DIR}/icons/${base}-128.png"
-  magick "${tmp_matted}" -define icon:auto-resize=64,32,16 "${ACTIVE_DIR}/icons/${base}.ico"
+  fit_trimmed_square "${tmp_matted}" "${ACTIVE_DIR}/icons/${base}.png" 512 94
+  fit_trimmed_square "${tmp_matted}" "${ACTIVE_DIR}/icons/${base}-128.png" 128 96
+  magick "${ACTIVE_DIR}/icons/${base}-128.png" -define icon:auto-resize=64,32,16 "${ACTIVE_DIR}/icons/${base}.ico"
   rm -f "${tmp_matted}"
 done
 
