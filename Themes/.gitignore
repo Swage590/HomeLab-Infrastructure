@@ -1,0 +1,12 @@
+# Keep binary artwork out of Git — live binaries belong on CephFS (/mnt/sharedrive/Lab/themes/)
+*.png
+*.webp
+*.jpg
+*.jpeg
+*.ico
+*.bmp
+*.psd
+*.xcf
+*.tiff
+.DS_Store
+Thumbs.db

@@ -1,0 +1,17 @@
+/* Starter Authentik custom CSS for expedition-colored-pencil */
+:root {
+  --ak-global--BackgroundColor--dark-100: #16191D;
+  --ak-global--BackgroundColor--dark-200: #1E2228;
+  --ak-accent: #3BA87A;
+  --pf-v5-global--primary-color--100: #3BA87A;
+  --pf-v5-global--primary-color--200: #5FD49E;
+  --pf-v5-global--link--Color: #D8A657;
+}
+
+.pf-c-login__main,
+.pf-v5-c-login__main {
+  background-color: rgba(22, 25, 29, 0.84) !important;
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(216, 166, 87, 0.22);
+  border-radius: 14px;
+}

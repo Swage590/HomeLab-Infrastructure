@@ -1,0 +1,138 @@
+name: expedition-colored-pencil
+display_name: "The Expedition — Colored Pencil on Dark Charcoal"
+version: 1
+style:
+  medium: "fantasy colored-pencil sketch, soft layered polychromos shading, no hard outlines, organic paper grain"
+  paper: "dark charcoal slate paper"
+  text_free: true
+palette:
+  bg_primary: "#16191D"
+  bg_elevated: "#1E2228"
+  bg_terminal: "#121518"
+  accent_emerald: "#3BA87A"
+  accent_emerald_glow: "#5FD49E"
+  accent_gold: "#D8A657"
+  accent_amethyst: "#9B7CC8"
+  text_primary: "#EAE6DF"
+  text_muted: "#9AA2AD"
+
+# Canonical 101 base slots (plus any emby-lib-*.png cards added in backdrops/)
+slots:
+  brand:
+    - crest-emblem.png
+    - crest-wide.png
+    - avatar-owner.png
+    - avatar-default.png
+
+  icons:
+    # 1A. User-Facing Web Applications (15)
+    - app-homepage.png
+    - app-authentik.png
+    - app-blog.png
+    - app-bookstack.png
+    - app-windmill.png
+    - app-photoprism.png
+    - app-uptime-kuma.png
+    - app-home-assistant.png
+    - app-emby.png
+    - app-radarr.png
+    - app-sonarr.png
+    - app-prowlarr.png
+    - app-qbittorrent.png
+    - app-cleanuparr.png
+    - app-llm-pool.png
+    # 1B. Platform & Backend (6)
+    - backend-traefik.png
+    - backend-metallb.png
+    - backend-flux.png
+    - backend-ceph.png
+    - backend-watchtower.png
+    - backend-k3s.png
+    # 1C. Physical Hardware & Networking (8)
+    - host-knight.png
+    - host-warrior.png
+    - host-paladin.png
+    - host-barbarian.png
+    - hw-ha-host.png
+    - hw-ucg-max.png
+    - hw-switch-mini.png
+    - hw-switch-16.png
+    # 1D. VMs, LXCs & Workstations (18)
+    - host-shadow-knight.png
+    - host-shadow-warrior.png
+    - host-shadow-paladin.png
+    - host-shadow-barbarian.png
+    - host-vault.png
+    - host-hermes.png
+    - host-op-connect.png
+    - host-ipa.png
+    - host-k3s-lb.png
+    - host-postgres.png
+    - host-mariadb.png
+    - host-obsidian-sync.png
+    - host-smtp.png
+    - host-storehouse.png
+    - host-rtxserver.png
+    - host-rtx-greed.png
+    - host-x1-carbon.png
+    - host-phone.png
+
+  ssh-banners:
+    - knight.png
+    - warrior.png
+    - paladin.png
+    - barbarian.png
+    - Shadow-Knight.png
+    - Shadow-Warrior.png
+    - Shadow-Paladin.png
+    - Shadow-Barbarian.png
+    - Vault.png
+    - IPA.png
+    - Hermes.png
+    - op-connect.png
+    - k3s-lb.png
+    - postgres.png
+    - mariadb.png
+    - obsidian-sync.png
+    - smtp.png
+    - storehouse.png
+    - rtxserver.png
+    - RTX-Greed.png
+    - x1-carbon.png
+    - phone.png
+
+  backdrops:
+    - homepage-bg.png
+    - authentik-login.png
+    - authentik-recovery.png
+    - authentik-enroll.png
+    - emby-login.png
+    - home-assistant-bg.png
+    - proxmox-login.png
+    - freeipa-login.png
+    - bookstack-hero.png
+    - photoprism-cover.png
+    - uptime-kuma-bg.png
+    - blog-hero.png
+    - blog-og.png
+
+  errors:
+    - 401-unauthorized.png
+    - 403-forbidden.png
+    - 404-not-found.png
+    - 500-internal-error.png
+    - 502-bad-gateway.png
+    - 503-service-unavailable.png
+    - 504-gateway-timeout.png
+
+  devices:
+    - rtx-greed-wallpaper.png
+    - rtx-greed-lockscreen.png
+    - x1-carbon-wallpaper.png
+    - x1-carbon-lockscreen.png
+    - phone-wallpaper.png
+    - phone-lockscreen.png
+
+  boot:
+    - grub-splash.png
+    - plymouth-spinner.png
