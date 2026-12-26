@@ -60,10 +60,18 @@
   check_mode: false
 
 - name: Add LXC-safe local ID range 10000-59999 (ID.SWAGES.NET_lxc_range)
+  # Explicit non-overlapping RID bases: ipa idrange-add prompts interactively
+  # for --rid-base/--secondary-rid-base when omitted, which fails in a non-TTY
+  # Ansible shell ("Could not get First RID ... interactively"). Verified live
+  # 2026-12-26: existing domain RID ranges are primary 1000-200999, secondary
+  # 100000000-100199999, AD subid 2147283648+; 500000 and 100500000 are both
+  # clear. (The conventional base-id+100000000=100010000 secondary would
+  # COLLIDE with the existing secondary range — do not use it.)
   ansible.builtin.command:
     cmd: >-
       ipa idrange-add ID.SWAGES.NET_lxc_range
       --base-id=10000 --range-size=50000
+      --rid-base=500000 --secondary-rid-base=100500000
   when: "'ID.SWAGES.NET_lxc_range' not in _idrange_find.stdout"
   register: _idrange_add
   failed_when: _idrange_add.rc != 0 and 'already exists' not in _idrange_add.stderr
