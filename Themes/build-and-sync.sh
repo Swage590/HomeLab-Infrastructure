@@ -111,7 +111,7 @@ matte_dark_bg() {
   local dst="$2"
   local hollow_center="${3:-0}"
   local has_alpha
-  has_alpha=$(magick "${src}" -format '%[fx:mean.a<0.99?1:0]' info: 2>/dev/null || echo 0)
+  has_alpha=$(magick "${src}" -format '%[fx:(channels>3 && mean.a<0.99)?1:0]' info: 2>/dev/null || echo 0)
   if [[ "${has_alpha}" == "1" ]]; then
     cp "${src}" "${dst}"
     return 0
