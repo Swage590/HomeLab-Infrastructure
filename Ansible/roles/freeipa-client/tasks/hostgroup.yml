@@ -1,0 +1,61 @@
+---
+# FreeIPA Phase 4A — register the enrolled host into the `managed-fleet`
+# hostgroup BEFORE any local swage/hermes retirement (HBAC
+# automation-managed-fleet + sudo automation-sudo-nopasswd key off it).
+#
+# Runs on IPA-1 (delegate_to) as root with an admin kinit, mirroring the
+# roles/freeipa-policy credential flow: the admin password is fetched on the
+# CONTROL node from 1Password and streamed over stdin; no secret touches disk.
+# Idempotent: membership is inspected first, add runs only when absent.
+
+- name: Fetch FreeIPA admin password from 1Password (control node)
+  ansible.builtin.command:
+    cmd: >-
+      op-hermes item get '{{ freeipa_client_admin_1p_item }}'
+      --vault {{ freeipa_client_admin_1p_vault }} --fields password --reveal
+  environment:
+    HERMES_HOME: "{{ freeipa_client_hermes_home }}"
+  delegate_to: localhost
+  become: false
+  register: _hg_admin_pw
+  changed_when: false
+  no_log: true
+  check_mode: false
+  run_once: true
+
+- name: kinit admin on IPA-1 (password streamed over stdin)
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      printf '%s\n' '{{ _hg_admin_pw.stdout }}' | kinit admin
+  args:
+    executable: /bin/bash
+  delegate_to: ipa-1
+  become: true
+  register: _hg_kinit
+  changed_when: false
+  no_log: true
+  check_mode: false
+  run_once: true
+
+- name: Inspect managed-fleet hostgroup membership
+  ansible.builtin.command:
+    cmd: ipa hostgroup-show {{ freeipa_client_hostgroup }}
+  delegate_to: ipa-1
+  become: true
+  register: _hg_show
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Add host to managed-fleet hostgroup
+  ansible.builtin.command:
+    cmd: ipa hostgroup-add-member {{ freeipa_client_hostgroup }} --hosts={{ ansible_facts['hostname'] }}
+  delegate_to: ipa-1
+  become: true
+  when:
+    - _hg_show.rc == 0
+    - ansible_facts['hostname'] not in _hg_show.stdout
+  register: _hg_add
+  changed_when: "'Added member' in _hg_add.stdout"
+  failed_when: false

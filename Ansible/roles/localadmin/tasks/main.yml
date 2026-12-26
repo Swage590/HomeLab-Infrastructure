@@ -1,0 +1,74 @@
+---
+# FreeIPA Phase 4A — break-glass `localadmin` across the Ubuntu/Debian fleet.
+#
+# Design (card-locked):
+#   - Local user `localadmin` (UID 1999, sudo group), SHA-512 crypt password
+#     whose plaintext lives ONLY in 1Password (`Fleet Break-Glass: localadmin`).
+#   - Swage's SSH pubkey in authorized_keys + NOPASSWD sudoers drop-in
+#     (visudo-validated), mirroring the Rocky IPA-1/IPA-2 bootstrap pattern.
+#   - Password fetched on the CONTROL node via op-hermes (delegate_to localhost,
+#     no_log, check_mode: false) — same credential flow as roles/freeipa-policy.
+#     The target host only ever sees the salted SHA-512 hash.
+#
+# Idempotent: fixed-salt password_hash => stable hash => no drift on re-runs.
+
+- name: Fetch break-glass password from 1Password (control node)
+  ansible.builtin.command:
+    cmd: >-
+      op-hermes item get '{{ localadmin_1p_item }}'
+      --vault '{{ localadmin_1p_vault }}'
+      --fields {{ localadmin_1p_field }} --reveal
+  environment:
+    HERMES_HOME: "{{ localadmin_hermes_home }}"
+  delegate_to: localhost
+  become: false
+  register: _localadmin_pw
+  changed_when: false
+  no_log: true
+  check_mode: false
+
+- name: Provision break-glass localadmin user
+  ansible.builtin.user:
+    name: "{{ localadmin_user_name }}"
+    uid: "{{ localadmin_user_uid }}"
+    group: "{{ localadmin_user_name }}"
+    groups: "{{ localadmin_user_groups }}"
+    comment: "{{ localadmin_user_gecos }}"
+    shell: "{{ localadmin_user_shell }}"
+    # Deterministic salted SHA-512 crypt hash of the 1Password plaintext.
+    password: "{{ _localadmin_pw.stdout | password_hash('sha512', localadmin_password_salt) }}"
+    state: present
+
+- name: Ensure localadmin .ssh directory
+  ansible.builtin.file:
+    path: "/home/{{ localadmin_user_name }}/.ssh"
+    state: directory
+    owner: "{{ localadmin_user_name }}"
+    group: "{{ localadmin_user_name }}"
+    mode: '0700'
+
+- name: Authorize operator SSH keys for localadmin
+  # lineinfile instead of ansible.posix.authorized_key: authorized_key cannot
+  # run in check mode before the user exists ("Either user must exist or you
+  # must provide full path to key file"). The regexp matches the key blob
+  # (regex-escaped) so re-runs are idempotent and key rotation replaces in
+  # place.
+  ansible.builtin.lineinfile:
+    path: "/home/{{ localadmin_user_name }}/.ssh/authorized_keys"
+    line: "{{ item }}"
+    regexp: "^{{ item.split(' ')[1] | regex_escape }}"
+    create: true
+    owner: "{{ localadmin_user_name }}"
+    group: "{{ localadmin_user_name }}"
+    mode: '0600'
+    state: present
+  loop: "{{ localadmin_ssh_authorized_keys }}"
+
+- name: Ensure localadmin NOPASSWD sudoers drop-in
+  ansible.builtin.copy:
+    dest: "/etc/sudoers.d/{{ localadmin_user_name }}"
+    content: "{{ localadmin_user_name }} ALL=(ALL) NOPASSWD:ALL\n"
+    owner: root
+    group: root
+    mode: '0440'
+    validate: 'visudo -cf %s'

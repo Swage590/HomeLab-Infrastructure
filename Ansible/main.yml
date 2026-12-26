@@ -206,6 +206,27 @@
       become: true
       tags: vault
 
+# FreeIPA Phase 4A — break-glass `localadmin` across the Ubuntu/Debian fleet.
+# The `ubuntu` group is exactly the 15 online Proxmox VMs/LXCs (pve_hosts,
+# phone, rtxserver and the Rocky IPA masters are out of scope). Password
+# source of truth: 1Password `Fleet Break-Glass: localadmin` (fetched on the
+# control node by the role; only a salted SHA-512 hash reaches the hosts).
+- hosts: ubuntu
+  become: true
+  roles:
+    - role: localadmin
+      tags: localadmin
+
+# FreeIPA Phase 4A — client enrollment role for id.swages.net (built +
+# validated here; LIVE runs are gated to the Phase 4B+ pilot waves). Tagged
+# `never` so a full playbook run can never accidentally enroll the fleet —
+# invoke explicitly with `--tags freeipa-client [--limit <host>]`.
+- hosts: ubuntu
+  become: true
+  roles:
+    - role: freeipa-client
+      tags: [never, freeipa-client]
+
 # Phase 5B: dedicated hermes OS user — Vault SSH client cert principal=hermes.
 # The decommissioned `overflow` VM was removed from the inventory in Phase 3D,
 # so the old `!overflow` exclusion workaround is gone; Windows client PCs

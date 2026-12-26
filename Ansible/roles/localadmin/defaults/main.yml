@@ -1,0 +1,40 @@
+---
+# FreeIPA Phase 4A — roles/localadmin defaults
+# Break-glass `localadmin` account for the Ubuntu/Debian fleet, mirroring the
+# Rocky bootstrap pattern in Terraform/user-data-rocky.yml.tftpl (IPA-1/IPA-2):
+# local user + sudo group + NOPASSWD sudoers drop-in + operator SSH keys.
+#
+# Password source of truth: 1Password item `Fleet Break-Glass: localadmin`
+# (field `password`). The role fetches it on the CONTROL node via op-hermes
+# (delegate_to: localhost, no_log) and applies a salted SHA-512 crypt hash —
+# the plaintext never touches the target host, Ansible logs, or git.
+
+localadmin_user_name: localadmin
+localadmin_user_uid: 1999
+localadmin_user_gecos: FreeIPA break-glass local administrator
+localadmin_user_shell: /bin/bash
+# Secondary groups (Ubuntu fleet equivalent of Rocky's `wheel`).
+localadmin_user_groups:
+  - sudo
+
+# Fixed salt so the SHA-512 crypt hash is deterministic across runs
+# (idempotent `ansible.builtin.user` password updates). SHA-512 crypt salts
+# only allow [a-zA-Z0-9./] (max 16 chars) — no hyphens. The password itself
+# stays the only secret; the salt is not sensitive.
+localadmin_password_salt: freeipaphase4a
+
+# Operator SSH public keys authorized for localadmin (authorized_keys).
+# Card-locked default: Swage's key. Extend the list if Hermes needs access.
+localadmin_ssh_authorized_keys:
+  - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHNVigjWD/3m7VN4DxPG8nadvsq6eBb/NBNH0iomRVih"
+
+# 1Password item holding the break-glass password. Card-locked preference was
+# the `Home Lab` vault, but the Hermes service account has no create rights
+# there (error 101, verified 2026-12-26), so the item was created in the
+# `Hermes` vault instead (id y6lcqwlnyyfnuswycbau7mrfjy).
+localadmin_1p_vault: "Hermes"
+localadmin_1p_item: "Fleet Break-Glass: localadmin"
+localadmin_1p_field: password
+
+# HERMES_HOME for op-hermes (default profile .env carries the SA token).
+localadmin_hermes_home: /home/swage/.hermes
