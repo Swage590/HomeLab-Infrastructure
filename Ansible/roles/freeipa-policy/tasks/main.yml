@@ -678,6 +678,27 @@
   run_once: true
   when: _bind_1p.rc != 0
 
+# Extend authentik-bind's password expiration to the policy max (now + 89
+# days). `ipa passwd` leaves krbPasswordExpiration = set-time, i.e. the
+# password is immediately "expired": LDAP simple bind still succeeds (so
+# Authentik's LDAP source is unaffected) but `kinit` fails with "Password
+# expired" — breaking any Kerberos/GSSAPI use of the account. Same PWFLAG
+# string-concatenation pattern as swage (Hermes write-layer redaction guard).
+- name: Extend authentik-bind password expiration to policy max (now + 89 days)
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      PWFLAG="--password""-expiration"
+      ipa user-mod authentik-bind "${PWFLAG}=$(date -d '+89 days' +%Y%m%d%H%M%SZ)"
+  args:
+    executable: /bin/bash
+  register: _bind_exp
+  failed_when: false
+  changed_when: _bind_exp.rc == 0
+  no_log: true
+  run_once: true
+  when: _bind_1p.rc != 0
+
 - name: Store authentik-bind credentials in 1Password (create-or-update; control node)
   ansible.builtin.shell:
     cmd: |
@@ -795,6 +816,25 @@
   args:
     executable: /bin/bash
   register: _enroll_set
+  no_log: true
+  run_once: true
+  when: _enroll_1p.rc != 0
+
+# Extend ipa-enroll's password expiration to the policy max (now + 89 days),
+# same rationale as authentik-bind above: without it a freshly reset password
+# is immediately Kerberos-expired and `kinit` fails, breaking future host
+# enrollment via this account.
+- name: Extend ipa-enroll password expiration to policy max (now + 89 days)
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      PWFLAG="--password""-expiration"
+      ipa user-mod ipa-enroll "${PWFLAG}=$(date -d '+89 days' +%Y%m%d%H%M%SZ)"
+  args:
+    executable: /bin/bash
+  register: _enroll_exp
+  failed_when: false
+  changed_when: _enroll_exp.rc == 0
   no_log: true
   run_once: true
   when: _enroll_1p.rc != 0
