@@ -27,6 +27,15 @@
   no_log: true
   check_mode: false
 
+- name: Ensure break-glass localadmin primary group
+  # Required before the user task: ansible.builtin.user with group:
+  # "{{ localadmin_user_name }}" fails with "Group localadmin does not exist"
+  # on hosts where the group was never pre-created (check mode cannot catch
+  # this — the user module only predicts there). Idempotent.
+  ansible.builtin.group:
+    name: "{{ localadmin_user_name }}"
+    state: present
+
 - name: Provision break-glass localadmin user
   ansible.builtin.user:
     name: "{{ localadmin_user_name }}"
