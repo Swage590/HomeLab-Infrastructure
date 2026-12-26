@@ -118,16 +118,16 @@ matte_dark_bg() {
   fi
   local bg
   bg=$(magick "${src}" \( +clone -crop 16x16+0+0 \) -delete 0 -resize 1x1! -format '%[pixel:p{0,0}]' info:)
-  local extra_draw=""
+  local draw_args=(-draw "color 0,0 floodfill")
   if [[ "${hollow_center}" == "1" ]]; then
     local cx cy
     cx=$(magick "${src}" -format '%[fx:int(w/2)+4]' info:)
     cy=$(magick "${src}" -format '%[fx:int(h/2)+4]' info:)
-    extra_draw="color ${cx},${cy} floodfill"
+    draw_args+=(-draw "color ${cx},${cy} floodfill")
   fi
   magick "${src}" -bordercolor "${bg}" -border 4 \
     \( +clone -blur 0x1.2 \
-       -alpha set -fuzz 4.5% -fill none -draw "color 0,0 floodfill ${extra_draw}" \
+       -alpha set -fuzz 4.5% -fill none "${draw_args[@]}" \
        -alpha extract -morphology Close Disk:4 -morphology Open Disk:1.5 \) \
     \( -clone 0 \( -clone 0 -fill "${bg}" -colorize 100 \) -compose Difference -composite \
        -colorspace Gray -level 3%,18% -blur 0x1.5 \) \
