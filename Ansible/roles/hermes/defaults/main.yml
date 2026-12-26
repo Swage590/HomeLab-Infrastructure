@@ -59,7 +59,7 @@ hermes_orchestrator_base_url: "https://generativelanguage.googleapis.com/v1beta"
 hermes_orchestrator_aux_model: "gemini-3.8-flash"
 hermes_orchestrator_aux_provider: "gemini"
 hermes_orchestrator_reasoning_effort: "high"
-hermes_orchestrator_max_turns: 25
+hermes_orchestrator_max_turns: 50
 hermes_orchestrator_toolsets:
   - kanban
   - file
@@ -74,7 +74,7 @@ hermes_worker_description: >-
   RTX-Greed and rtxserver): implements Ansible, Terraform, Flux/Kubernetes,
   scripts, and file edits, and runs automated sdlc-review + approved PR merges
   and live applies.
-hermes_worker_max_turns: 80
+hermes_worker_max_turns: 120
 
 # Root Kanban dispatcher settings (concurrency scaled dynamically by Windmill)
 hermes_kanban_dispatch_interval_seconds: 5
