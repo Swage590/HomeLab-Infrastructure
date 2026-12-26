@@ -10,6 +10,9 @@ variable "vms" {
     ha           = optional(bool)
     datastore_id = optional(string)
     datastore    = optional(string)
+    os_family    = optional(string) # "ubuntu" (default) or "rocky"
+    disk_size    = optional(number) # GiB; default 100
+    fqdn         = optional(string) # default "${name}.${domain}"
   }))
 }
 
@@ -29,6 +32,18 @@ variable "cloud_image_datastore_id" {
   description = "Datastore where the base cloud image is stored"
   type        = string
   default     = "local"
+}
+
+variable "rocky_cloud_image_url" {
+  description = "URL of the Rocky Linux GenericCloud qcow2 image for Rocky-family VMs"
+  type        = string
+  default     = "https://dl.rockylinux.org/pub/rocky/10/images/x86_64/Rocky-10-GenericCloud-Base.latest.x86_64.qcow2"
+}
+
+variable "rocky_cloud_image_file_name" {
+  description = "The file name for the downloaded Rocky cloud image in the datastore"
+  type        = string
+  default     = "Rocky-10-GenericCloud-Base.latest.x86_64.qcow2"
 }
 
 variable "domain" {
@@ -85,6 +100,26 @@ locals {
   }
 
   unique_nodes = toset(values(local.vm_nodes))
+
+  # OS family per VM (default "ubuntu"); drives cloud image, cloud-init template, and tags
+  vm_os_family = {
+    for k, vm in var.vms : k => coalesce(vm.os_family, "ubuntu")
+  }
+
+  # FQDN per VM (default "<name>.<domain>"); Rocky VMs override to id.swages.net
+  vm_fqdn = {
+    for k, vm in var.vms : k => coalesce(vm.fqdn, "${vm.name}.${var.domain}")
+  }
+
+  # Disk size per VM in GiB (default 100)
+  vm_disk_size = {
+    for k, vm in var.vms : k => coalesce(vm.disk_size, 100)
+  }
+
+  # Nodes hosting at least one Rocky-family VM (target for the Rocky image download)
+  rocky_nodes = toset([
+    for k, vm in var.vms : local.vm_nodes[k] if coalesce(vm.os_family, "ubuntu") == "rocky"
+  ])
 }
 
 # Base OS image cached on each target host's local datastore
@@ -96,6 +131,20 @@ resource "proxmox_virtual_environment_download_file" "ubuntu_cloud_image" {
   node_name           = each.key
   url                 = var.cloud_image_url
   file_name           = var.cloud_image_file_name
+  overwrite           = false
+  overwrite_unmanaged = true
+  upload_timeout      = 1800
+}
+
+# Rocky Linux cloud image cached on each host running a Rocky-family VM (FreeIPA Phase 1)
+resource "proxmox_virtual_environment_download_file" "rocky_cloud_image" {
+  for_each = local.rocky_nodes
+
+  content_type        = "iso"
+  datastore_id        = var.cloud_image_datastore_id
+  node_name           = each.key
+  url                 = var.rocky_cloud_image_url
+  file_name           = var.rocky_cloud_image_file_name
   overwrite           = false
   overwrite_unmanaged = true
   upload_timeout      = 1800
@@ -144,11 +193,17 @@ resource "proxmox_virtual_environment_file" "user_data" {
   node_name    = local.vm_nodes[each.key]
 
   source_raw {
-    data = templatefile("${path.module}/user-data.yml.tftpl", {
+    data = local.vm_os_family[each.key] == "rocky" ? templatefile("${path.module}/user-data-rocky.yml.tftpl", {
+      hostname       = each.value.name
+      fqdn           = local.vm_fqdn[each.key]
+      password_hash  = htpasswd_password.vm_password[each.key].sha512
+      swage_ssh_key  = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHNVigjWD/3m7VN4DxPG8nadvsq6eBb/NBNH0iomRVih"
+      hermes_ssh_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIGW9L0S/GrsTdTSWoC5z2//WdU+80ndmZj1bG8yvPET hermes@Hermes.Swage"
+      }) : templatefile("${path.module}/user-data.yml.tftpl", {
       hostname       = each.value.name
       username       = "swage"
       password_hash  = htpasswd_password.vm_password[each.key].sha512
-      fqdn           = "${each.value.name}.${var.domain}"
+      fqdn           = local.vm_fqdn[each.key]
       ssh_public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHNVigjWD/3m7VN4DxPG8nadvsq6eBb/NBNH0iomRVih"
     })
     file_name = "user-data-${each.key}.yml"
@@ -187,20 +242,20 @@ resource "proxmox_virtual_environment_vm" "ubuntu_vm" {
   }
 
   tags = local.is_ha[each.key] ? [
-    "ubuntu",
+    local.vm_os_family[each.key],
     "ha-enabled",
     "terraform-managed",
-  ] : [
-    "ubuntu",
+    ] : [
+    local.vm_os_family[each.key],
     "pinned-host",
     "terraform-managed",
   ]
 
   disk {
     datastore_id = local.vm_datastores[each.key]
-    file_id      = proxmox_virtual_environment_download_file.ubuntu_cloud_image[local.vm_nodes[each.key]].id
+    file_id      = local.vm_os_family[each.key] == "rocky" ? proxmox_virtual_environment_download_file.rocky_cloud_image[local.vm_nodes[each.key]].id : proxmox_virtual_environment_download_file.ubuntu_cloud_image[local.vm_nodes[each.key]].id
     interface    = "scsi0"
-    size         = 100
+    size         = local.vm_disk_size[each.key]
   }
 
   boot_order    = ["scsi0"]
@@ -249,11 +304,34 @@ resource "proxmox_virtual_environment_haresource" "vm_ha" {
     if local.is_ha[k]
   }
 
-  resource_id = "vm:${proxmox_virtual_environment_vm.ubuntu_vm[each.key].vm_id}"
-  state       = "started"
+  resource_id  = "vm:${proxmox_virtual_environment_vm.ubuntu_vm[each.key].vm_id}"
+  state        = "started"
   max_relocate = 3
   max_restart  = 3
 }
+
+# ---------------------------------------------------------------------------
+# FreeIPA Phase 1 — Proxmox HA anti-affinity (IPA-1 / IPA-2)
+#
+# bpg/proxmox 0.61.1 registers IPA-1/IPA-2 with the cluster HA manager via
+# proxmox_virtual_environment_haresource.vm_ha above, but it has NO resource
+# for HA *rules*. PVE 9.x manages anti-affinity through `ha-manager rules`
+# (REST API: /cluster/ha/rules). The negative anti-affinity rule keeping IPA-1
+# and IPA-2 on distinct nodes is therefore applied OUT-OF-BAND during the
+# live-apply phase, once both VMIDs exist:
+#
+#   ha-manager rules add resource-affinity freeipa-anti-affinity \
+#     --affinity negative \
+#     --resources vm:<IPA-1-vmid>,vm:<IPA-2-vmid>
+#
+# (REST equivalent: POST /cluster/ha/rules with type=resource-affinity,
+#  rule_id=freeipa-anti-affinity, affinity=negative,
+#  resources="vm:<IPA-1-vmid>,vm:<IPA-2-vmid>")
+#
+# NOTE: verify exact flag/param names against the live PVE 9.3.1 cluster
+# (`ha-manager rules --help` / `pvesh get /cluster/ha/rules`) at apply time;
+# resolve <IPA-1-vmid>/<IPA-2-vmid> from terraform state or the PVE GUI.
+# ---------------------------------------------------------------------------
 
 resource "onepassword_item" "_1pass_vm_entry" {
   for_each = var.vms
@@ -269,7 +347,7 @@ resource "onepassword_item" "_1pass_vm_entry" {
   note_value = "[Proxmox] Created by Terraform"
   url        = "${each.value.name}.${var.domain}"
 
-  username = "swage"
+  username = local.vm_os_family[each.key] == "rocky" ? "localadmin" : "swage"
   password_recipe {
     length  = 50
     symbols = false
@@ -439,7 +517,7 @@ resource "proxmox_virtual_environment_container" "ubuntu_lxc" {
     "lxc",
     "ha-enabled",
     "terraform-managed",
-  ] : [
+    ] : [
     "ubuntu",
     "lxc",
     "pinned-host",
@@ -486,7 +564,7 @@ resource "proxmox_virtual_environment_container" "ubuntu_lxc" {
 
     user_account {
       keys = [
-        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHNVigjWD/3m7VN4DxPG8nadvsq6eBb/NBNH0iomRVih", # Swage
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHNVigjWD/3m7VN4DxPG8nadvsq6eBb/NBNH0iomRVih",                     # Swage
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIGW9L0S/GrsTdTSWoC5z2//WdU+80ndmZj1bG8yvPET hermes@Hermes.Swage", # Hermes headless automation (root bootstrap + Vault-cert access)
       ]
       password = onepassword_item._1pass_lxc_entry[each.key].password
