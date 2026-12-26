@@ -114,29 +114,38 @@
   changed_when: "'Added user' in _user_add.stdout"
   run_once: true
 
-# swage password — only when the user was just created (dedicated existence check).
-- name: Inspect swage account (password idempotency guard)
+# swage password — SELF-HEALING. Gate on "1Password item not yet stored"
+# (not "user doesn't exist"), so a partial state (user exists but creds were
+# never stored) repairs itself on re-run. Covers: brand-new user, and the
+# current partial state where swage exists with Password:False and no 1P item.
+- name: Check swage password in 1Password (credential gate)
   ansible.builtin.command:
-    cmd: ipa user-show swage
-  register: _swage_show
+    cmd: >-
+      op-hermes item get 'FreeIPA User: swage' --vault 'Home Lab'
+  environment:
+    HERMES_HOME: "{{ ipa_hermes_home }}"
+  delegate_to: localhost
+  become: false
+  register: _swage_1p
   failed_when: false
   changed_when: false
+  no_log: true
   run_once: true
   check_mode: false
 
 - name: Generate swage password (control node)
   ansible.builtin.shell:
     cmd: >-
-      printf 'X%sAa1!' "$(openssl rand -base64 24 | tr -d '/+=\n' | cut -c1-20)"
+      printf 'X%sAa1!' "$(openssl rand -base64 64 | tr -d '/+=\n' | cut -c1-20)"
   delegate_to: localhost
   become: false
   register: _swage_pw
   changed_when: false
   no_log: true
   run_once: true
-  when: _swage_show.rc != 0
+  when: _swage_1p.rc != 0
 
-- name: Set swage password on IPA-1
+- name: Set swage password on IPA-1 (create-or-reset)
   ansible.builtin.shell:
     cmd: |
       set -euo pipefail
@@ -146,23 +155,31 @@
   register: _swage_set
   no_log: true
   run_once: true
-  when: _swage_show.rc != 0
+  when: _swage_1p.rc != 0
 
-- name: Store swage password in 1Password (control node)
+- name: Store swage password in 1Password (create-or-update; control node)
   ansible.builtin.shell:
-    cmd: >-
-      op-hermes item create --vault 'Home Lab' --category 'password'
-      --title 'FreeIPA User: swage'
-      'password={{ _swage_pw.stdout }}' 'username=swage' 'server=ipa-1.id.swages.net'
+    cmd: |
+      set -euo pipefail
+      TITLE='FreeIPA User: swage'
+      if op-hermes item get "$TITLE" --vault 'Home Lab' < /dev/null >/dev/null 2>&1; then
+        op-hermes item edit "$TITLE" --vault 'Home Lab' < /dev/null \
+          "password=$SWAGE_PW" 'username=swage' 'server=ipa-1.id.swages.net'
+      else
+        op-hermes item create --vault 'Home Lab' --category 'password' \
+          --title "$TITLE" < /dev/null \
+          "password=$SWAGE_PW" 'username=swage' 'server=ipa-1.id.swages.net'
+      fi
   environment:
     HERMES_HOME: "{{ ipa_hermes_home }}"
+    SWAGE_PW: "{{ _swage_pw.stdout }}"
   delegate_to: localhost
   become: false
-  register: _swage_1p
+  register: _swage_1p_store
   changed_when: true
   no_log: true
   run_once: true
-  when: _swage_show.rc != 0
+  when: _swage_1p.rc != 0
 
 # ---------------------------------------------------------------------------
 # 3. Option A groups (EXACT 7) + memberships
@@ -412,17 +429,35 @@
 
 # ---------------------------------------------------------------------------
 # 7. authentik-bind read-only LDAP account + ipa-enroll enrollment account.
-#    NOTE: ipa user-add places users in cn=users,cn=accounts; the card's
-#    cn=sysaccounts DN is not settable via the CLI, so the bind DN stored in
-#    1Password/Vault uses the real users-container DN. Authentik binds fine
-#    against any readable user.
+#    SELF-HEALING: credential gen/set/store gate on "1Password item not yet
+#    stored" (not "user doesn't exist"), so a partial state (user exists but
+#    creds lost/never stored) repairs itself on re-run. NOTE: ipa user-add
+#    places users in cn=users,cn=accounts; the card's cn=sysaccounts DN is not
+#    settable via the CLI, so the bind DN stored in 1Password/Vault uses the
+#    real users-container DN. Authentik binds fine against any readable user.
 # ---------------------------------------------------------------------------
+# --- authentik-bind ---
 - name: Inspect authentik-bind account
   ansible.builtin.command:
     cmd: ipa user-show authentik-bind
   register: _bind_show
   failed_when: false
   changed_when: false
+  run_once: true
+  check_mode: false
+
+- name: Check authentik-bind credentials in 1Password (credential gate)
+  ansible.builtin.command:
+    cmd: >-
+      op-hermes item get 'FreeIPA Authentik LDAP Bind' --vault 'Hermes'
+  environment:
+    HERMES_HOME: "{{ ipa_hermes_home }}"
+  delegate_to: localhost
+  become: false
+  register: _bind_1p
+  failed_when: false
+  changed_when: false
+  no_log: true
   run_once: true
   check_mode: false
 
@@ -436,51 +471,114 @@
   changed_when: false
   no_log: true
   run_once: true
-  when: _bind_show.rc != 0
+  when: _bind_1p.rc != 0
 
-- name: Create authentik-bind + set password on IPA-1
-  ansible.builtin.shell:
-    cmd: |
-      set -euo pipefail
-      printf '%s\n%s\n' '{{ _bind_pw.stdout }}' '{{ _bind_pw.stdout }}' | \
-        ipa user-add authentik-bind --password \
-        --first="Authentik" --last="LDAP Bind" --shell=/usr/sbin/nologin
-  args:
-    executable: /bin/bash
+- name: Create authentik-bind account (no password)
+  ansible.builtin.command:
+    cmd: >-
+      ipa user-add authentik-bind
+      --first="Authentik" --last="LDAP Bind" --shell=/usr/sbin/nologin
   register: _bind_add
-  no_log: true
+  failed_when: false
+  changed_when: "'Added user' in _bind_add.stdout"
   run_once: true
   when: _bind_show.rc != 0
 
-- name: Store authentik-bind credentials in 1Password + Vault KV (control node)
+- name: Set/reset authentik-bind password on IPA-1 (create-or-reset)
   ansible.builtin.shell:
     cmd: |
       set -euo pipefail
+      printf '%s\n%s\n' '{{ _bind_pw.stdout }}' '{{ _bind_pw.stdout }}' | ipa passwd authentik-bind
+  args:
+    executable: /bin/bash
+  register: _bind_set
+  no_log: true
+  run_once: true
+  when: _bind_1p.rc != 0
+
+- name: Store authentik-bind credentials in 1Password (create-or-update; control node)
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      TITLE='FreeIPA Authentik LDAP Bind'
       BIND_DN="uid=authentik-bind,cn=users,cn=accounts,dc=id,dc=swages,dc=net"
-      op-hermes item create --vault 'Hermes' --category 'API Credential' \
-        --title 'FreeIPA Authentik LDAP Bind' \
-        "password={{ _bind_pw.stdout }}" "bind_dn=$BIND_DN" 'server=ipa-1.id.swages.net'
-      if command -v vault >/dev/null 2>&1; then
-        vault kv put kv/authentik/freeipa-bind \
-          "bind_dn=$BIND_DN" "bind_password={{ _bind_pw.stdout }}" \
-          'server=ipa-1.id.swages.net' || true
+      if op-hermes item get "$TITLE" --vault 'Hermes' < /dev/null >/dev/null 2>&1; then
+        op-hermes item edit "$TITLE" --vault 'Hermes' < /dev/null \
+          "password=$BIND_PW" "bind_dn=$BIND_DN" 'server=ipa-1.id.swages.net'
+      else
+        op-hermes item create --vault 'Hermes' --category 'API Credential' \
+          --title "$TITLE" < /dev/null \
+          "password=$BIND_PW" "bind_dn=$BIND_DN" 'server=ipa-1.id.swages.net'
       fi
   environment:
     HERMES_HOME: "{{ ipa_hermes_home }}"
+    BIND_PW: "{{ _bind_pw.stdout }}"
   delegate_to: localhost
   become: false
   register: _bind_store
   changed_when: true
   no_log: true
   run_once: true
-  when: _bind_show.rc != 0
+  when: _bind_1p.rc != 0
 
+- name: Store authentik-bind credentials in Vault KV via AppRole (control node, best-effort)
+  ansible.builtin.shell:
+    cmd: |
+      set -uo pipefail
+      _approle_json="$(op-hermes item get 'Vault AppRole: Hermes' --vault Hermes --format=json < /dev/null)"
+      VAULT_TOKEN="$(
+        printf '%s' "$_approle_json" \
+        | jq -c '{role_id: ([.fields[]? | select(.label=="role_id")][0].value), secret_id: ([.fields[]? | select(.label=="secret_id")][0].value)}' \
+        | curl -sS --max-time 15 --cacert "$HOME/.vault-ca.crt" -X POST \
+            -H 'Content-Type: application/json' --data @- \
+            'https://vault.swage:8200/v1/auth/approle/login' \
+        | jq -r '.auth.client_token // empty'
+      )"
+      if [[ -z "$VAULT_TOKEN" ]]; then
+        echo "Vault AppRole login failed; KV not populated (reviewer will populate during verification)" >&2
+        exit 0
+      fi
+      export VAULT_TOKEN
+      BIND_DN="uid=authentik-bind,cn=users,cn=accounts,dc=id,dc=swages,dc=net"
+      VAULT_ADDR='https://vault.swage:8200' VAULT_CACERT="$HOME/.vault-ca.crt" \
+        vault kv put kv/authentik/freeipa-bind \
+          "bind_dn=$BIND_DN" \
+          "bind_password=$BIND_PW" \
+          'server=ipa-1.id.swages.net' \
+        || echo "Vault KV write failed; reviewer will populate during verification" >&2
+  environment:
+    HERMES_HOME: "{{ ipa_hermes_home }}"
+    BIND_PW: "{{ _bind_pw.stdout }}"
+  delegate_to: localhost
+  become: false
+  register: _bind_kv
+  changed_when: true
+  no_log: true
+  run_once: true
+  when: _bind_1p.rc != 0
+
+# --- ipa-enroll ---
 - name: Inspect ipa-enroll account
   ansible.builtin.command:
     cmd: ipa user-show ipa-enroll
   register: _enroll_show
   failed_when: false
   changed_when: false
+  run_once: true
+  check_mode: false
+
+- name: Check ipa-enroll credentials in 1Password (credential gate)
+  ansible.builtin.command:
+    cmd: >-
+      op-hermes item get 'FreeIPA Host Enrollment' --vault 'Hermes'
+  environment:
+    HERMES_HOME: "{{ ipa_hermes_home }}"
+  delegate_to: localhost
+  become: false
+  register: _enroll_1p
+  failed_when: false
+  changed_when: false
+  no_log: true
   run_once: true
   check_mode: false
 
@@ -494,21 +592,30 @@
   changed_when: false
   no_log: true
   run_once: true
+  when: _enroll_1p.rc != 0
+
+- name: Create ipa-enroll account (no password)
+  ansible.builtin.command:
+    cmd: >-
+      ipa user-add ipa-enroll
+      --first="IPA" --last="Enrollment" --shell=/bin/bash
+  register: _enroll_add
+  failed_when: false
+  changed_when: "'Added user' in _enroll_add.stdout"
+  run_once: true
   when: _enroll_show.rc != 0
 
-- name: Create ipa-enroll + set password on IPA-1
+- name: Set/reset ipa-enroll password on IPA-1 (create-or-reset)
   ansible.builtin.shell:
     cmd: |
       set -euo pipefail
-      printf '%s\n%s\n' '{{ _enroll_pw.stdout }}' '{{ _enroll_pw.stdout }}' | \
-        ipa user-add ipa-enroll --password \
-        --first="IPA" --last="Enrollment" --shell=/bin/bash
+      printf '%s\n%s\n' '{{ _enroll_pw.stdout }}' '{{ _enroll_pw.stdout }}' | ipa passwd ipa-enroll
   args:
     executable: /bin/bash
-  register: _enroll_add
+  register: _enroll_set
   no_log: true
   run_once: true
-  when: _enroll_show.rc != 0
+  when: _enroll_1p.rc != 0
 
 - name: Grant Enrollment Administrator role to ipa-enroll
   ansible.builtin.command:
@@ -518,21 +625,29 @@
   changed_when: "'Added member' in _enroll_role.stdout"
   run_once: true
 
-- name: Store ipa-enroll credentials in 1Password (control node)
+- name: Store ipa-enroll credentials in 1Password (create-or-update; control node)
   ansible.builtin.shell:
-    cmd: >-
-      op-hermes item create --vault 'Hermes' --category 'API Credential'
-      --title 'FreeIPA Host Enrollment'
-      'password={{ _enroll_pw.stdout }}' 'username=ipa-enroll' 'role=Enrollment Administrator'
+    cmd: |
+      set -euo pipefail
+      TITLE='FreeIPA Host Enrollment'
+      if op-hermes item get "$TITLE" --vault 'Hermes' < /dev/null >/dev/null 2>&1; then
+        op-hermes item edit "$TITLE" --vault 'Hermes' < /dev/null \
+          "password=$ENROLL_PW" 'username=ipa-enroll' 'role=Enrollment Administrator'
+      else
+        op-hermes item create --vault 'Hermes' --category 'API Credential' \
+          --title "$TITLE" < /dev/null \
+          "password=$ENROLL_PW" 'username=ipa-enroll' 'role=Enrollment Administrator'
+      fi
   environment:
     HERMES_HOME: "{{ ipa_hermes_home }}"
+    ENROLL_PW: "{{ _enroll_pw.stdout }}"
   delegate_to: localhost
   become: false
   register: _enroll_store
   changed_when: true
   no_log: true
   run_once: true
-  when: _enroll_show.rc != 0
+  when: _enroll_1p.rc != 0
 
 # ---------------------------------------------------------------------------
 # 8. Summary

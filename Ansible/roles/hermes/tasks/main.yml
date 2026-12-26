@@ -188,8 +188,9 @@
     return_content: true
   register: _vault_ssh_host_ca
   failed_when: false
+  tags: vault-host-ca-trust
 
-- name: Trust Vault SSH Host CA for *.swage in ~/.ssh/known_hosts
+- name: Trust Vault SSH Host CA for *.swage + *.swages.net in ~/.ssh/known_hosts
   ansible.builtin.lineinfile:
     path: "/home/{{ hermes_owner }}/.ssh/known_hosts"
     create: true
@@ -197,8 +198,9 @@
     group: "{{ hermes_owner }}"
     mode: "0600"
     regexp: '^@cert-authority \*\.(swage|Swage)'
-    line: "@cert-authority *.swage,*.Swage {{ _vault_ssh_host_ca.content | trim }}"
+    line: "@cert-authority *.swage,*.Swage,*.swages.net,*.Swages.net {{ _vault_ssh_host_ca.content | trim }}"
   when: _vault_ssh_host_ca.status | default(0) == 200 and (_vault_ssh_host_ca.content | default('') | trim) != ''
+  tags: vault-host-ca-trust
 
 - name: Deploy ~/bin homelab wrappers (op-hermes, gh-op, ak-api, wm-api, homelab-ansible)
   ansible.builtin.template:
