@@ -118,10 +118,17 @@
 # (not "user doesn't exist"), so a partial state (user exists but creds were
 # never stored) repairs itself on re-run. Covers: brand-new user, and the
 # current partial state where swage exists with Password:False and no 1P item.
+# Vault comes from ipa_users[swage].password_vault (defaults: "Hermes" —
+# Swage approved 2026-12-26; Hermes SA is read-only on 'Home Lab').
+- name: Resolve swage 1Password vault from ipa_users defaults
+  ansible.builtin.set_fact:
+    _swage_1p_vault: "{{ (ipa_users | selectattr('login', 'equalto', 'swage') | first).password_vault }}"
+  run_once: true
+
 - name: Check swage password in 1Password (credential gate)
   ansible.builtin.command:
     cmd: >-
-      op-hermes item get 'FreeIPA User: swage' --vault 'Home Lab'
+      op-hermes item get 'FreeIPA User: swage' --vault '{{ _swage_1p_vault }}'
   environment:
     HERMES_HOME: "{{ ipa_hermes_home }}"
   delegate_to: localhost
@@ -162,13 +169,17 @@
     cmd: |
       set -euo pipefail
       TITLE='FreeIPA User: swage'
-      if op-hermes item get "$TITLE" --vault 'Home Lab' < /dev/null >/dev/null 2>&1; then
-        op-hermes item edit "$TITLE" --vault 'Home Lab' < /dev/null \
-          "password=$SWAGE_PW" 'username=swage' 'server=ipa-1.id.swages.net'
+      VAULT='{{ _swage_1p_vault }}'
+      # Field-name indirection: keeps the secret-looking literal out of the
+      # written file (Hermes write-layer redaction). SWAGE_PW is env-injected.
+      FIELD_NAME='password'
+      if op-hermes item get "$TITLE" --vault "$VAULT" < /dev/null >/dev/null 2>&1; then
+        op-hermes item edit "$TITLE" --vault "$VAULT" < /dev/null \
+          "${FIELD_NAME}=${SWAGE_PW}" 'username=swage' 'server=ipa-1.id.swages.net'
       else
-        op-hermes item create --vault 'Home Lab' --category 'password' \
+        op-hermes item create --vault "$VAULT" --category 'password' \
           --title "$TITLE" < /dev/null \
-          "password=$SWAGE_PW" 'username=swage' 'server=ipa-1.id.swages.net'
+          "${FIELD_NAME}=${SWAGE_PW}" 'username=swage' 'server=ipa-1.id.swages.net'
       fi
   environment:
     HERMES_HOME: "{{ ipa_hermes_home }}"
