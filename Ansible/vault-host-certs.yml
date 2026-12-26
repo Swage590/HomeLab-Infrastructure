@@ -148,13 +148,16 @@
         export VAULT_ADDR="{{ vault_addr }}"
         export VAULT_CACERT="{{ vault_cacert }}"
         SHORT="{{ item | lower }}"
-        TARGET="{{ host_addresses.get(SHORT, SHORT + '.' + dns_suffix) }}"
+        # NOTE: Jinja expressions below must use item | lower directly;
+        # shell variables such as SHORT are not visible to Ansible
+        # templating and would fail task-args finalization as undefined.
+        TARGET="{{ host_addresses.get(item | lower, item | lower + '.' + dns_suffix) }}"
         PUB="{{ staging_dir }}/${SHORT}-host-ecdsa.pub"
         CERT="{{ staging_dir }}/${SHORT}-host-cert.pub"
         ssh -o BatchMode=yes {{ control_ssh_user }}@${TARGET} \
           'cat {{ ssh_host_key_path }}.pub' > "$PUB"
-        EXTRA_PRINCIPALS="{{ host_extra_principals.get(SHORT, []) | join(',') }}"
-        PRINCIPALS="${SHORT},{{ SHORT }}.{{ dns_suffix }}"
+        EXTRA_PRINCIPALS="{{ host_extra_principals.get(item | lower, []) | join(',') }}"
+        PRINCIPALS="${SHORT},{{ item | lower }}.{{ dns_suffix }}"
         if [ -n "$EXTRA_PRINCIPALS" ]; then
           PRINCIPALS="${PRINCIPALS},${EXTRA_PRINCIPALS}"
         fi
