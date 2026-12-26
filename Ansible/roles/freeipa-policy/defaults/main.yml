@@ -1,0 +1,143 @@
+---
+# FreeIPA Phase 3 — core identity & access policy (Option A).
+# All directory mutations run ONCE against IPA-1 (run_once) and replicate to IPA-2
+# via FreeIPA multi-master replication. Idempotent: every object is show-then-add.
+#
+# CLI reference (verified against ipa 4.13.4 on IPA-1, 2026-12-26):
+#   user-add LOGIN --uid=<uidNumber> --gidnumber=<gid> --noprivate --sshpubkey= --shell= --homedir= --first= --last=
+#   group-add NAME --gid=<int> --desc=
+#   hostgroup-add NAME --desc=   /   hostgroup-add-member NAME --hosts=
+#   hbacrule-add NAME --hostcat=all --servicecat=all --desc=
+#   hbacrule-add-user NAME --groups=   /  hbacrule-add-host NAME --hostgroups=   /  hbacrule-add-service NAME --hbacsvcs=
+#   hbacrule-disable NAME
+#   sudorule-add NAME --hostcat=all --cmdcat=all --desc=
+#   sudorule-add-user NAME --groups=   /  sudorule-add-host NAME --hostgroups=
+#   sudorule-add-option NAME --sudooption='!authenticate'
+#   user-disable LOGIN   (toggles nsAccountLock)
+
+ipa_domain: id.swages.net
+ipa_realm: ID.SWAGES.NET
+ipa_admin_user: admin
+
+# --- Users (pinned UID/GID; private groups pre-created below) -----------------
+# swage: interactive admin — strong generated password stored in 1Password
+#        (Home Lab vault, item "FreeIPA User: swage"); password expiry extended.
+# hermes: automation/service account — NO password (Vault SSH cert + key only);
+#        account stays ENABLED so cert SSH + NOPASSWD sudo work.
+ipa_users:
+  - login: swage
+    uid_number: 1000
+    gid_number: 1000
+    first: Swage
+    last: Admin
+    shell: /bin/bash
+    home: /home/swage
+    ssh_pubkey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHNVigjWD/3m7VN4DxPG8nadvsq6eBb/NBNH0iomRVih"
+    set_password: true
+    password_1p_item: "FreeIPA User: swage"
+    password_vault: "Home Lab"
+  - login: hermes
+    uid_number: 1001
+    gid_number: 1001
+    first: Hermes
+    last: Service
+    shell: /bin/bash
+    home: /home/hermes
+    ssh_pubkey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIGW9L0S/GrsTdTSWoC5z2//WdU+80ndmZj1bG8yvPET hermes@Hermes.Swage"
+    set_password: false
+
+# --- Private groups (pinned GIDs, created before the users) ------------------
+ipa_private_groups:
+  - { name: swage,  gid: 1000, desc: "Swage private group" }
+  - { name: hermes, gid: 1001, desc: "Hermes private group" }
+
+# --- Option A groups (EXACT 7) + memberships ---------------------------------
+ipa_groups:
+  - { name: homelab-admins,    desc: "Homelab administrators (HBAC all hosts; password-required ALL sudo)", members: [swage] }
+  - { name: service-accounts,  desc: "Automation/service accounts (HBAC managed-fleet + ipa-servers; NOPASSWD ALL sudo)", members: [hermes] }
+  - { name: authentik-admins,  desc: "Authentik superuser group", members: [swage, hermes] }
+  - { name: proxmox-admins,    desc: "Proxmox OIDC admins (proxmox-admins-authentik -> Administrator)", members: [swage] }
+  - { name: k8s-admins,        desc: "k3s cluster-admin via Authentik OIDC", members: [swage] }
+  - { name: homelab-users,     desc: "General web SSO / ForwardAuth apps", members: [swage] }
+  - { name: smb-users,         desc: "Storehouse /mnt/sharedrive SMB read-write", members: [swage] }
+
+# --- Hostgroups --------------------------------------------------------------
+ipa_hostgroups:
+  - { name: ipa-servers,   desc: "FreeIPA servers", hosts: [ipa-1.id.swages.net, ipa-2.id.swages.net] }
+  - { name: managed-fleet, desc: "Ansible-managed fleet (populated in later phases)", hosts: [] }
+  - { name: workstations,  desc: "Client workstations (populated in later phases)", hosts: [] }
+
+# --- HBAC rules --------------------------------------------------------------
+# usercat/hostcat/servicecat: 'all' = category-wide; specific members added via
+# hbacrule-add-user/host/service. automation rules use concrete hostgroups+services.
+ipa_hbac_rules:
+  - name: admins-all-hosts
+    desc: "homelab-admins may access all hosts/services"
+    hostcat: all
+    servicecat: all
+    user_groups: [homelab-admins]
+    hostgroups: []
+    services: []
+  - name: automation-managed-fleet
+    desc: "service-accounts SSH/sudo on managed-fleet"
+    hostcat: null
+    servicecat: null
+    user_groups: [service-accounts]
+    hostgroups: [managed-fleet]
+    services: [sshd, sudo, sudo-i]
+  - name: automation-ipa-mgmt
+    desc: "service-accounts SSH/sudo on the IPA servers"
+    hostcat: null
+    servicecat: null
+    user_groups: [service-accounts]
+    hostgroups: [ipa-servers]
+    services: [sshd, sudo, sudo-i]
+
+# Default permissive HBAC rules to retire once the above verify green.
+ipa_hbac_rules_disable:
+  - allow_all
+
+# --- Centralized sudo rules --------------------------------------------------
+ipa_sudo_rules:
+  - name: admins-sudo-all
+    desc: "homelab-admins: ALL on all hosts (password required)"
+    hostcat: all
+    cmdcat: all
+    user_groups: [homelab-admins]
+    hostgroups: []
+    nopasswd: false
+  - name: automation-sudo-nopasswd
+    desc: "service-accounts: NOPASSWD ALL on managed-fleet + ipa-servers"
+    hostcat: null
+    cmdcat: all
+    user_groups: [service-accounts]
+    hostgroups: [managed-fleet, ipa-servers]
+    nopasswd: true
+
+# --- Service / enrollment accounts ------------------------------------------
+# authentik-bind: read-only LDAP bind for Authentik (password -> 1Password Hermes
+#   vault "FreeIPA Authentik LDAP Bind" AND Vault KV kv/authentik/freeipa-bind).
+# ipa-enroll: least-privilege host-enrollment account (Enrollment Administrator),
+#   password -> 1Password Hermes vault "FreeIPA Host Enrollment".
+ipa_sysaccounts:
+  - login: authentik-bind
+    first: Authentik
+    last: LDAP Bind
+    desc: "Read-only LDAP bind account for Authentik"
+    password_1p_item: "FreeIPA Authentik LDAP Bind"
+    password_vault: "Hermes"
+    vault_kv_path: "kv/authentik/freeipa-bind"
+    password_length: 48
+
+ipa_enroll_account:
+  login: ipa-enroll
+  first: IPA
+  last: Enrollment
+  desc: "Least-privilege host enrollment account"
+  role: "Enrollment Administrator"
+  password_1p_item: "FreeIPA Host Enrollment"
+  password_vault: "Hermes"
+  password_length: 32
+
+# Control-node (Hermes VM) paths for credential helpers.
+ipa_hermes_home: /home/swage/.hermes

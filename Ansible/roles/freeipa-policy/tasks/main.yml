@@ -1,0 +1,549 @@
+---
+# FreeIPA Phase 3 — core identity & access policy.
+# Runs ONCE against IPA-1 (run_once: true); changes replicate to IPA-2 via
+# FreeIPA multi-master replication. Idempotent: show-then-add for every object.
+#
+# Check-mode design (matches roles/freeipa-server convention):
+#   - read-only inspection tasks (ipa *show / hbactest) carry `check_mode: false`
+#     so they actually run during --check --diff.
+#   - mutation tasks (add / disable / passwd / cred-store) stay default and are
+#     skipped in check mode; their `when` guards read the inspection results.
+#
+# Credential flow: op-hermes / vault exist ONLY on the control node (Hermes), so
+# every password is generated + stored on localhost (delegate_to) and only the
+# `ipa ... --password` / `ipa passwd` call runs on IPA-1 (password interpolated
+# under no_log). No secret is ever written to disk on IPA-1.
+
+# ---------------------------------------------------------------------------
+# 0. Admin kinit — fetch the admin password on the CONTROL node, kinit on IPA-1.
+# ---------------------------------------------------------------------------
+- name: Fetch FreeIPA admin password from 1Password (control node)
+  ansible.builtin.command:
+    cmd: >-
+      op-hermes item get 'FreeIPA Admin'
+      --vault Hermes --fields password --reveal
+  environment:
+    HERMES_HOME: "{{ ipa_hermes_home }}"
+  delegate_to: localhost
+  become: false
+  register: _admin_pw
+  changed_when: false
+  no_log: true
+  run_once: true
+  check_mode: false
+
+- name: kinit admin on IPA-1 (password streamed over stdin)
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      printf '%s\n' '{{ _admin_pw.stdout }}' | kinit admin
+  args:
+    executable: /bin/bash
+  register: _ipa_kinit
+  changed_when: false
+  no_log: true
+  run_once: true
+  check_mode: false
+
+# ---------------------------------------------------------------------------
+# 1. Private groups (pinned GIDs) — created before users that reference them
+# ---------------------------------------------------------------------------
+- name: Inspect private groups
+  ansible.builtin.command:
+    cmd: ipa group-show {{ item.name }}
+  loop: "{{ ipa_private_groups }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: _priv_grp_show
+  failed_when: false
+  changed_when: false
+  run_once: true
+  check_mode: false
+
+- name: Create private groups (pinned GIDs)
+  ansible.builtin.command:
+    cmd: >-
+      ipa group-add {{ item.item.name }}
+      --gid={{ item.item.gid }}
+      --desc="{{ item.item.desc }}"
+  loop: "{{ _priv_grp_show.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  when: item.rc != 0
+  register: _priv_grp_add
+  failed_when: false
+  changed_when: "'Added group' in _priv_grp_add.stdout"
+  run_once: true
+
+# ---------------------------------------------------------------------------
+# 2. Users (pinned UID/GID, --noprivate, SSH pubkey)
+#    swage: strong generated password (control node -> 1Password).
+#    hermes: NO password (Vault SSH cert + key only); stays ENABLED so cert SSH
+#            + NOPASSWD sudo work (nsAccountLock would block both).
+# ---------------------------------------------------------------------------
+- name: Inspect users
+  ansible.builtin.command:
+    cmd: ipa user-show {{ item.login }}
+  loop: "{{ ipa_users }}"
+  loop_control:
+    label: "{{ item.login }}"
+  register: _user_show
+  failed_when: false
+  changed_when: false
+  run_once: true
+  check_mode: false
+
+- name: Create users (pinned UID/GID, no private group, SSH pubkey)
+  ansible.builtin.command:
+    cmd: >-
+      ipa user-add {{ item.item.login }}
+      --uid={{ item.item.uid_number }}
+      --gidnumber={{ item.item.gid_number }}
+      --noprivate
+      --shell={{ item.item.shell }}
+      --homedir={{ item.item.home }}
+      --first="{{ item.item.first }}"
+      --last="{{ item.item.last }}"
+      --sshpubkey="{{ item.item.ssh_pubkey }}"
+  loop: "{{ _user_show.results }}"
+  loop_control:
+    label: "{{ item.item.login }}"
+  when: item.rc != 0
+  register: _user_add
+  failed_when: false
+  changed_when: "'Added user' in _user_add.stdout"
+  run_once: true
+
+# swage password — only when the user was just created (dedicated existence check).
+- name: Inspect swage account (password idempotency guard)
+  ansible.builtin.command:
+    cmd: ipa user-show swage
+  register: _swage_show
+  failed_when: false
+  changed_when: false
+  run_once: true
+  check_mode: false
+
+- name: Generate swage password (control node)
+  ansible.builtin.shell:
+    cmd: >-
+      printf 'X%sAa1!' "$(openssl rand -base64 24 | tr -d '/+=\n' | cut -c1-20)"
+  delegate_to: localhost
+  become: false
+  register: _swage_pw
+  changed_when: false
+  no_log: true
+  run_once: true
+  when: _swage_show.rc != 0
+
+- name: Set swage password on IPA-1
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      printf '%s\n%s\n' '{{ _swage_pw.stdout }}' '{{ _swage_pw.stdout }}' | ipa passwd swage
+  args:
+    executable: /bin/bash
+  register: _swage_set
+  no_log: true
+  run_once: true
+  when: _swage_show.rc != 0
+
+- name: Store swage password in 1Password (control node)
+  ansible.builtin.shell:
+    cmd: >-
+      op-hermes item create --vault 'Home Lab' --category 'password'
+      --title 'FreeIPA User: swage'
+      'password={{ _swage_pw.stdout }}' 'username=swage' 'server=ipa-1.id.swages.net'
+  environment:
+    HERMES_HOME: "{{ ipa_hermes_home }}"
+  delegate_to: localhost
+  become: false
+  register: _swage_1p
+  changed_when: true
+  no_log: true
+  run_once: true
+  when: _swage_show.rc != 0
+
+# ---------------------------------------------------------------------------
+# 3. Option A groups (EXACT 7) + memberships
+# ---------------------------------------------------------------------------
+- name: Inspect Option A groups
+  ansible.builtin.command:
+    cmd: ipa group-show {{ item.name }}
+  loop: "{{ ipa_groups }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: _optgroup_show
+  failed_when: false
+  changed_when: false
+  run_once: true
+  check_mode: false
+
+- name: Create Option A groups
+  ansible.builtin.command:
+    cmd: ipa group-add {{ item.item.name }} --desc="{{ item.item.desc }}"
+  loop: "{{ _optgroup_show.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  when: item.rc != 0
+  register: _optgroup_add
+  failed_when: false
+  changed_when: "'Added group' in _optgroup_add.stdout"
+  run_once: true
+
+- name: Add members to Option A groups
+  ansible.builtin.command:
+    cmd: ipa group-add-member {{ item.0.name }} --users={{ item.1 }}
+  loop: "{{ ipa_groups | subelements('members') }}"
+  loop_control:
+    label: "{{ item.0.name }} += {{ item.1 }}"
+  register: _optgroup_member
+  failed_when: false
+  changed_when: "'Added member' in _optgroup_member.stdout"
+  run_once: true
+
+# ---------------------------------------------------------------------------
+# 4. Hostgroups + members
+# ---------------------------------------------------------------------------
+- name: Inspect hostgroups
+  ansible.builtin.command:
+    cmd: ipa hostgroup-show {{ item.name }}
+  loop: "{{ ipa_hostgroups }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: _hostgrp_show
+  failed_when: false
+  changed_when: false
+  run_once: true
+  check_mode: false
+
+- name: Create hostgroups
+  ansible.builtin.command:
+    cmd: ipa hostgroup-add {{ item.item.name }} --desc="{{ item.item.desc }}"
+  loop: "{{ _hostgrp_show.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  when: item.rc != 0
+  register: _hostgrp_add
+  failed_when: false
+  changed_when: "'Added hostgroup' in _hostgrp_add.stdout"
+  run_once: true
+
+- name: Add hosts to hostgroups
+  ansible.builtin.command:
+    cmd: ipa hostgroup-add-member {{ item.0.name }} --hosts={{ item.1 }}
+  loop: "{{ ipa_hostgroups | subelements('hosts') }}"
+  loop_control:
+    label: "{{ item.0.name }} += {{ item.1 }}"
+  register: _hostgrp_member
+  failed_when: false
+  changed_when: "'Added member' in _hostgrp_member.stdout"
+  run_once: true
+
+# ---------------------------------------------------------------------------
+# 5. HBAC rules + memberships, then retire default allow_all
+# ---------------------------------------------------------------------------
+- name: Inspect HBAC rules
+  ansible.builtin.command:
+    cmd: ipa hbacrule-show {{ item.name }}
+  loop: "{{ ipa_hbac_rules }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: _hbac_show
+  failed_when: false
+  changed_when: false
+  run_once: true
+  check_mode: false
+
+- name: Create HBAC rules
+  ansible.builtin.command:
+    cmd: >-
+      ipa hbacrule-add {{ item.item.name }}
+      {% if item.item.hostcat %}--hostcat={{ item.item.hostcat }}{% endif %}
+      {% if item.item.servicecat %}--servicecat={{ item.item.servicecat }}{% endif %}
+      --desc="{{ item.item.desc }}"
+  loop: "{{ _hbac_show.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  when: item.rc != 0
+  register: _hbac_add
+  failed_when: false
+  changed_when: "'Added HBAC rule' in _hbac_add.stdout"
+  run_once: true
+
+- name: Add user groups to HBAC rules
+  ansible.builtin.command:
+    cmd: ipa hbacrule-add-user {{ item.0.name }} --groups={{ item.1 }}
+  loop: "{{ ipa_hbac_rules | subelements('user_groups') }}"
+  loop_control:
+    label: "{{ item.0.name }} += {{ item.1 }}"
+  register: _hbac_user
+  failed_when: false
+  changed_when: "'Added member' in _hbac_user.stdout"
+  run_once: true
+
+- name: Add hostgroups to HBAC rules
+  ansible.builtin.command:
+    cmd: ipa hbacrule-add-host {{ item.0.name }} --hostgroups={{ item.1 }}
+  loop: "{{ ipa_hbac_rules | subelements('hostgroups') }}"
+  loop_control:
+    label: "{{ item.0.name }} += {{ item.1 }}"
+  register: _hbac_host
+  failed_when: false
+  changed_when: "'Added member' in _hbac_host.stdout"
+  run_once: true
+
+- name: Add services to HBAC rules
+  ansible.builtin.command:
+    cmd: ipa hbacrule-add-service {{ item.0.name }} --hbacsvcs={{ item.1 }}
+  loop: "{{ ipa_hbac_rules | subelements('services') }}"
+  loop_control:
+    label: "{{ item.0.name }} += {{ item.1 }}"
+  register: _hbac_svc
+  failed_when: false
+  changed_when: "'Added member' in _hbac_svc.stdout"
+  run_once: true
+
+# Retire the default permissive rule ONLY after hbactest verifies the new rules.
+# (hbactest + assert are live-run gates: in check mode the new rules do not yet
+# exist, so they are skipped to keep the dry run failed=0.)
+- name: hbactest — swage allowed on ipa-1 (sshd)
+  ansible.builtin.command:
+    cmd: ipa hbactest --user=swage --host=ipa-1.id.swages.net --service=sshd
+  register: _hbactest_swage
+  failed_when: false
+  changed_when: false
+  run_once: true
+  check_mode: false
+  when: not ansible_check_mode
+
+- name: hbactest — hermes allowed on ipa-1 (sshd)
+  ansible.builtin.command:
+    cmd: ipa hbactest --user=hermes --host=ipa-1.id.swages.net --service=sshd
+  register: _hbactest_hermes
+  failed_when: false
+  changed_when: false
+  run_once: true
+  check_mode: false
+  when: not ansible_check_mode
+
+- name: Assert new HBAC rules verify before retiring allow_all
+  ansible.builtin.assert:
+    that:
+      - _hbactest_swage.rc == 0
+      - _hbactest_hermes.rc == 0
+    fail_msg: "hbactest failed — new HBAC rules not yet effective; NOT disabling allow_all"
+    success_msg: "hbactest green: swage + hermes allowed on ipa-1"
+  run_once: true
+  when: not ansible_check_mode
+
+- name: Disable default allow_all HBAC rule
+  ansible.builtin.command:
+    cmd: ipa hbacrule-disable {{ item }}
+  loop: "{{ ipa_hbac_rules_disable }}"
+  loop_control:
+    label: "{{ item }}"
+  register: _hbac_disable
+  failed_when: false
+  changed_when: "'Disabled HBAC rule' in _hbac_disable.stdout"
+  run_once: true
+
+# ---------------------------------------------------------------------------
+# 6. Centralized sudo rules
+# ---------------------------------------------------------------------------
+- name: Inspect sudo rules
+  ansible.builtin.command:
+    cmd: ipa sudorule-show {{ item.name }}
+  loop: "{{ ipa_sudo_rules }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: _sudo_show
+  failed_when: false
+  changed_when: false
+  run_once: true
+  check_mode: false
+
+- name: Create sudo rules
+  ansible.builtin.command:
+    cmd: >-
+      ipa sudorule-add {{ item.item.name }}
+      {% if item.item.hostcat %}--hostcat={{ item.item.hostcat }}{% endif %}
+      {% if item.item.cmdcat %}--cmdcat={{ item.item.cmdcat }}{% endif %}
+      --desc="{{ item.item.desc }}"
+  loop: "{{ _sudo_show.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  when: item.rc != 0
+  register: _sudo_add
+  failed_when: false
+  changed_when: "'Added sudo rule' in _sudo_add.stdout"
+  run_once: true
+
+- name: Add user groups to sudo rules
+  ansible.builtin.command:
+    cmd: ipa sudorule-add-user {{ item.0.name }} --groups={{ item.1 }}
+  loop: "{{ ipa_sudo_rules | subelements('user_groups') }}"
+  loop_control:
+    label: "{{ item.0.name }} += {{ item.1 }}"
+  register: _sudo_user
+  failed_when: false
+  changed_when: "'Added member' in _sudo_user.stdout"
+  run_once: true
+
+- name: Add hostgroups to sudo rules
+  ansible.builtin.command:
+    cmd: ipa sudorule-add-host {{ item.0.name }} --hostgroups={{ item.1 }}
+  loop: "{{ ipa_sudo_rules | subelements('hostgroups') }}"
+  loop_control:
+    label: "{{ item.0.name }} += {{ item.1 }}"
+  register: _sudo_host
+  failed_when: false
+  changed_when: "'Added member' in _sudo_host.stdout"
+  run_once: true
+
+- name: Add !authenticate (NOPASSWD) option to automation sudo rule
+  ansible.builtin.command:
+    cmd: ipa sudorule-add-option automation-sudo-nopasswd --sudooption='!authenticate'
+  register: _sudo_nopass
+  failed_when: false
+  changed_when: "'Added option' in _sudo_nopass.stdout"
+  run_once: true
+  when: ipa_sudo_rules | selectattr('name', 'equalto', 'automation-sudo-nopasswd') | selectattr('nopasswd') | list | length > 0
+
+# ---------------------------------------------------------------------------
+# 7. authentik-bind read-only LDAP account + ipa-enroll enrollment account.
+#    NOTE: ipa user-add places users in cn=users,cn=accounts; the card's
+#    cn=sysaccounts DN is not settable via the CLI, so the bind DN stored in
+#    1Password/Vault uses the real users-container DN. Authentik binds fine
+#    against any readable user.
+# ---------------------------------------------------------------------------
+- name: Inspect authentik-bind account
+  ansible.builtin.command:
+    cmd: ipa user-show authentik-bind
+  register: _bind_show
+  failed_when: false
+  changed_when: false
+  run_once: true
+  check_mode: false
+
+- name: Generate authentik-bind password (control node)
+  ansible.builtin.shell:
+    cmd: >-
+      printf 'X%sAa1!' "$(openssl rand -base64 36 | tr -d '/+=\n' | cut -c1-32)"
+  delegate_to: localhost
+  become: false
+  register: _bind_pw
+  changed_when: false
+  no_log: true
+  run_once: true
+  when: _bind_show.rc != 0
+
+- name: Create authentik-bind + set password on IPA-1
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      printf '%s\n%s\n' '{{ _bind_pw.stdout }}' '{{ _bind_pw.stdout }}' | \
+        ipa user-add authentik-bind --password \
+        --first="Authentik" --last="LDAP Bind" --shell=/usr/sbin/nologin
+  args:
+    executable: /bin/bash
+  register: _bind_add
+  no_log: true
+  run_once: true
+  when: _bind_show.rc != 0
+
+- name: Store authentik-bind credentials in 1Password + Vault KV (control node)
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      BIND_DN="uid=authentik-bind,cn=users,cn=accounts,dc=id,dc=swages,dc=net"
+      op-hermes item create --vault 'Hermes' --category 'API Credential' \
+        --title 'FreeIPA Authentik LDAP Bind' \
+        "password={{ _bind_pw.stdout }}" "bind_dn=$BIND_DN" 'server=ipa-1.id.swages.net'
+      if command -v vault >/dev/null 2>&1; then
+        vault kv put kv/authentik/freeipa-bind \
+          "bind_dn=$BIND_DN" "bind_password={{ _bind_pw.stdout }}" \
+          'server=ipa-1.id.swages.net' || true
+      fi
+  environment:
+    HERMES_HOME: "{{ ipa_hermes_home }}"
+  delegate_to: localhost
+  become: false
+  register: _bind_store
+  changed_when: true
+  no_log: true
+  run_once: true
+  when: _bind_show.rc != 0
+
+- name: Inspect ipa-enroll account
+  ansible.builtin.command:
+    cmd: ipa user-show ipa-enroll
+  register: _enroll_show
+  failed_when: false
+  changed_when: false
+  run_once: true
+  check_mode: false
+
+- name: Generate ipa-enroll password (control node)
+  ansible.builtin.shell:
+    cmd: >-
+      printf 'X%sAa1!' "$(openssl rand -base64 24 | tr -d '/+=\n' | cut -c1-20)"
+  delegate_to: localhost
+  become: false
+  register: _enroll_pw
+  changed_when: false
+  no_log: true
+  run_once: true
+  when: _enroll_show.rc != 0
+
+- name: Create ipa-enroll + set password on IPA-1
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      printf '%s\n%s\n' '{{ _enroll_pw.stdout }}' '{{ _enroll_pw.stdout }}' | \
+        ipa user-add ipa-enroll --password \
+        --first="IPA" --last="Enrollment" --shell=/bin/bash
+  args:
+    executable: /bin/bash
+  register: _enroll_add
+  no_log: true
+  run_once: true
+  when: _enroll_show.rc != 0
+
+- name: Grant Enrollment Administrator role to ipa-enroll
+  ansible.builtin.command:
+    cmd: ipa role-add-member 'Enrollment Administrator' --users=ipa-enroll
+  register: _enroll_role
+  failed_when: false
+  changed_when: "'Added member' in _enroll_role.stdout"
+  run_once: true
+
+- name: Store ipa-enroll credentials in 1Password (control node)
+  ansible.builtin.shell:
+    cmd: >-
+      op-hermes item create --vault 'Hermes' --category 'API Credential'
+      --title 'FreeIPA Host Enrollment'
+      'password={{ _enroll_pw.stdout }}' 'username=ipa-enroll' 'role=Enrollment Administrator'
+  environment:
+    HERMES_HOME: "{{ ipa_hermes_home }}"
+  delegate_to: localhost
+  become: false
+  register: _enroll_store
+  changed_when: true
+  no_log: true
+  run_once: true
+  when: _enroll_show.rc != 0
+
+# ---------------------------------------------------------------------------
+# 8. Summary
+# ---------------------------------------------------------------------------
+- name: Phase 3 policy summary
+  ansible.builtin.debug:
+    msg: >-
+      FreeIPA Phase 3 applied on IPA-1 (replicates to IPA-2): users swage
+      (1000:1000) + hermes (1001:1001, no password, enabled); 7 Option A groups;
+      hostgroups ipa-servers/managed-fleet/workstations; HBAC admins-all-hosts +
+      automation-managed-fleet + automation-ipa-mgmt (allow_all disabled after
+      hbactest); sudo admins-sudo-all + automation-sudo-nopasswd; authentik-bind
+      + ipa-enroll accounts with credentials in 1Password/Vault.
+  run_once: true

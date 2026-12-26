@@ -189,6 +189,10 @@
       tags: auto_reboot
     - role: freeipa-server
       tags: freeipa-server
+    # Phase 3 core identity & access policy. All tasks are run_once (execute on
+    # IPA-1 only) and replicate to IPA-2 via FreeIPA multi-master replication.
+    - role: freeipa-policy
+      tags: freeipa-policy
 
 - hosts: llama_worker
   roles:
