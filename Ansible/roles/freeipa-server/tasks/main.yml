@@ -58,8 +58,14 @@
     state: present
 
 - name: Read active swap devices
+  # NOTE: `--output=NAME` is rejected by Rocky 10's util-linux build
+  # ("swapon: option '--output-all' doesn't allow an argument", rc=1), which
+  # silently emptied the guard below (masked by failed_when: false) and made
+  # every re-run try to re-activate an already-active swapfile, dying with
+  # "Device or resource busy". Use the plain --show form and parse the first
+  # column (device path) instead.
   ansible.builtin.command:
-    cmd: swapon --show --noheadings --output=NAME
+    cmd: swapon --show --noheadings
   register: _swapon_active
   changed_when: false
   check_mode: false
@@ -68,7 +74,10 @@
 - name: Activate swapfile
   ansible.builtin.command:
     cmd: "swapon {{ freeipa_swapfile_path }}"
-  when: freeipa_swapfile_path not in (_swapon_active.stdout_lines | default([]))
+  # First column of `swapon --show --noheadings` output (e.g.
+  # "/swapfile file 4G 0B -2") is the device path; split each line and keep
+  # the first field instead of relying on --output or regex escapes.
+  when: freeipa_swapfile_path not in (_swapon_active.stdout_lines | default([]) | map('split') | map('first') | list)
 
 # --- chronyd -------------------------------------------------------------------
 - name: Ensure chronyd is enabled and running
@@ -85,6 +94,22 @@
     name: firewalld
     state: started
     enabled: true
+  when: not ansible_check_mode
+
+- name: Wait for firewalld daemon readiness (D-Bus)
+  # First-install race: the systemd task above starts firewalld, but the
+  # daemon needs a moment before its D-Bus interface answers; without this
+  # wait the first firewalld task fails with "firewall is not currently
+  # running, unable to perform immediate actions". firewall-cmd --state only
+  # exits 0 once D-Bus is responsive.
+  ansible.builtin.command:
+    cmd: firewall-cmd --state
+  register: _firewalld_ready
+  until: _firewalld_ready.rc == 0
+  retries: 15
+  delay: 2
+  changed_when: false
+  # Check-mode guard: firewalld is not preinstalled on the Rocky 10 image.
   when: not ansible_check_mode
 
 - name: Open FreeIPA service ports in firewalld
