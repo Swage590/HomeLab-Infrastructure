@@ -41,17 +41,23 @@ if (( DO_SYNC )); then
   python3 ./sync-vars.py -i ./inventory.ini
 fi
 
-CERT_FILE="$(VAULT_AUTH=approle "${HOME}/bin/vault-ssh" --ensure-cert hermes)"
+TARGET_USER="${ANSIBLE_USER:-hermes}"
 KEY_FILE="${HOME}/.ssh/id_ed25519"
 [[ -f "$KEY_FILE" ]] || KEY_FILE="$(ls "${HOME}"/.ssh/id_*.pub 2>/dev/null | head -1 | sed 's/\.pub$//')"
+
+SSH_COMMON_ARGS="-o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+if [[ "$TARGET_USER" == "hermes" ]]; then
+  CERT_FILE="$(VAULT_AUTH=approle "${HOME}/bin/vault-ssh" --ensure-cert hermes)"
+  SSH_COMMON_ARGS="-o CertificateFile=${CERT_FILE} ${SSH_COMMON_ARGS}"
+fi
 
 exec ansible-playbook main.yml \
   -i ./inventory.ini \
   --vault-password-file ./vault-password.sh \
   --private-key "$KEY_FILE" \
-  -e "ansible_user=hermes" \
+  -e "ansible_user=${TARGET_USER}" \
   -e "ansible_become_exe=/usr/bin/sudo" \
   -e "ansible_become_flags=-H -S -n" \
   -e "ansible_ssh_private_key_file=${KEY_FILE}" \
-  -e "ansible_ssh_common_args='-o CertificateFile=${CERT_FILE} -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new'" \
+  -e "ansible_ssh_common_args='${SSH_COMMON_ARGS}'" \
   "${PASS_ARGS[@]}"

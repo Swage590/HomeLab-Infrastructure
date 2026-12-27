@@ -331,6 +331,18 @@
         command: "{{ hermes_home }}/agent-hooks/hermes-windmill-notify.sh kanban"
       - event: kanban_task_blocked
         command: "{{ hermes_home }}/agent-hooks/hermes-windmill-notify.sh kanban"
+    _worker_common_tuning:
+      memory:
+        nudge_interval: 0
+      skills:
+        creation_nudge_interval: 0
+      plugins:
+        enabled: []
+        disabled:
+          - google
+          - hermes-mobile-app-connector
+          - qqbot
+          - weixin
   block:
     - name: Check whether kanban-orchestrator, kanban-reviewer, and local-pool profiles exist
       ansible.builtin.stat:
@@ -366,6 +378,37 @@
           desc: "{{ hermes_reviewer_description }}"
       when: not ansible_check_mode
       changed_when: false
+
+    - name: Ensure profile skills directories exist for all Kanban profiles
+      ansible.builtin.file:
+        path: "{{ hermes_home }}/profiles/{{ item.profile }}/skills"
+        state: directory
+        owner: "{{ hermes_owner }}"
+        group: "{{ hermes_owner }}"
+        mode: "0755"
+      loop:
+        - profile: "{{ hermes_orchestrator_profile }}"
+          exists: "{{ _hermes_profile_stats.results[0].stat.exists }}"
+        - profile: "{{ hermes_worker_profile }}"
+          exists: "{{ _hermes_profile_stats.results[1].stat.exists }}"
+        - profile: "{{ hermes_reviewer_profile }}"
+          exists: "{{ _hermes_profile_stats.results[2].stat.exists }}"
+      when: not (ansible_check_mode and not item.exists)
+
+    - name: Symlink Obsidian homelab skills into all Kanban profile skills/ directories
+      ansible.builtin.file:
+        src: "{{ item.1.path }}"
+        dest: "{{ hermes_home }}/profiles/{{ item.0.profile }}/skills/{{ item.1.path | basename }}"
+        owner: "{{ hermes_owner }}"
+        group: "{{ hermes_owner }}"
+        state: link
+        force: true
+      loop: "{{ [
+          {'profile': hermes_orchestrator_profile, 'exists': _hermes_profile_stats.results[0].stat.exists},
+          {'profile': hermes_worker_profile, 'exists': _hermes_profile_stats.results[1].stat.exists},
+          {'profile': hermes_reviewer_profile, 'exists': _hermes_profile_stats.results[2].stat.exists}
+        ] | product(_obsidian_skills.files | default([])) | list }}"
+      when: not (ansible_check_mode and not item.0.exists)
 
     - name: Patch root ~/.hermes/config.yaml (webapp, OIDC, kanban, hooks, clarify_timeout)
       vars:
@@ -448,6 +491,9 @@
               enabled: false
           webapp:
             enabled: false
+          memory: "{{ _worker_common_tuning.memory }}"
+          skills: "{{ _worker_common_tuning.skills }}"
+          plugins: "{{ _worker_common_tuning.plugins }}"
           hooks: "{{ _worker_kanban_hooks }}"
         _helper_script: "{{ (hermes_homelab_dir ~ '/ansible-helpers/patch_hermes_config.py') if _patch_helper_stat.stat.exists else (role_path ~ '/files/patch_hermes_config.py') }}"
       ansible.builtin.command:
@@ -490,6 +536,9 @@
               enabled: false
           webapp:
             enabled: false
+          memory: "{{ _worker_common_tuning.memory }}"
+          skills: "{{ _worker_common_tuning.skills }}"
+          plugins: "{{ _worker_common_tuning.plugins }}"
           hooks: "{{ _worker_kanban_hooks }}"
         _helper_script: "{{ (hermes_homelab_dir ~ '/ansible-helpers/patch_hermes_config.py') if _patch_helper_stat.stat.exists else (role_path ~ '/files/patch_hermes_config.py') }}"
       ansible.builtin.command:
@@ -499,15 +548,12 @@
       register: _reviewer_cfg_patch
       changed_when: "'CHANGED' in _reviewer_cfg_patch.stdout"
 
-    - name: Patch local-pool profile config.yaml (Traefik http://llm.swage/v1 pool)
+    - name: Patch local-pool profile config.yaml (Traefik http://llm.swage/v1 pool + Gemini Flash aux compression)
       vars:
         _worker_aux:
-          provider: main
-          model: "{{ hermes_local_llama_model_alias }}"
-          max_concurrency: 1
-          extra_body:
-            chat_template_kwargs:
-              enable_thinking: false
+          provider: "{{ hermes_orchestrator_aux_provider }}"
+          model: "{{ hermes_orchestrator_aux_model }}"
+          max_concurrency: 2
         _worker_patch:
           model:
             default: "{{ hermes_local_llama_model_alias }}"
@@ -519,6 +565,8 @@
               qwen4-35b-a3b: high
             max_turns: "{{ hermes_worker_max_turns | int }}"
             clarify_timeout: 0
+          compression:
+            threshold: 0.75
           auxiliary:
             compression: "{{ _worker_aux }}"
             title_generation: "{{ _worker_aux }}"
@@ -533,6 +581,9 @@
               enabled: false
           webapp:
             enabled: false
+          memory: "{{ _worker_common_tuning.memory }}"
+          skills: "{{ _worker_common_tuning.skills }}"
+          plugins: "{{ _worker_common_tuning.plugins }}"
           hooks: "{{ _worker_kanban_hooks }}"
         _helper_script: "{{ (hermes_homelab_dir ~ '/ansible-helpers/patch_hermes_config.py') if _patch_helper_stat.stat.exists else (role_path ~ '/files/patch_hermes_config.py') }}"
       ansible.builtin.command:
