@@ -554,6 +554,7 @@
           provider: "{{ hermes_orchestrator_aux_provider }}"
           model: "{{ hermes_orchestrator_aux_model }}"
           max_concurrency: 2
+          extra_body: null
         _worker_patch:
           model:
             default: "{{ hermes_local_llama_model_alias }}"
