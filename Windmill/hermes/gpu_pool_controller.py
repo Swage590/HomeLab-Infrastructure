@@ -35,6 +35,13 @@ DEFAULT_GPU_WORKERS = {
     "rtxserver": "http://rtxserver.swage:11435/health",
     "rtx-greed": "http://rtx-greed.swage:11435/health",
 }
+DEFAULT_GPU_IPS = {
+    "rtxserver": "10.59.20.30",
+    "rtx-greed": "10.59.20.31",
+}
+LLM_POOL_NAMESPACE = "default"
+LLM_POOL_ENDPOINTS_NAME = "llm-pool-svc"
+LLM_POOL_PORT = 11435
 ORCHESTRATOR_ONLY_PROFILES = ["kanban-orchestrator", "kanban-reviewer", "default"]
 ALL_PROFILES = ["kanban-orchestrator", "kanban-reviewer", "local-pool", "default"]
 
@@ -73,6 +80,59 @@ def _probe(url: str, timeout: float = 2.0) -> bool:
         return False
 
 
+def _sync_llm_pool_endpoints(healthy_ips: list[str], all_ips: list[str]) -> dict[str, Any]:
+    """Keep Kubernetes `default/llm-pool-svc` Endpoints pinned to healthy GPU IPs.
+
+    Traefik v3 only supports active `healthCheck` on single-target ExternalName
+    services (and returns 503 for unhealthy weighted children). Updating the
+    `llm-pool-svc` Endpoints object directly from this 30s health controller
+    evicts offline/gaming GPU nodes cleanly with 0% 503s and zero dial stalls.
+    Falls back to all configured IPs when 0 GPUs are healthy.
+    """
+    token_path = Path("/var/run/secrets/kubernetes.io/serviceaccount/token")
+    ca_path = Path("/var/run/secrets/kubernetes.io/serviceaccount/ca.crt")
+    k8s_host = os.environ.get("KUBERNETES_SERVICE_HOST")
+    k8s_port = os.environ.get("KUBERNETES_SERVICE_PORT", "443")
+    if not (k8s_host and token_path.exists()):
+        return {"skipped": "not running in-cluster"}
+
+    target_ips = sorted(healthy_ips) if healthy_ips else sorted(all_ips)
+    if not target_ips:
+        return {"skipped": "no gpu ips configured"}
+
+    k8s_token = token_path.read_text(encoding="utf-8").strip()
+    verify: str | bool = str(ca_path) if ca_path.exists() else True
+    url = f"https://{k8s_host}:{k8s_port}/api/v1/namespaces/{LLM_POOL_NAMESPACE}/endpoints/{LLM_POOL_ENDPOINTS_NAME}"
+    headers = {"Authorization": f"Bearer {k8s_token}", "Content-Type": "application/merge-patch+json"}
+
+    try:
+        cur_resp = requests.get(url, headers={"Authorization": f"Bearer {k8s_token}"}, verify=verify, timeout=5)
+        cur_resp.raise_for_status()
+        cur = cur_resp.json()
+        cur_ips = sorted(
+            addr.get("ip")
+            for sub in (cur.get("subsets") or [])
+            for addr in (sub.get("addresses") or [])
+            if addr.get("ip")
+        )
+        if cur_ips == target_ips:
+            return {"changed": False, "ips": cur_ips}
+
+        patch_body = {
+            "subsets": [
+                {
+                    "addresses": [{"ip": ip} for ip in target_ips],
+                    "ports": [{"name": "http", "protocol": "TCP", "port": LLM_POOL_PORT}],
+                }
+            ]
+        }
+        p_resp = requests.patch(url, json=patch_body, headers=headers, verify=verify, timeout=5)
+        p_resp.raise_for_status()
+        return {"changed": True, "ips": target_ips, "prev_ips": cur_ips}
+    except Exception as exc:
+        return {"error": str(exc)}
+
+
 def _desired_kanban_cfg(healthy_count: int) -> dict[str, Any]:
     if healthy_count == 0:
         return {
@@ -87,12 +147,16 @@ def _desired_kanban_cfg(healthy_count: int) -> dict[str, Any]:
 
 def main(
     gpu_workers: dict[str, str] | None = None,
+    gpu_ips: dict[str, str] | None = None,
     debounce_ticks: int = 2,
     reconcile_every_ticks: int = 10,
 ) -> dict[str, Any]:
     workers = gpu_workers or DEFAULT_GPU_WORKERS
+    ip_map = gpu_ips or DEFAULT_GPU_IPS
     status = {name: _probe(url) for name, url in workers.items()}
     healthy_count = sum(1 for ok in status.values() if ok)
+    healthy_ips = [ip_map[name] for name, ok in status.items() if ok and name in ip_map]
+    all_ips = [ip_map[name] for name in workers if name in ip_map]
 
     prev = (wmill.get_state() if wmill else None) or {}
     if not isinstance(prev, dict):
@@ -107,6 +171,12 @@ def main(
     applied = prev.get("applied_healthy_count")
     changed = False
     drifted = False
+
+    # Keep Traefik's `default/llm-pool-svc` Endpoints aligned with currently healthy GPUs
+    # (applies immediately once a state stabilizes or on periodic reconcile).
+    endpoints_sync: dict[str, Any] = {"skipped": "debouncing"}
+    if streak >= debounce_ticks or applied is None or ticks_since_reconcile >= reconcile_every_ticks:
+        endpoints_sync = _sync_llm_pool_endpoints(healthy_ips, all_ips)
 
     should_apply = (streak >= debounce_ticks or applied is None) and applied != healthy_count
     should_reconcile = (
@@ -161,4 +231,5 @@ def main(
         "applied_healthy_count": applied,
         "changed": changed,
         "drifted": drifted,
+        "endpoints_sync": endpoints_sync,
     }
