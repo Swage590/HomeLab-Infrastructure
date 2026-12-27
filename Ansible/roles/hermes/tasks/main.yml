@@ -458,7 +458,7 @@
       register: _root_allowlist_patch
       changed_when: "'CHANGED' in _root_allowlist_patch.stdout"
 
-    - name: Patch kanban-orchestrator profile config.yaml (Gemini 4 Neon + Gemini 3.8 Flash aux — 0-GPU independent)
+    - name: Patch kanban-orchestrator profile config.yaml (Gemini 4 Neon + Gemini 3.5 Flash-Lite aux — 0-GPU independent)
       vars:
         _cloud_aux:
           provider: "{{ hermes_orchestrator_aux_provider }}"
@@ -503,11 +503,11 @@
       register: _orch_cfg_patch
       changed_when: "'CHANGED' in _orch_cfg_patch.stdout"
 
-    - name: Patch kanban-reviewer profile config.yaml (Gemini 3.8 Flash independent reviewer — 0-GPU independent)
+    - name: Patch kanban-reviewer profile config.yaml (Gemini 3.8 Flash independent reviewer + Flash-Lite aux — 0-GPU independent)
       vars:
         _reviewer_aux:
-          provider: "{{ hermes_reviewer_provider }}"
-          model: "{{ hermes_reviewer_model }}"
+          provider: "{{ hermes_orchestrator_aux_provider }}"
+          model: "{{ hermes_orchestrator_aux_model }}"
           max_concurrency: 2
         _reviewer_patch:
           model:
@@ -548,7 +548,7 @@
       register: _reviewer_cfg_patch
       changed_when: "'CHANGED' in _reviewer_cfg_patch.stdout"
 
-    - name: Patch local-pool profile config.yaml (Traefik http://llm.swage/v1 pool + Gemini Flash aux compression)
+    - name: Patch local-pool profile config.yaml (Traefik http://llm.swage/v1 pool + Gemini 3.5 Flash-Lite aux compression)
       vars:
         _worker_aux:
           provider: "{{ hermes_orchestrator_aux_provider }}"
