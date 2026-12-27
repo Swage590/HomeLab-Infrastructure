@@ -7,8 +7,9 @@
 #        git-op pull --ff-only
 set -euo pipefail
 
+OP_HERMES="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/op-hermes"
 if [[ -z "${GH_TOKEN:-}" ]]; then
-  GH_TOKEN="$(op-hermes item get 'Hermes GitHub Personal Access Token' --vault Hermes --fields credential --reveal < /dev/null)"
+  GH_TOKEN="$("$OP_HERMES" item get 'Hermes GitHub Personal Access Token' --vault Hermes --fields credential --reveal < /dev/null)"
   export GH_TOKEN
 fi
 [[ -n "${GH_TOKEN:-}" ]] || { echo "ERROR: failed to fetch GH_TOKEN from 1Password" >&2; exit 1; }
