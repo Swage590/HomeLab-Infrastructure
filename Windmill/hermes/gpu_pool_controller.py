@@ -91,10 +91,12 @@ def _sync_llm_pool_endpoints(healthy_ips: list[str], all_ips: list[str]) -> dict
     """
     token_path = Path("/var/run/secrets/kubernetes.io/serviceaccount/token")
     ca_path = Path("/var/run/secrets/kubernetes.io/serviceaccount/ca.crt")
-    k8s_host = os.environ.get("KUBERNETES_SERVICE_HOST")
-    k8s_port = os.environ.get("KUBERNETES_SERVICE_PORT", "443")
-    if not (k8s_host and token_path.exists()):
+    if not token_path.exists():
         return {"skipped": "not running in-cluster"}
+    # Windmill scrubs KUBERNETES_SERVICE_HOST from script subprocesses; fall back
+    # to the standard in-cluster API service DNS name.
+    k8s_host = os.environ.get("KUBERNETES_SERVICE_HOST") or "kubernetes.default.svc"
+    k8s_port = os.environ.get("KUBERNETES_SERVICE_PORT") or "443"
 
     target_ips = sorted(healthy_ips) if healthy_ips else sorted(all_ips)
     if not target_ips:
