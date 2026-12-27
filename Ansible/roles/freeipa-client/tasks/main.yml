@@ -86,6 +86,10 @@
       # ipa-client-install rejects non-FQDN hostnames ("invalid hostname: not
       # fully qualified"), and hostgroup.yml keys hostgroup-add-member off the
       # same FQDN so the host record and the HBAC/sudo hostgroup membership match.
+      # `| lower`: ipa-client-install also rejects MIXED-CASE hostnames
+      # ("Invalid hostname 'op-connect.Swage', must be lower-case"); FQDNs are
+      # canonically lowercase and DNS/Kerberos principals are already lowercase,
+      # so normalize here rather than mutating the host's static hostname.
       ansible.builtin.shell:
         cmd: |
           set -euo pipefail
@@ -94,7 +98,7 @@
               --domain={{ freeipa_client_domain }} \
               --realm={{ freeipa_client_realm }} \
               --server={{ freeipa_client_servers | join(' --server=') }} \
-              --hostname={{ ansible_facts['fqdn'] }} \
+              --hostname={{ ansible_facts['fqdn'] | lower }} \
               --mkhomedir --no-ntp --no-dns-sshfp --no-ssh --no-sshd --unattended \
               --principal={{ freeipa_client_enroll_principal }}
         executable: /bin/bash
