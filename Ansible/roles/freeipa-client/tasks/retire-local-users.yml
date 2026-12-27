@@ -10,20 +10,34 @@
 #   - No active user processes may exist for the legacy users (Hermes must
 #     stop hermes-gateway before enrolling Hermes in Phase 4E).
 #   - SSSD must resolve swage (10000:10000) and hermes (10001:10001) with a
-#     forced `-s sssd` lookup BEFORE the local entries are removed, and the
+#     forced `-s sss` lookup BEFORE the local entries are removed, and the
 #     host must already be in the `managed-fleet` hostgroup (hostgroup.yml
 #     runs earlier in the role) so HBAC automation-managed-fleet + the
 #     automation-sudo-nopasswd sudo rule keep Hermes working.
 
+# Re-stat freshly: main.yml registers _ipa_default_conf BEFORE the enrollment
+# block runs, so on a first-time live enrollment that value is stale
+# (exists=False). Enrollment just created /etc/ipa/default.conf, so re-check
+# the real state here rather than trusting the pre-enrollment stat.
+- name: Re-check IPA enrollment (fresh stat after enrollment)
+  ansible.builtin.stat:
+    path: /etc/ipa/default.conf
+  register: _ipa_enrolled_fresh
+  become: true
+  check_mode: false
+
 - name: Verify host is IPA-enrolled before retiring local users
   ansible.builtin.assert:
     that:
-      - _ipa_default_conf.stat.exists
+      - _ipa_enrolled_fresh.stat.exists
     fail_msg: "freeipa_client_retire_local_users=true but /etc/ipa/default.conf is absent — enroll first"
 
-- name: Inspect SSSD resolution of legacy users (forced sssd lookup)
+# The SSSD NSS service is named `sss` (what freeipa-client-install writes into
+# /etc/nsswitch.conf), NOT `sssd` — `getent -s sssd` returns rc=2 on these
+# hosts and would wrongly fail the resolution assert below.
+- name: Inspect SSSD resolution of legacy users (forced sss lookup)
   ansible.builtin.command:
-    cmd: getent -s sssd passwd {{ item }}
+    cmd: getent -s sss passwd {{ item }}
   loop: "{{ freeipa_client_legacy_users }}"
   register: _legacy_sssd
   changed_when: false
@@ -49,6 +63,7 @@
   changed_when: false
   failed_when: false
   check_mode: false
+  become: true
 
 - name: Assert IPA sudo rule resolves for hermes
   ansible.builtin.assert:
@@ -86,12 +101,16 @@
     label: "{{ item.item }}"
 
 # --- Line surgery (NEVER userdel; homes untouched) ---------------------------
+# /etc/passwd, /etc/shadow, /etc/group and /etc/sudoers.d are root-owned, so
+# the line surgery must run with become (the wrapper does NOT set a global
+# ansible_become; the role escalates per-task).
 - name: Remove local passwd entries for legacy users
   ansible.builtin.lineinfile:
     path: /etc/passwd
     regexp: "^{{ item }}:"
     state: absent
   loop: "{{ freeipa_client_legacy_users }}"
+  become: true
 
 - name: Remove local shadow entries for legacy users
   ansible.builtin.lineinfile:
@@ -99,6 +118,7 @@
     regexp: "^{{ item }}:"
     state: absent
   loop: "{{ freeipa_client_legacy_users }}"
+  become: true
 
 - name: Remove local group entries for legacy users
   ansible.builtin.lineinfile:
@@ -106,8 +126,10 @@
     regexp: "^{{ item }}:"
     state: absent
   loop: "{{ freeipa_client_legacy_users }}"
+  become: true
 
 - name: Remove local hermes NOPASSWD sudoers drop-in (IPA rule supersedes)
   ansible.builtin.file:
     path: /etc/sudoers.d/hermes
     state: absent
+  become: true

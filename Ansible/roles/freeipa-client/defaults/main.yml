@@ -15,10 +15,17 @@ freeipa_client_packages:
   - sssd
   - sssd-tools
   - libsss-sudo
+  # ipa-client-install imports `packaging` at runtime; the freeipa-client
+  # package does NOT pull it in as a hard dep on minimal Ubuntu 26.04 images,
+  # so enrollment crashes with ModuleNotFoundError: No module named 'packaging'.
+  # Verified missing on postgres/mariadb/op-connect (the smtp pilot already had it).
+  - python3-packaging
 
 # Enrollment account (least-privilege Enrollment Administrator).
 # Password lives in 1Password `Hermes` vault, item `FreeIPA Host Enrollment`,
-# field `credential` (fetched on the control node via op-hermes, no_log).
+# field `password` (fetched on the control node via op-hermes, no_log). The
+# item also carries a legacy `credential` field; `password` is the one verified
+# to authenticate (stdin-pipe kinit → KINIT_OK), so the role reads `password`.
 freeipa_client_enroll_principal: ipa-enroll
 freeipa_client_hermes_home: /home/swage/.hermes
 
