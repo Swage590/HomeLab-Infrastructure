@@ -807,6 +807,32 @@
   changed_when: "'Added member' in _enroll_role.stdout"
   run_once: true
 
+- name: "Ensure Fleet Host Creation privilege exists (least-privilege System: Add Hosts for unattended enrollment)"
+  ansible.builtin.command:
+    cmd: >-
+      ipa privilege-add 'Fleet Host Creation'
+      --desc='Allow Enrollment Administrator to add host entries during unattended enrollment'
+  register: _enroll_priv_add
+  failed_when: false
+  changed_when: "'Added privilege' in _enroll_priv_add.stdout"
+  run_once: true
+
+- name: "Grant System: Add Hosts permission to Fleet Host Creation privilege"
+  ansible.builtin.command:
+    cmd: "ipa privilege-add-permission 'Fleet Host Creation' --permissions='System: Add Hosts'"
+  register: _enroll_priv_perm
+  failed_when: false
+  changed_when: "'Number of permissions added 1' in _enroll_priv_perm.stdout"
+  run_once: true
+
+- name: Attach Fleet Host Creation privilege to Enrollment Administrator role
+  ansible.builtin.command:
+    cmd: ipa role-add-privilege 'Enrollment Administrator' --privileges='Fleet Host Creation'
+  register: _enroll_role_priv
+  failed_when: false
+  changed_when: "'Number of privileges added 1' in _enroll_role_priv.stdout"
+  run_once: true
+
 - name: Store ipa-enroll credentials in 1Password (create-or-update; control node)
   ansible.builtin.shell:
     cmd: |
