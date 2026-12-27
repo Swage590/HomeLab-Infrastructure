@@ -3,18 +3,42 @@
 # Replaces the legacy host-local HA notification script; Windmill handles both
 # Obsidian result writeback and Home Assistant alerts using Vault k8s-auth.
 #
-# Expected env (loaded from ~/.hermes/.env if unset):
-#   WINDMILL_WEBHOOK_TOKEN  (Windmill bearer token for f/hermes webhook)
-#   WINDMILL_WEBHOOK_URL    (defaults to {{ hermes_windmill_webhook_url }})
+# Modes:
+#   waiting | resolved | notify  -> immediate HA pass-through + Obsidian reconcile
+#   kanban                       -> immediate Obsidian + deduplicated HA reconcile
+#   kanban_exit                  -> reconcile on non-clean worker exit (skips clean_exit
+#                                   to avoid duplicating kanban_task_completed/blocked)
+#
+# Expected token (checked in $HERMES_HOME/.env, then $HOME/.hermes/.env, then 1Password):
+#   WINDMILL_WEBHOOK_TOKEN
+#   WINDMILL_WEBHOOK_URL         (defaults to {{ hermes_windmill_webhook_url }})
 set -euo pipefail
 
 MODE="${1:-notify}"
 PAYLOAD="$(cat || true)"
 [[ -n "$PAYLOAD" ]] || PAYLOAD="{}"
 
-ENV_FILE="${HERMES_HOME:-$HOME/.hermes}/.env"
-if [[ -z "${WINDMILL_WEBHOOK_TOKEN:-}" && -f "$ENV_FILE" ]]; then
-  WINDMILL_WEBHOOK_TOKEN="$(grep '^WINDMILL_WEBHOOK_TOKEN=' "$ENV_FILE" | head -1 | cut -d= -f2- || true)"
+# Avoid double-firing Windmill when a worker exited cleanly after already firing
+# kanban_task_completed or kanban_task_blocked.
+if [[ "$MODE" == "kanban_exit" ]]; then
+  EXIT_KIND="$(printf '%s' "$PAYLOAD" | jq -r '.extra.exit_kind // empty' 2>/dev/null || true)"
+  [[ "$EXIT_KIND" == "clean_exit" ]] && exit 0
+  MODE="kanban"
+fi
+
+if [[ -z "${WINDMILL_WEBHOOK_TOKEN:-}" ]]; then
+  for _env_file in "${HERMES_HOME:-$HOME/.hermes}/.env" "$HOME/.hermes/.env"; do
+    [[ -f "$_env_file" ]] || continue
+    _val="$(grep '^WINDMILL_WEBHOOK_TOKEN=' "$_env_file" | head -1 | cut -d= -f2- || true)"
+    if [[ -n "$_val" ]]; then
+      WINDMILL_WEBHOOK_TOKEN="$_val"
+      break
+    fi
+  done
+  unset _env_file _val
+fi
+if [[ -z "${WINDMILL_WEBHOOK_TOKEN:-}" ]] && command -v op-hermes >/dev/null 2>&1; then
+  WINDMILL_WEBHOOK_TOKEN="$(op-hermes item get 'Windmill API Token: Hermes' --vault Hermes --fields credential --reveal < /dev/null 2>/dev/null || true)"
 fi
 WEBHOOK_URL="${WINDMILL_WEBHOOK_URL:-{{ hermes_windmill_webhook_url }}}"
 

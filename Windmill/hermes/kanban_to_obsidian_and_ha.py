@@ -5,10 +5,10 @@
 
 Triggered two ways:
   1. Instant webhook from Hermes `~/.hermes/agent-hooks/hermes-windmill-notify.sh`
-     (passes `mode` = waiting|resolved|notify and `event` payload).
-  2. Scheduled reconciliation (every 10s, staggered 5s from `obsidian_to_kanban`)
-     to mirror status, subtask progress, `## Hermes Result`, and two-way deletions
-     between `/mnt/obsidian/Hermes Queue/` and Hermes Kanban.
+     (passes `mode` = waiting|resolved|notify|kanban and `event` payload).
+  2. Scheduled safety-net reconciliation (every 60s) to mirror status, transitive
+     subtask progress, `## Hermes Result`, and two-way deletions between
+     `/mnt/obsidian/Hermes Queue/` and Hermes Kanban.
 """
 
 from __future__ import annotations
@@ -84,9 +84,15 @@ def _split_frontmatter(text: str) -> tuple[dict[str, Any], str]:
         return {}, norm
     end = norm.find("\n---\n", 4)
     if end == -1:
-        return {}, norm
+        if norm.endswith("\n---"):
+            end = len(norm) - 4
+            body = ""
+        else:
+            return {}, norm
+    else:
+        body = norm[end + 5 :]
     parsed = yaml.safe_load(norm[4:end])
-    return (parsed if isinstance(parsed, dict) else {}), norm[end + 5 :]
+    return (parsed if isinstance(parsed, dict) else {}), body
 
 
 def _render_note(fm: dict[str, Any], body: str) -> str:
@@ -214,6 +220,63 @@ def _extract_dep_tasks(data: dict[str, Any]) -> list[dict[str, Any]]:
             return [d for d in raw_link_tasks if isinstance(d, dict) and d.get("id") in parent_ids]
         return [d for d in raw_link_tasks if isinstance(d, dict)]
     return []
+
+
+def _collect_dag_subtasks(
+    api_url: str,
+    headers: dict[str, str],
+    root_id: str,
+    root_data: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Collect all prerequisite subtasks in a root card's DAG via transitive BFS.
+
+    Even if the orchestrator only linked leaf stages to the root card (instead of
+    every intermediate stage), walking transitive `parents` ensures accurate
+    `dep_done/dep_total` counts, blocked-child detection, and Home Assistant alerts.
+    Skips other Obsidian root cards (`idempotency_key` starting with `obsidian:`).
+    """
+    direct = _extract_dep_tasks(root_data)
+    by_id: dict[str, dict[str, Any]] = {}
+    queue: deque[str] = deque()
+
+    for dep in direct:
+        did = str(dep.get("id") or "").strip()
+        if not did or did == root_id:
+            continue
+        if str(dep.get("idempotency_key") or "").startswith("obsidian:"):
+            continue
+        by_id[did] = dep
+        queue.append(did)
+
+    seen_fetched: set[str] = {root_id}
+    while queue and len(seen_fetched) < 64:
+        tid = queue.popleft()
+        if tid in seen_fetched:
+            continue
+        seen_fetched.add(tid)
+        try:
+            resp = requests.get(f"{api_url}/api/plugins/kanban/tasks/{tid}", headers=headers, timeout=10)
+            if not resp.ok:
+                continue
+            data = resp.json()
+        except Exception:
+            continue
+        task = data.get("task") or {}
+        if str(task.get("idempotency_key") or "").startswith("obsidian:"):
+            by_id.pop(tid, None)
+            continue
+        if task.get("id"):
+            by_id[tid] = task
+        for parent in _extract_dep_tasks(data):
+            pid = str(parent.get("id") or "").strip()
+            if not pid or pid == root_id or pid in by_id:
+                continue
+            if str(parent.get("idempotency_key") or "").startswith("obsidian:"):
+                continue
+            by_id[pid] = parent
+            queue.append(pid)
+
+    return list(by_id.values())
 
 
 def _summarize_blocked_children(
@@ -524,13 +587,14 @@ def main(mode: str | None = None, event: dict[str, Any] | None = None) -> dict[s
         task = data.get("task") or {}
         comments = data.get("comments") or []
         runs = data.get("runs") or []
-        link_tasks = _extract_dep_tasks(data)
+        link_tasks = _collect_dag_subtasks(api_url, headers, kanban_id, data)
 
         raw_status = str(task.get("status") or "todo").lower()
         block_kind = str(task.get("block_kind") or "").lower()
         dep_total = len(link_tasks)
         dep_done = sum(1 for d in link_tasks if str(d.get("status") or "").lower() in {"done", "archived"})
         dep_blocked = [d for d in link_tasks if str(d.get("status") or "").lower() == "blocked"]
+        dep_blocked_ids = sorted(str(d.get("id") or "").strip() for d in dep_blocked if d.get("id"))
         dep_active = sum(
             1 for d in link_tasks
             if str(d.get("status") or "").lower() in {"running", "ready", "scheduled", "review"}
@@ -577,9 +641,11 @@ def main(mode: str | None = None, event: dict[str, Any] | None = None) -> dict[s
         # NB: built-in hash() is salted per process (PYTHONHASHSEED), so a
         # fingerprint containing it never matches across scheduled runs and
         # dedup silently fails -> note rewritten every minute. Use sha256.
-        fingerprint = f"{note_status}|{len(runs)}|{dep_done}/{dep_total}|{len(dep_blocked)}|{hashlib.sha256(result_text.encode()).hexdigest()[:16]}"
+        fingerprint = f"{note_status}|{len(runs)}|{dep_done}/{dep_total}|{','.join(dep_blocked_ids)}|{hashlib.sha256(result_text.encode()).hexdigest()[:16]}"
         prev = tasks_state.get(kanban_id) or {}
         prev_status = prev.get("status")
+        prev_blocked_ids = set(prev.get("blocked_ids") or [])
+        newly_blocked_ids = [bid for bid in dep_blocked_ids if bid not in prev_blocked_ids]
 
         if prev.get("fingerprint") != fingerprint or str(fm.get("status") or "").lower() != note_status:
             # Never clobber a user's freshly flipped `status: ready` before obsidian_to_kanban picks it up
@@ -591,12 +657,28 @@ def main(mode: str | None = None, event: dict[str, Any] | None = None) -> dict[s
                 continue
             fm["status"] = note_status
             fm["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M")
-            include_reply = raw_status in {"review", "blocked"} or note_status == "blocked"
+            # Render ## Reply whenever the root or ANY subtask is blocked/in-review so partial
+            # blocks in parallel DAGs can be answered immediately without waiting for siblings.
+            include_reply = raw_status in {"review", "blocked"} or note_status == "blocked" or bool(dep_blocked_ids)
             new_body = _upsert_result_block(body, note_status, result_text, run_info, include_reply)
             _atomic_write(path, _render_note(fm, new_body))
             out["updated_notes"].append({"file": path.name, "kanban_id": kanban_id, "status": note_status})
 
-            if prev_status != note_status and note_status in {"blocked", "review", "done"}:
+            if newly_blocked_ids:
+                _fire_ha(
+                    ha_url,
+                    ha_token,
+                    "waiting",
+                    {
+                        "source": "kanban",
+                        "status": "blocked",
+                        "task_id": kanban_id,
+                        "blocked_subtasks": newly_blocked_ids,
+                        "title": task.get("title", path.stem),
+                    },
+                )
+                out["ha_notified"].append({"kanban_id": kanban_id, "mode": "waiting", "blocked_subtasks": newly_blocked_ids})
+            elif prev_status != note_status and note_status in {"blocked", "review", "done"}:
                 ha_mode = "waiting" if note_status == "blocked" else "notify"
                 _fire_ha(
                     ha_url,
@@ -606,10 +688,18 @@ def main(mode: str | None = None, event: dict[str, Any] | None = None) -> dict[s
                 )
                 out["ha_notified"].append({"kanban_id": kanban_id, "mode": ha_mode})
 
-            state_updates[kanban_id] = {"status": note_status, "fingerprint": fingerprint}
+            state_updates[kanban_id] = {
+                "status": note_status,
+                "blocked_ids": dep_blocked_ids,
+                "fingerprint": fingerprint,
+            }
         elif kanban_id not in tasks_state:
             # Ensure pre-existing linked notes are tracked so future Obsidian deletions cascade
-            state_updates[kanban_id] = {"status": note_status, "fingerprint": fingerprint}
+            state_updates[kanban_id] = {
+                "status": note_status,
+                "blocked_ids": dep_blocked_ids,
+                "fingerprint": fingerprint,
+            }
 
     # Two-way delete (Obsidian -> Kanban): if a tracked queue note was deleted from Obsidian,
     # reclaim active workers and cascade-delete the root card + exclusive delegated subtasks.

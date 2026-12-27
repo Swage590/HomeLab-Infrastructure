@@ -3,8 +3,7 @@
 # requests
 """Windmill scheduled script: Obsidian Queue -> Hermes Kanban intake.
 
-Schedule: every 10s (`0,10,20,30,40,50 * * * * *` in Windmill 6-field cron,
-staggered 5s from `kanban_to_obsidian_and_ha`).
+Schedule: every 20s (`0,20,40 * * * * *` in Windmill 6-field cron).
 
 Reads Markdown task notes in `/mnt/obsidian/Hermes Queue/` with YAML frontmatter
 `status: ready` (after a short mtime settle window so `ob sync` never triggers
@@ -37,12 +36,14 @@ STATE_FILE = QUEUE_DIR / ".hermes-bridge-state.json"
 STATE_LOCK_FILE = QUEUE_DIR / ".hermes-bridge-state.lock"
 SETTLE_SECONDS = float(os.environ.get("BRIDGE_SETTLE_SECONDS", "2"))
 ORCHESTRATOR_PROFILE = "kanban-orchestrator"
+REVIEWER_PROFILE = "kanban-reviewer"
 LOCAL_WORKER_PROFILE = "local-pool"
 DEFAULT_MAX_RUNTIME_SECONDS = 3600
 
 RESULT_START = "<!-- hermes-result:start -->"
 RESULT_END = "<!-- hermes-result:end -->"
 REPLY_HEADING_RE = re.compile(r"(?m)^##\s+Reply\s*$")
+REPLY_PLACEHOLDER = "<!-- Write your follow-up or approval below, then set status: ready -->"
 
 REPO_ALIASES: dict[str, tuple[str, str]] = {
     "homelab": ("dir", "/home/swage/HomeLab-Infrastructure"),
@@ -244,6 +245,23 @@ def _extract_and_consume_reply(body: str, target_id: str | None = None) -> tuple
     return visible, archived
 
 
+def _prepend_routing_notice(body: str, notice: str) -> str:
+    """Insert a visible warning notice inside the managed Hermes Result block (or before ## Reply)."""
+    callout = f"> [!warning] {notice}"
+    if RESULT_START in body and RESULT_END in body:
+        m = re.search(re.escape(RESULT_START) + r"(.*?)" + re.escape(RESULT_END), body, flags=re.S)
+        if m:
+            inner = m.group(1)
+            # Replace any prior routing warning so retries don't stack duplicates
+            inner = re.sub(r"\n*> \[!warning\] Reply not routed:.*?\n+", "\n\n", inner)
+            updated_inner = f"\n{callout}\n{inner.lstrip(chr(10))}"
+            return body[: m.start()] + RESULT_START + updated_inner + RESULT_END + body[m.end() :]
+    m_reply = REPLY_HEADING_RE.search(body)
+    if m_reply:
+        return f"{body[: m_reply.start()].rstrip()}\n\n{callout}\n\n{body[m_reply.start() :]}"
+    return f"{body.rstrip()}\n\n{callout}\n"
+
+
 def _extract_dep_tasks(data: dict[str, Any]) -> list[dict[str, Any]]:
     """Extract parent/blocking dependency task summaries from a Kanban task response."""
     raw_links = data.get("links")
@@ -416,9 +434,12 @@ def main(auto_promote_triage: bool = True) -> dict[str, Any]:
                 if not kanban_id:
                     ws_kind, ws_path = _resolve_workspace(fm)
                     model_ov, prov_ov = _resolve_model(fm)
-                    idem_key = "obsidian:" + hashlib.sha256(f"{path.name}:{int(st.st_ctime)}".encode()).hexdigest()[:16]
+                    title = _extract_title(path, body)
+                    # Hash stable note identity (filename + title) instead of st_ctime, which
+                    # changes across CephFS atomic replaces / chmods and could mint duplicates.
+                    idem_key = "obsidian:" + hashlib.sha256(f"{path.name}:{title.strip().lower()}".encode()).hexdigest()[:16]
                     payload: dict[str, Any] = {
-                        "title": _extract_title(path, body),
+                        "title": title,
                         "body": _strip_managed_sections(body) + AUTONOMOUS_FOOTER,
                         "assignee": _resolve_assignee(fm),
                         "priority": int(fm.get("priority") or 0),
@@ -468,10 +489,43 @@ def main(auto_promote_triage: bool = True) -> dict[str, Any]:
                         if not targets:
                             if len(blocked_subtasks) > 1:
                                 ids_str = ", ".join(str(d.get("id")) for d in blocked_subtasks if d.get("id"))
-                                reason = f"multiple blocked subtasks ({ids_str}); mention task ID(s) in ## Reply or unblock in Hermes"
-                            else:
-                                reason = f"parent task {kanban_id} is waiting on active dependencies (no blocked subtasks to unblock)"
-                            summary["skipped"].append({"file": path.name, "kanban_id": kanban_id, "reason": reason})
+                                notice = (
+                                    f"Reply not routed: multiple blocked subtasks ({ids_str}) — "
+                                    f"mention the target task ID(s) under `## Reply` and set `status: ready` again."
+                                )
+                                if path.exists():
+                                    fm["status"] = "blocked"
+                                    fm["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+                                    _atomic_write(path, _render_note(fm, _prepend_routing_notice(body, notice)))
+                                    _record_state_task(kanban_id, "blocked")
+                                summary["skipped"].append({"file": path.name, "kanban_id": kanban_id, "reason": notice})
+                                continue
+
+                            # Zero blocked subtasks: the DAG is actively running/scheduled.
+                            # Post any user reply onto the root card so it isn't lost, and unfreeze
+                            # the note back to `running` so kanban_to_obsidian_and_ha keeps syncing.
+                            reply_text, archived_body = _extract_and_consume_reply(body, target_id=f"{kanban_id} (root)")
+                            if reply_text:
+                                c_resp = requests.post(
+                                    f"{api_url}/api/plugins/kanban/tasks/{kanban_id}/comments",
+                                    json={"body": reply_text, "author": "Swage"},
+                                    headers=headers,
+                                    timeout=15,
+                                )
+                                c_resp.raise_for_status()
+                            if path.exists():
+                                fm["status"] = "running"
+                                fm["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+                                new_body = archived_body if reply_text else body
+                                _atomic_write(path, _render_note(fm, new_body))
+                                _record_state_task(kanban_id, "running")
+                            summary["resumed"].append({
+                                "file": path.name,
+                                "kanban_id": kanban_id,
+                                "routed_to": [kanban_id] if reply_text else [],
+                                "note": "no blocked subtasks; posted comment to root and unfroze status to running",
+                                "had_reply": bool(reply_text),
+                            })
                             continue
 
                         target_label = ", ".join(targets)

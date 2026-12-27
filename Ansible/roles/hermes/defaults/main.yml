@@ -67,6 +67,26 @@ hermes_orchestrator_toolsets:
   - skills
   - memory
 
+# Independent cloud reviewer profile (Gemini 3.8 Flash — 0-GPU independent)
+# Used for high-blast-radius PR reviews (Terraform, Vault/PKI, FreeIPA/Authentik,
+# Proxmox, k3s core ingress/networking) to eliminate same-model self-review bias.
+hermes_reviewer_profile: "kanban-reviewer"
+hermes_reviewer_description: >-
+  Gemini 3.8 Flash independent reviewer for high-blast-radius PRs (Terraform,
+  Vault/PKI, identity/auth, Proxmox, k3s core infra): verifies diffs and
+  dry-runs cold before merging and executing approved live applies.
+hermes_reviewer_model: "gemini-3.8-flash"
+hermes_reviewer_provider: "gemini"
+hermes_reviewer_base_url: "https://generativelanguage.googleapis.com/v1beta"
+hermes_reviewer_reasoning_effort: "high"
+hermes_reviewer_max_turns: 60
+hermes_reviewer_toolsets:
+  - kanban
+  - file
+  - terminal
+  - skills
+  - memory
+
 # Local GPU pool worker profile (pooled RTX-Greed + rtxserver via http://llm.swage/v1)
 hermes_worker_profile: "local-pool"
 hermes_worker_description: >-
@@ -80,3 +100,4 @@ hermes_worker_max_turns: 120
 hermes_kanban_dispatch_interval_seconds: 5
 hermes_kanban_max_in_progress: 4
 hermes_kanban_failure_limit: 2
+hermes_kanban_dispatch_stale_timeout_seconds: 1800

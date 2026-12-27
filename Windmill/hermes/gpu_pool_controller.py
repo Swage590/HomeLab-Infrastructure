@@ -10,9 +10,12 @@ with a 2-tick debounce and updates Hermes's live Kanban config via
 
   - 2 GPUs healthy: `local-pool` enabled, `max_in_progress_per_profile = 2`
   - 1 GPU healthy:  `local-pool` enabled, `max_in_progress_per_profile = 1`
-  - 0 GPUs healthy: `dispatch_profiles = ["kanban-orchestrator", "default"]`
+  - 0 GPUs healthy: `dispatch_profiles = ["kanban-orchestrator", "kanban-reviewer", "default"]`
                     (holds `local-pool` cards safely in queue without 503
-                    retry failures while Gemini planning continues unaffected)
+                    retry failures while Gemini planning & reviews continue unaffected)
+
+Also periodically verifies live `GET /api/config` so manual or Ansible edits
+cannot leave `dispatch_profiles` / `max_in_progress_per_profile` drifted.
 """
 
 from __future__ import annotations
@@ -32,8 +35,8 @@ DEFAULT_GPU_WORKERS = {
     "rtxserver": "http://rtxserver.swage:11435/health",
     "rtx-greed": "http://rtx-greed.swage:11435/health",
 }
-ORCHESTRATOR_ONLY_PROFILES = ["kanban-orchestrator", "default"]
-ALL_PROFILES = ["kanban-orchestrator", "local-pool", "default"]
+ORCHESTRATOR_ONLY_PROFILES = ["kanban-orchestrator", "kanban-reviewer", "default"]
+ALL_PROFILES = ["kanban-orchestrator", "kanban-reviewer", "local-pool", "default"]
 
 
 def _vault_read_secret(kv_subpath: str) -> dict[str, Any]:
@@ -70,9 +73,22 @@ def _probe(url: str, timeout: float = 2.0) -> bool:
         return False
 
 
+def _desired_kanban_cfg(healthy_count: int) -> dict[str, Any]:
+    if healthy_count == 0:
+        return {
+            "dispatch_profiles": ORCHESTRATOR_ONLY_PROFILES,
+            "max_in_progress_per_profile": 1,
+        }
+    return {
+        "dispatch_profiles": ALL_PROFILES,
+        "max_in_progress_per_profile": healthy_count,
+    }
+
+
 def main(
     gpu_workers: dict[str, str] | None = None,
     debounce_ticks: int = 2,
+    reconcile_every_ticks: int = 10,
 ) -> dict[str, Any]:
     workers = gpu_workers or DEFAULT_GPU_WORKERS
     status = {name: _probe(url) for name, url in workers.items()}
@@ -87,44 +103,53 @@ def main(
     else:
         streak = 1
 
+    ticks_since_reconcile = int(prev.get("ticks_since_reconcile", 0)) + 1
     applied = prev.get("applied_healthy_count")
     changed = False
+    drifted = False
 
-    if streak >= debounce_ticks or applied is None:
-        if applied != healthy_count:
-            secrets = _vault_read_secret("homelab/windmill-workflows/hermes")
-            api_url = (secrets.get("hermes_api_url") or os.environ.get("HERMES_API_URL", "http://hermes.swage:9120")).rstrip("/")
-            token = secrets["hermes_dashboard_token"]
-            headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+    should_apply = (streak >= debounce_ticks or applied is None) and applied != healthy_count
+    should_reconcile = (
+        not should_apply
+        and applied is not None
+        and streak >= debounce_ticks
+        and ticks_since_reconcile >= reconcile_every_ticks
+    )
 
-            if healthy_count == 0:
-                payload: dict[str, Any] = {
-                    "config": {
-                        "kanban": {
-                            "dispatch_profiles": ORCHESTRATOR_ONLY_PROFILES,
-                            "max_in_progress_per_profile": 1,
-                        }
-                    }
-                }
-            else:
-                payload = {
-                    "config": {
-                        "kanban": {
-                            "dispatch_profiles": ALL_PROFILES,
-                            "max_in_progress_per_profile": healthy_count,
-                        }
-                    }
-                }
+    if should_apply or should_reconcile:
+        secrets = _vault_read_secret("homelab/windmill-workflows/hermes")
+        api_url = (secrets.get("hermes_api_url") or os.environ.get("HERMES_API_URL", "http://hermes.swage:9120")).rstrip("/")
+        token = secrets["hermes_dashboard_token"]
+        headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+        desired = _desired_kanban_cfg(healthy_count)
 
+        if should_reconcile:
+            ticks_since_reconcile = 0
+            cfg_resp = requests.get(f"{api_url}/api/config", headers=headers, timeout=15)
+            cfg_resp.raise_for_status()
+            live_raw = cfg_resp.json()
+            live_cfg = live_raw.get("config") if isinstance(live_raw.get("config"), dict) else live_raw
+            live_kanban = (live_cfg.get("kanban") or {}) if isinstance(live_cfg, dict) else {}
+            if (
+                live_kanban.get("dispatch_profiles") != desired["dispatch_profiles"]
+                or live_kanban.get("max_in_progress_per_profile") != desired["max_in_progress_per_profile"]
+            ):
+                drifted = True
+                should_apply = True
+
+        if should_apply:
+            payload: dict[str, Any] = {"config": {"kanban": desired}}
             resp = requests.put(f"{api_url}/api/config", json=payload, headers=headers, timeout=15)
             resp.raise_for_status()
             applied = healthy_count
+            ticks_since_reconcile = 0
             changed = True
 
     new_state = {
         "streak_count_val": healthy_count,
         "streak": streak,
         "applied_healthy_count": applied,
+        "ticks_since_reconcile": ticks_since_reconcile,
         "workers": status,
     }
     if wmill:
@@ -135,4 +160,5 @@ def main(
         "healthy_count": healthy_count,
         "applied_healthy_count": applied,
         "changed": changed,
+        "drifted": drifted,
     }

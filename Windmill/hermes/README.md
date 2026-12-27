@@ -16,6 +16,6 @@ Runs on k3s `windmill-workers-default` with `/mnt/obsidian` mounted RWX from Cep
 
 | Script | Windmill Path | Trigger |
 | :--- | :--- | :--- |
-| `obsidian_to_kanban.py` | `f/hermes/obsidian_to_kanban` | Schedule: `0,10,20,30,40,50 * * * * *` (every 10s) |
-| `kanban_to_obsidian_and_ha.py` | `f/hermes/kanban_to_obsidian_and_ha` | Webhook from `Hermes` VM hook + Schedule: `5,15,25,35,45,55 * * * * *` (every 10s, two-way delete sync) |
-| `gpu_pool_controller.py` | `f/hermes/gpu_pool_controller` | Schedule: `*/30 * * * * *` (every 30s) |
+| `obsidian_to_kanban.py` | `f/hermes/obsidian_to_kanban` | Schedule: `0,20,40 * * * * *` (every 20s) |
+| `kanban_to_obsidian_and_ha.py` | `f/hermes/kanban_to_obsidian_and_ha` | Instant webhook from Hermes native Kanban + human-input hooks + Safety-net schedule: `30 * * * * *` (every 60s, two-way delete sync) |
+| `gpu_pool_controller.py` | `f/hermes/gpu_pool_controller` | Schedule: `*/30 * * * * *` (every 30s, periodic live config drift check) |

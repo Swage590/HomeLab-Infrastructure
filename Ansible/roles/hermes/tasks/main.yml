@@ -202,7 +202,7 @@
   when: _vault_ssh_host_ca.status | default(0) == 200 and (_vault_ssh_host_ca.content | default('') | trim) != ''
   tags: vault-host-ca-trust
 
-- name: Deploy ~/bin homelab wrappers (op-hermes, gh-op, ak-api, wm-api, homelab-ansible)
+- name: Deploy ~/bin homelab wrappers (op-hermes, gh-op, git-op, ak-api, wm-api, homelab-ansible)
   ansible.builtin.template:
     src: "{{ item }}.sh.j2"
     dest: "/home/{{ hermes_owner }}/bin/{{ item }}"
@@ -212,6 +212,7 @@
   loop:
     - op-hermes
     - gh-op
+    - git-op
     - ak-api
     - wm-api
     - homelab-ansible
@@ -250,13 +251,16 @@
     force: true
   loop: "{{ _obsidian_skills.files | default([]) }}"
 
-- name: Deploy idempotent Hermes config.yaml merge helper
+- name: Deploy idempotent Hermes config.yaml & hook-allowlist merge helpers
   ansible.builtin.copy:
-    src: patch_hermes_config.py
-    dest: "{{ hermes_homelab_dir }}/ansible-helpers/patch_hermes_config.py"
+    src: "{{ item }}"
+    dest: "{{ hermes_homelab_dir }}/ansible-helpers/{{ item }}"
     owner: "{{ hermes_owner }}"
     group: "{{ hermes_owner }}"
     mode: "0755"
+  loop:
+    - patch_hermes_config.py
+    - patch_shell_hooks_allowlist.py
 
 - name: Deploy Hermes -> Windmill notification hook
   ansible.builtin.template:
@@ -271,10 +275,15 @@
     path: "{{ hermes_bin }}"
   register: _hermes_bin_stat
 
-- name: Check whether patch helper script already exists on target
+- name: Check whether patch helper scripts already exist on target
   ansible.builtin.stat:
     path: "{{ hermes_homelab_dir }}/ansible-helpers/patch_hermes_config.py"
   register: _patch_helper_stat
+
+- name: Check whether allowlist helper script already exists on target
+  ansible.builtin.stat:
+    path: "{{ hermes_homelab_dir }}/ansible-helpers/patch_shell_hooks_allowlist.py"
+  register: _allowlist_helper_stat
 
 - name: Remind operator if Hermes Agent is not yet installed on this host
   ansible.builtin.debug:
@@ -286,18 +295,61 @@
 
 - name: Configure Hermes profiles, config.yaml, and gateway service
   when: _hermes_bin_stat.stat.exists
+  vars:
+    _notify_hook_script: "{{ hermes_home }}/agent-hooks/hermes-windmill-notify.sh"
+    _worker_kanban_hooks:
+      kanban_task_completed:
+        - command: "{{ hermes_home }}/agent-hooks/hermes-windmill-notify.sh kanban"
+          timeout: 10
+      kanban_task_blocked:
+        - command: "{{ hermes_home }}/agent-hooks/hermes-windmill-notify.sh kanban"
+          timeout: 10
+    _root_hooks:
+      on_human_input_request:
+        - command: "{{ hermes_home }}/agent-hooks/hermes-windmill-notify.sh waiting"
+          timeout: 10
+      on_human_input_resolved:
+        - command: "{{ hermes_home }}/agent-hooks/hermes-windmill-notify.sh resolved"
+          timeout: 10
+      on_kanban_task_updated:
+        - command: "{{ hermes_home }}/agent-hooks/hermes-windmill-notify.sh kanban"
+          timeout: 10
+      on_kanban_worker_exited:
+        - command: "{{ hermes_home }}/agent-hooks/hermes-windmill-notify.sh kanban_exit"
+          timeout: 10
+    _root_allowlist_entries:
+      - event: on_human_input_request
+        command: "{{ hermes_home }}/agent-hooks/hermes-windmill-notify.sh waiting"
+      - event: on_human_input_resolved
+        command: "{{ hermes_home }}/agent-hooks/hermes-windmill-notify.sh resolved"
+      - event: on_kanban_task_updated
+        command: "{{ hermes_home }}/agent-hooks/hermes-windmill-notify.sh kanban"
+      - event: on_kanban_worker_exited
+        command: "{{ hermes_home }}/agent-hooks/hermes-windmill-notify.sh kanban_exit"
+    _worker_allowlist_entries:
+      - event: kanban_task_completed
+        command: "{{ hermes_home }}/agent-hooks/hermes-windmill-notify.sh kanban"
+      - event: kanban_task_blocked
+        command: "{{ hermes_home }}/agent-hooks/hermes-windmill-notify.sh kanban"
   block:
-    - name: Check whether kanban-orchestrator and local-pool profiles exist
+    - name: Check whether kanban-orchestrator, kanban-reviewer, and local-pool profiles exist
       ansible.builtin.stat:
         path: "{{ hermes_home }}/profiles/{{ item }}/config.yaml"
       loop:
         - "{{ hermes_orchestrator_profile }}"
         - "{{ hermes_worker_profile }}"
+        - "{{ hermes_reviewer_profile }}"
       register: _hermes_profile_stats
 
     - name: Bootstrap missing Hermes Kanban profiles via `hermes profile create --clone`
       ansible.builtin.command:
-        argv: "{{ _hermes_runuser_prefix + [hermes_bin, 'profile', 'create', item.item, '--clone', '--no-alias', '--description', (hermes_orchestrator_description if item.item == hermes_orchestrator_profile else hermes_worker_description)] }}"
+        argv: >-
+          {{ _hermes_runuser_prefix + [
+            hermes_bin, 'profile', 'create', item.item, '--clone', '--no-alias', '--description',
+            (hermes_orchestrator_description if item.item == hermes_orchestrator_profile
+             else (hermes_reviewer_description if item.item == hermes_reviewer_profile
+                   else hermes_worker_description))
+          ] }}
       loop: "{{ _hermes_profile_stats.results }}"
       when: not item.stat.exists
       changed_when: true
@@ -310,10 +362,12 @@
           desc: "{{ hermes_orchestrator_description }}"
         - name: "{{ hermes_worker_profile }}"
           desc: "{{ hermes_worker_description }}"
+        - name: "{{ hermes_reviewer_profile }}"
+          desc: "{{ hermes_reviewer_description }}"
       when: not ansible_check_mode
       changed_when: false
 
-    - name: Patch root ~/.hermes/config.yaml (webapp, OIDC, kanban, clarify_timeout)
+    - name: Patch root ~/.hermes/config.yaml (webapp, OIDC, kanban, hooks, clarify_timeout)
       vars:
         _root_patch:
           agent:
@@ -341,6 +395,8 @@
             review_dispatch: true
             max_in_progress: "{{ hermes_kanban_max_in_progress | int }}"
             failure_limit: "{{ hermes_kanban_failure_limit | int }}"
+            dispatch_stale_timeout_seconds: "{{ hermes_kanban_dispatch_stale_timeout_seconds | int }}"
+          hooks: "{{ _root_hooks }}"
         _helper_script: "{{ (hermes_homelab_dir ~ '/ansible-helpers/patch_hermes_config.py') if _patch_helper_stat.stat.exists else (role_path ~ '/files/patch_hermes_config.py') }}"
       ansible.builtin.command:
         argv: "{{ _hermes_runuser_prefix + ['/usr/bin/python3', _helper_script, '--config', hermes_home ~ '/config.yaml', '--patch-json', (_root_patch | to_json)] + (['--check'] if ansible_check_mode else []) }}"
@@ -348,6 +404,16 @@
       register: _root_cfg_patch
       changed_when: "'CHANGED' in _root_cfg_patch.stdout"
       notify: Restart hermes-gateway
+
+    - name: Pre-approve root shell hooks in ~/.hermes/shell-hooks-allowlist.json
+      vars:
+        _allowlist_script: "{{ (hermes_homelab_dir ~ '/ansible-helpers/patch_shell_hooks_allowlist.py') if _allowlist_helper_stat.stat.exists else (role_path ~ '/files/patch_shell_hooks_allowlist.py') }}"
+      ansible.builtin.command:
+        argv: "{{ _hermes_runuser_prefix + ['/usr/bin/python3', _allowlist_script, '--allowlist', hermes_home ~ '/shell-hooks-allowlist.json', '--entries-json', (_root_allowlist_entries | to_json)] + (['--check'] if ansible_check_mode else []) }}"
+      when: not (ansible_check_mode and not _allowlist_helper_stat.stat.exists)
+      check_mode: false
+      register: _root_allowlist_patch
+      changed_when: "'CHANGED' in _root_allowlist_patch.stdout"
 
     - name: Patch kanban-orchestrator profile config.yaml (Gemini 4 Neon + Gemini 3.8 Flash aux — 0-GPU independent)
       vars:
@@ -382,7 +448,7 @@
               enabled: false
           webapp:
             enabled: false
-          hooks: {}
+          hooks: "{{ _worker_kanban_hooks }}"
         _helper_script: "{{ (hermes_homelab_dir ~ '/ansible-helpers/patch_hermes_config.py') if _patch_helper_stat.stat.exists else (role_path ~ '/files/patch_hermes_config.py') }}"
       ansible.builtin.command:
         argv: "{{ _hermes_runuser_prefix + ['/usr/bin/python3', _helper_script, '--config', hermes_home ~ '/profiles/' ~ hermes_orchestrator_profile ~ '/config.yaml', '--patch-json', (_orch_patch | to_json)] + (['--check'] if ansible_check_mode else []) }}"
@@ -390,6 +456,48 @@
       check_mode: false
       register: _orch_cfg_patch
       changed_when: "'CHANGED' in _orch_cfg_patch.stdout"
+
+    - name: Patch kanban-reviewer profile config.yaml (Gemini 3.8 Flash independent reviewer — 0-GPU independent)
+      vars:
+        _reviewer_aux:
+          provider: "{{ hermes_reviewer_provider }}"
+          model: "{{ hermes_reviewer_model }}"
+          max_concurrency: 2
+        _reviewer_patch:
+          model:
+            default: "{{ hermes_reviewer_model }}"
+            provider: "{{ hermes_reviewer_provider }}"
+            base_url: "{{ hermes_reviewer_base_url }}"
+          agent:
+            reasoning_effort: "{{ hermes_reviewer_reasoning_effort }}"
+            reasoning_overrides:
+              gemini-3.8-flash: "{{ hermes_reviewer_reasoning_effort }}"
+            max_turns: "{{ hermes_reviewer_max_turns | int }}"
+            clarify_timeout: 0
+          auxiliary:
+            compression: "{{ _reviewer_aux }}"
+            title_generation: "{{ _reviewer_aux }}"
+            session_search: "{{ _reviewer_aux }}"
+            web_extract: "{{ _reviewer_aux }}"
+            vision: "{{ _reviewer_aux }}"
+            background_review: "{{ _reviewer_aux }}"
+          platform_toolsets:
+            cli: "{{ hermes_reviewer_toolsets }}"
+          platforms:
+            api_server:
+              enabled: false
+            homeassistant:
+              enabled: false
+          webapp:
+            enabled: false
+          hooks: "{{ _worker_kanban_hooks }}"
+        _helper_script: "{{ (hermes_homelab_dir ~ '/ansible-helpers/patch_hermes_config.py') if _patch_helper_stat.stat.exists else (role_path ~ '/files/patch_hermes_config.py') }}"
+      ansible.builtin.command:
+        argv: "{{ _hermes_runuser_prefix + ['/usr/bin/python3', _helper_script, '--config', hermes_home ~ '/profiles/' ~ hermes_reviewer_profile ~ '/config.yaml', '--patch-json', (_reviewer_patch | to_json)] + (['--check'] if ansible_check_mode else []) }}"
+      when: not (ansible_check_mode and not _hermes_profile_stats.results[2].stat.exists)
+      check_mode: false
+      register: _reviewer_cfg_patch
+      changed_when: "'CHANGED' in _reviewer_cfg_patch.stdout"
 
     - name: Patch local-pool profile config.yaml (Traefik http://llm.swage/v1 pool)
       vars:
@@ -425,7 +533,7 @@
               enabled: false
           webapp:
             enabled: false
-          hooks: {}
+          hooks: "{{ _worker_kanban_hooks }}"
         _helper_script: "{{ (hermes_homelab_dir ~ '/ansible-helpers/patch_hermes_config.py') if _patch_helper_stat.stat.exists else (role_path ~ '/files/patch_hermes_config.py') }}"
       ansible.builtin.command:
         argv: "{{ _hermes_runuser_prefix + ['/usr/bin/python3', _helper_script, '--config', hermes_home ~ '/profiles/' ~ hermes_worker_profile ~ '/config.yaml', '--patch-json', (_worker_patch | to_json)] + (['--check'] if ansible_check_mode else []) }}"
@@ -434,7 +542,24 @@
       register: _worker_cfg_patch
       changed_when: "'CHANGED' in _worker_cfg_patch.stdout"
 
-    - name: Template SOUL.md for kanban-orchestrator and local-pool
+    - name: Pre-approve Kanban lifecycle shell hooks on worker profiles
+      vars:
+        _allowlist_script: "{{ (hermes_homelab_dir ~ '/ansible-helpers/patch_shell_hooks_allowlist.py') if _allowlist_helper_stat.stat.exists else (role_path ~ '/files/patch_shell_hooks_allowlist.py') }}"
+      ansible.builtin.command:
+        argv: "{{ _hermes_runuser_prefix + ['/usr/bin/python3', _allowlist_script, '--allowlist', hermes_home ~ '/profiles/' ~ item.profile ~ '/shell-hooks-allowlist.json', '--entries-json', (_worker_allowlist_entries | to_json)] + (['--check'] if ansible_check_mode else []) }}"
+      loop:
+        - profile: "{{ hermes_orchestrator_profile }}"
+          exists: "{{ _hermes_profile_stats.results[0].stat.exists }}"
+        - profile: "{{ hermes_worker_profile }}"
+          exists: "{{ _hermes_profile_stats.results[1].stat.exists }}"
+        - profile: "{{ hermes_reviewer_profile }}"
+          exists: "{{ _hermes_profile_stats.results[2].stat.exists }}"
+      when: not (ansible_check_mode and (not item.exists or not _allowlist_helper_stat.stat.exists))
+      check_mode: false
+      register: _worker_allowlist_patch
+      changed_when: "'CHANGED' in _worker_allowlist_patch.stdout"
+
+    - name: Template SOUL.md for kanban-orchestrator, kanban-reviewer, and local-pool
       ansible.builtin.template:
         src: "{{ item.src }}"
         dest: "{{ hermes_home }}/profiles/{{ item.profile }}/SOUL.md"
@@ -448,6 +573,9 @@
         - src: local-pool-SOUL.md.j2
           profile: "{{ hermes_worker_profile }}"
           exists: "{{ _hermes_profile_stats.results[1].stat.exists }}"
+        - src: kanban-reviewer-SOUL.md.j2
+          profile: "{{ hermes_reviewer_profile }}"
+          exists: "{{ _hermes_profile_stats.results[2].stat.exists }}"
       when: not (ansible_check_mode and not item.exists)
 
     - name: Template hermes-gateway.service systemd user unit

@@ -23,10 +23,18 @@ for arg in "$@"; do
 done
 
 # Ensure OP_SERVICE_ACCOUNT_TOKEN is available for vault-password.sh & op-hermes
-ENV_FILE="${HERMES_HOME:-$HOME/.hermes}/.env"
-if [[ -z "${OP_SERVICE_ACCOUNT_TOKEN:-}" && -f "$ENV_FILE" ]]; then
-  OP_SERVICE_ACCOUNT_TOKEN="$(grep '^OP_SERVICE_ACCOUNT_TOKEN=' "$ENV_FILE" | head -1 | cut -d= -f2- || true)"
-  export OP_SERVICE_ACCOUNT_TOKEN
+# (fall back to root ~/.hermes/.env when HERMES_HOME points at a profile directory)
+if [[ -z "${OP_SERVICE_ACCOUNT_TOKEN:-}" ]]; then
+  for _env_file in "${HERMES_HOME:-$HOME/.hermes}/.env" "$HOME/.hermes/.env"; do
+    [[ -f "$_env_file" ]] || continue
+    _val="$(grep '^OP_SERVICE_ACCOUNT_TOKEN=' "$_env_file" | head -1 | cut -d= -f2- || true)"
+    if [[ -n "$_val" ]]; then
+      OP_SERVICE_ACCOUNT_TOKEN="$_val"
+      export OP_SERVICE_ACCOUNT_TOKEN
+      break
+    fi
+  done
+  unset _env_file _val
 fi
 
 if (( DO_SYNC )); then

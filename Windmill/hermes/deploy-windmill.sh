@@ -85,13 +85,13 @@ upsert_schedule() {
 echo "=== [3/3] Creating/updating schedules ==="
 upsert_schedule "f/hermes/obsidian_to_kanban_sched" \
   "f/hermes/obsidian_to_kanban" \
-  "0,10,20,30,40,50 * * * * *" \
-  "Poll /mnt/obsidian/Hermes Queue every 10s (staggered at :00/:10/...)"
+  "0,20,40 * * * * *" \
+  "Poll /mnt/obsidian/Hermes Queue every 20s"
 
 upsert_schedule "f/hermes/kanban_to_obsidian_sched" \
   "f/hermes/kanban_to_obsidian_and_ha" \
-  "5,15,25,35,45,55 * * * * *" \
-  "Reconcile Hermes Kanban status, results & two-way deletions every 10s (staggered at :05/:15/...)"
+  "30 * * * * *" \
+  "Safety-net reconcile of Hermes Kanban status, results & two-way deletions every 60s (instant updates arrive via Hermes lifecycle hooks)"
 
 upsert_schedule "f/hermes/gpu_pool_controller_sched" \
   "f/hermes/gpu_pool_controller" \

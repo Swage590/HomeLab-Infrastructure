@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Git wrapper injecting Hermes's transient GitHub PAT from 1Password (`Hermes` vault)
+# via an in-memory credential helper (never written to disk or argv).
+#
+# Usage: git-op push -u origin <branch>
+#        git-op fetch origin
+#        git-op pull --ff-only
+set -euo pipefail
+
+if [[ -z "${GH_TOKEN:-}" ]]; then
+  GH_TOKEN="$(op-hermes item get 'Hermes GitHub Personal Access Token' --vault Hermes --fields credential --reveal < /dev/null)"
+  export GH_TOKEN
+fi
+[[ -n "${GH_TOKEN:-}" ]] || { echo "ERROR: failed to fetch GH_TOKEN from 1Password" >&2; exit 1; }
+
+exec git \
+  -c credential.helper='!f() { echo "username=x-access-token"; echo "password=${GH_TOKEN}"; }; f' \
+  "$@"
