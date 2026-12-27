@@ -276,22 +276,44 @@ def _extract_dep_tasks(data: dict[str, Any]) -> list[dict[str, Any]]:
     return []
 
 
+def _is_escalated_triage(task: dict[str, Any]) -> bool:
+    """True if a `triage` card was escalated by block_loop_detected / prior runs (not a fresh intake)."""
+    return (
+        int(task.get("block_recurrences") or 0) > 0
+        or int(task.get("consecutive_failures") or 0) > 0
+        or task.get("started_at") is not None
+        or bool(task.get("last_failure_error"))
+        or bool(task.get("block_kind"))
+    )
+
+
+def _is_parked_subtask(task: dict[str, Any]) -> bool:
+    status = str(task.get("status") or "").lower()
+    if status == "blocked":
+        return True
+    if status == "triage" and _is_escalated_triage(task):
+        return True
+    return False
+
+
 def _find_blocked_subtasks(
     api_url: str,
     headers: dict[str, str],
     root_id: str,
     root_data: dict[str, Any],
 ) -> list[dict[str, Any]]:
-    """Return blocked prerequisite subtasks of a root card (direct first, then transitive BFS)."""
+    """Return blocked, escalated-triage, or scheduled prerequisite subtasks (transitive BFS)."""
     direct = _extract_dep_tasks(root_data)
-    blocked = [d for d in direct if str(d.get("status") or "").lower() == "blocked" and d.get("id")]
+    blocked = [d for d in direct if _is_parked_subtask(d) and d.get("id")]
     if blocked:
         return blocked
 
-    # Transitive fallback for multi-hop DAGs where the blocked card isn't directly linked to root
+    # Transitive BFS across multi-hop DAGs; collect blocked/escalated first, and scheduled as fallback.
     seen: set[str] = {root_id}
     queue: list[str] = [str(d["id"]) for d in direct if d.get("id")]
-    found: list[dict[str, Any]] = []
+    found_blocked: list[dict[str, Any]] = []
+    found_scheduled: list[dict[str, Any]] = []
+    has_active = False
     while queue:
         tid = queue.pop(0)
         if tid in seen:
@@ -304,14 +326,24 @@ def _find_blocked_subtasks(
         task = data.get("task") or {}
         if str(task.get("idempotency_key") or "").startswith("obsidian:"):
             continue
-        if str(task.get("status") or "").lower() == "blocked":
-            found.append(task)
+        st = str(task.get("status") or "").lower()
+        if st in {"running", "ready", "review"}:
+            has_active = True
+        if _is_parked_subtask(task):
+            found_blocked.append(task)
+            continue
+        if st == "scheduled":
+            found_scheduled.append(task)
             continue
         for dep in _extract_dep_tasks(data):
             dep_id = str(dep.get("id") or "").strip()
             if dep_id and dep_id not in seen:
                 queue.append(dep_id)
-    return found
+    if found_blocked:
+        return found_blocked
+    if found_scheduled and not has_active:
+        return found_scheduled
+    return []
 
 
 def _select_blocked_targets(
@@ -609,6 +641,14 @@ def main(auto_promote_triage: bool = True) -> dict[str, Any]:
         ]
         for t in triage_tasks:
             tid = t["id"]
+            # Never auto-promote cards that Hermes escalated to `triage` via block_loop_detected
+            # or retry exhaustion — promoting those causes infinite re-claim loops.
+            if _is_escalated_triage(t):
+                summary["skipped"].append({
+                    "kanban_id": tid,
+                    "reason": "escalated/previously-run triage card; left in triage for human review",
+                })
+                continue
             assignee = (t.get("assignee") or "").strip()
             patch_body: dict[str, Any] = {"status": "ready"}
             if assignee in {"", "default"}:

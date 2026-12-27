@@ -129,6 +129,7 @@ def _upsert_result_block(body: str, status: str, result_text: str, run_info: str
         "done": "✅ Done",
         "review": "👀 Ready for Review",
         "blocked": "⚠️ Blocked / Needs Input",
+        "scheduled": "⏱️ Scheduled / Parked",
         "running": "⚙️ Running",
         "queued": "⏳ Queued",
     }.get(status, status)
@@ -279,50 +280,92 @@ def _collect_dag_subtasks(
     return list(by_id.values())
 
 
+def _is_escalated_triage(task: dict[str, Any]) -> bool:
+    return (
+        int(task.get("block_recurrences") or 0) > 0
+        or int(task.get("consecutive_failures") or 0) > 0
+        or task.get("started_at") is not None
+        or bool(task.get("last_failure_error"))
+        or bool(task.get("block_kind"))
+    )
+
+
+def _format_wake_ts(raw_ts: Any) -> str:
+    try:
+        epoch = int(raw_ts)
+        if epoch > 0:
+            return datetime.fromtimestamp(epoch).strftime("%Y-%m-%d %H:%M")
+    except (TypeError, ValueError, OSError):
+        pass
+    return ""
+
+
 def _summarize_blocked_children(
     api_url: str,
     headers: dict[str, str],
-    dep_blocked: list[dict[str, Any]],
+    dep_parked: list[dict[str, Any]],
 ) -> str:
-    """Build a compact Markdown bullet list explaining which child cards are blocked."""
-    lines: list[str] = []
-    for child in dep_blocked:
+    """Build a Markdown summary for blocked, escalated-triage, or scheduled subtasks.
+
+    If a parked subtask has an agent comment containing a fenced code block (e.g. a
+    copy-paste human checkpoint snippet), include that snippet directly so Swage can
+    run it straight from Obsidian without digging into Hermes comments.
+    """
+    blocks: list[str] = []
+    for child in dep_parked:
         cid = str(child.get("id") or "").strip()
         title = str(child.get("title") or cid).strip()
+        st = str(child.get("status") or "").lower()
+        wake = _format_wake_ts(child.get("scheduled_until")) if st == "scheduled" else ""
+        status_tag = f"scheduled until {wake}" if wake else st
         detail = ""
+        snippet_comment = ""
         if cid:
             try:
                 r = requests.get(f"{api_url}/api/plugins/kanban/tasks/{cid}", headers=headers, timeout=10)
                 if r.ok:
                     cd = r.json()
                     ct = cd.get("task") or {}
+                    if not wake and st == "scheduled":
+                        wake = _format_wake_ts(ct.get("scheduled_until"))
+                        if wake:
+                            status_tag = f"scheduled until {wake}"
                     detail = (
                         str(ct.get("latest_summary") or "").strip()
                         or str(ct.get("result") or "").strip()
                         or str(ct.get("last_failure_error") or "").strip()
                     )
-                    if not detail:
-                        c_comments = [
-                            c for c in (cd.get("comments") or [])
-                            if str(c.get("author") or "").strip().lower() not in {"swage", "user"}
-                        ]
-                        if c_comments:
-                            detail = str(c_comments[-1].get("body") or "").strip().splitlines()[0]
+                    c_comments = [
+                        c for c in (cd.get("comments") or [])
+                        if str(c.get("author") or "").strip().lower() not in {"swage", "user"}
+                    ]
+                    # Prefer the newest agent comment containing a fenced code block (copy-paste checkpoint)
+                    for c in reversed(c_comments):
+                        cbody = str(c.get("body") or "").strip()
+                        if "```" in cbody:
+                            snippet_comment = cbody
+                            break
+                    if not detail and c_comments:
+                        detail = str(c_comments[-1].get("body") or "").strip().splitlines()[0]
             except Exception:
                 pass
         if len(detail) > 1000:
             detail = detail[:997].rstrip() + "..."
-        bullet = f"- **`{cid}`** ({title})"
+        bullet = f"- **`{cid}`** ({title} — *{status_tag}*)"
         if detail:
             bullet += f": {detail}"
-        lines.append(bullet)
-    if not lines:
+        if snippet_comment:
+            if len(snippet_comment) > 3500:
+                snippet_comment = snippet_comment[:3497].rstrip() + "\n..."
+            bullet += f"\n\n{snippet_comment}"
+        blocks.append(bullet)
+    if not blocks:
         return ""
-    if len(lines) == 1:
-        heading = "**Blocked subtask (write under `## Reply` and set `status: ready` to unblock):**"
+    if len(blocks) == 1:
+        heading = "**Subtask waiting for action (write under `## Reply` and set `status: ready` to unblock):**"
     else:
-        heading = "**Blocked subtasks (mention task ID(s) like `t_xxxxxxxx` under `## Reply` and set `status: ready`, or unblock in Hermes):**"
-    return f"{heading}\n" + "\n".join(lines)
+        heading = "**Subtasks waiting for action (mention task ID(s) like `t_xxxxxxxx` under `## Reply` and set `status: ready`, or unblock in Hermes):**"
+    return f"{heading}\n" + "\n\n".join(blocks)
 
 
 @contextmanager
@@ -593,17 +636,30 @@ def main(mode: str | None = None, event: dict[str, Any] | None = None) -> dict[s
         block_kind = str(task.get("block_kind") or "").lower()
         dep_total = len(link_tasks)
         dep_done = sum(1 for d in link_tasks if str(d.get("status") or "").lower() in {"done", "archived"})
-        dep_blocked = [d for d in link_tasks if str(d.get("status") or "").lower() == "blocked"]
+        dep_blocked = [
+            d for d in link_tasks
+            if str(d.get("status") or "").lower() == "blocked"
+            or (str(d.get("status") or "").lower() == "triage" and _is_escalated_triage(d))
+        ]
+        dep_scheduled = [d for d in link_tasks if str(d.get("status") or "").lower() == "scheduled"]
+        dep_parked = dep_blocked + dep_scheduled
         dep_blocked_ids = sorted(str(d.get("id") or "").strip() for d in dep_blocked if d.get("id"))
+        dep_parked_ids = sorted(str(d.get("id") or "").strip() for d in dep_parked if d.get("id"))
         dep_active = sum(
             1 for d in link_tasks
-            if str(d.get("status") or "").lower() in {"running", "ready", "scheduled", "review"}
+            if str(d.get("status") or "").lower() in {"running", "ready", "review"}
         )
 
         # Root cards parked waiting on child DAG workers display as `running` while active,
-        # or `blocked` if nothing is actively progressing and at least one child is blocked.
+        # `blocked` if nothing is active and any child is blocked/escalated, or `scheduled`
+        # if nothing is active and a child is parked on a wake timer.
         if raw_status == "todo" and (block_kind == "dependency" or dep_total > 0):
-            note_status = "blocked" if (dep_blocked and dep_active == 0) else "running"
+            if dep_blocked and dep_active == 0:
+                note_status = "blocked"
+            elif dep_scheduled and dep_active == 0:
+                note_status = "scheduled"
+            else:
+                note_status = "running"
         else:
             note_status = KANBAN_TO_NOTE_STATUS.get(raw_status, raw_status)
 
@@ -621,13 +677,18 @@ def main(mode: str | None = None, event: dict[str, Any] | None = None) -> dict[s
                 or str(task.get("last_failure_error") or "").strip()
             )
         result_text = _format_doc_links(task, result_text)
-        if dep_total > 0 and note_status in {"running", "blocked"}:
-            blocked_suffix = f" ({len(dep_blocked)} blocked)" if dep_blocked else ""
-            progress = f"Delegated subtasks: **{dep_done}/{dep_total}** completed{blocked_suffix}."
-            blocked_details = _summarize_blocked_children(api_url, headers, dep_blocked) if dep_blocked else ""
+        if dep_total > 0 and note_status in {"running", "blocked", "scheduled"}:
+            status_bits: list[str] = []
+            if dep_blocked:
+                status_bits.append(f"{len(dep_blocked)} blocked")
+            if dep_scheduled:
+                status_bits.append(f"{len(dep_scheduled)} scheduled")
+            suffix = f" ({', '.join(status_bits)})" if status_bits else ""
+            progress = f"Delegated subtasks: **{dep_done}/{dep_total}** completed{suffix}."
+            parked_details = _summarize_blocked_children(api_url, headers, dep_parked) if dep_parked else ""
             sections = [progress]
-            if blocked_details:
-                sections.append(blocked_details)
+            if parked_details:
+                sections.append(parked_details)
             if result_text:
                 sections.append(result_text)
             result_text = "\n\n".join(sections).strip()
@@ -637,11 +698,13 @@ def main(mode: str | None = None, event: dict[str, Any] | None = None) -> dict[s
             run_info += f" · subtasks: {dep_done}/{dep_total}"
             if dep_blocked:
                 run_info += f" ({len(dep_blocked)} blocked)"
+            elif dep_scheduled:
+                run_info += f" ({len(dep_scheduled)} scheduled)"
 
         # NB: built-in hash() is salted per process (PYTHONHASHSEED), so a
         # fingerprint containing it never matches across scheduled runs and
         # dedup silently fails -> note rewritten every minute. Use sha256.
-        fingerprint = f"{note_status}|{len(runs)}|{dep_done}/{dep_total}|{','.join(dep_blocked_ids)}|{hashlib.sha256(result_text.encode()).hexdigest()[:16]}"
+        fingerprint = f"{note_status}|{len(runs)}|{dep_done}/{dep_total}|{','.join(dep_parked_ids)}|{hashlib.sha256(result_text.encode()).hexdigest()[:16]}"
         prev = tasks_state.get(kanban_id) or {}
         prev_status = prev.get("status")
         prev_blocked_ids = set(prev.get("blocked_ids") or [])
@@ -657,9 +720,9 @@ def main(mode: str | None = None, event: dict[str, Any] | None = None) -> dict[s
                 continue
             fm["status"] = note_status
             fm["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M")
-            # Render ## Reply whenever the root or ANY subtask is blocked/in-review so partial
-            # blocks in parallel DAGs can be answered immediately without waiting for siblings.
-            include_reply = raw_status in {"review", "blocked"} or note_status == "blocked" or bool(dep_blocked_ids)
+            # Render ## Reply whenever the root or ANY subtask is blocked/scheduled/in-review so
+            # human checkpoints can be answered immediately from Obsidian.
+            include_reply = raw_status in {"review", "blocked"} or note_status in {"blocked", "scheduled"} or bool(dep_parked_ids)
             new_body = _upsert_result_block(body, note_status, result_text, run_info, include_reply)
             _atomic_write(path, _render_note(fm, new_body))
             out["updated_notes"].append({"file": path.name, "kanban_id": kanban_id, "status": note_status})
