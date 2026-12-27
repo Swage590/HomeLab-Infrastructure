@@ -15,10 +15,17 @@ freeipa_client_packages:
   - sssd
   - sssd-tools
   - libsss-sudo
+  # ipa-client-install imports `packaging` at runtime; the freeipa-client
+  # package does NOT pull it in as a hard dep on minimal Ubuntu 26.04 images,
+  # so enrollment crashes with ModuleNotFoundError: No module named 'packaging'.
+  # Verified missing on postgres/mariadb/op-connect (the smtp pilot already had it).
+  - python3-packaging
 
 # Enrollment account (least-privilege Enrollment Administrator).
 # Password lives in 1Password `Hermes` vault, item `FreeIPA Host Enrollment`,
-# field `credential` (fetched on the control node via op-hermes, no_log).
+# field `password` (fetched on the control node via op-hermes, no_log). The
+# item also carries a legacy `credential` field; `password` is the one verified
+# to authenticate (stdin-pipe kinit → KINIT_OK), so the role reads `password`.
 freeipa_client_enroll_principal: ipa-enroll
 freeipa_client_hermes_home: /home/swage/.hermes
 
@@ -35,10 +42,12 @@ freeipa_client_retire_local_users: false
 freeipa_client_legacy_users:
   - swage
   - hermes
-# Expected SSSD-resolved uid:gid for each legacy user (Phase 3 renumbering).
+# Expected SSSD-resolved uid:gid for each legacy user. Phase 3 renumbering moved
+# all FreeIPA identities into the 10000-59999 idrange (swage=10000, hermes=10001);
+# the old local 1000/1001 pins are obsolete and would fail the retirement assert.
 freeipa_client_expected_uids:
-  swage: "1000:1000"
-  hermes: "1001:1001"
+  swage: "10000:10000"
+  hermes: "10001:10001"
 
 # Admin kinit on IPA-1 for the hostgroup-add-member step (same credential
 # flow as roles/freeipa-policy: 1Password `FreeIPA Admin` on the control node).

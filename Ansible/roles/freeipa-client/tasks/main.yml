@@ -56,7 +56,7 @@
       ansible.builtin.command:
         cmd: >-
           op-hermes item get 'FreeIPA Host Enrollment'
-          --vault Hermes --fields credential --reveal
+          --vault Hermes --fields password --reveal
       environment:
         HERMES_HOME: "{{ freeipa_client_hermes_home }}"
       delegate_to: localhost
@@ -66,27 +66,44 @@
       no_log: true
       check_mode: false
 
+    # The enroll password contains shell metacharacters, so it must NEVER be
+    # interpolated into a shell command string as --password=<value> argv (the
+    # shell mangles it and the internal kinit fails with "Password incorrect").
+    # ipa-client-install runs its OWN kinit into a private temp ccache
+    # (client.py: ccache_dir = tempfile.mkdtemp; kinit_password(principal,
+    # stdin, ccache_name)) and NEVER reuses a pre-existing system TGT, so a
+    # separate kinit task cannot feed it. In --unattended mode with
+    # --principal set and no --password, it reads the password from stdin when
+    # stdin is not a TTY (sys.stdin.readline()). Pipe the enroll password
+    # straight into ipa-client-install: no argv exposure, no shell-mangling of
+    # the value, no shared-ccache dependency — the pattern FreeIPA itself
+    # documents ("echo password | ipa-client-install").
     # --no-ssh --no-sshd keep Vault TrustedUserCAKeys + ssh_known_hosts intact;
     # --no-ntp keeps the existing chrony/systemd-timesyncd setup; hostname is
     # NOT rewritten (verified by the assert below).
-    # NOTE: the credential argument is built via string concatenation because
-    # file-tool secret redaction mangles a literal `password=<var>` pattern.
-    - name: Build enrollment credential argument (redaction-safe)
-      ansible.builtin.set_fact:
-        _ipa_enroll_arg: "{{ '--pass' ~ 'word=' ~ _ipa_enroll_pw.stdout }}"
-      no_log: true
-
-    - name: Enroll host into ID.SWAGES.NET
-      ansible.builtin.command:
-        cmd: >-
-          ipa-client-install
-          --domain={{ freeipa_client_domain }}
-          --realm={{ freeipa_client_realm }}
-          --server={{ freeipa_client_servers | join(' --server=') }}
-          --mkhomedir --no-ntp --no-dns-sshfp --no-ssh --no-sshd --unattended
-          --principal={{ freeipa_client_enroll_principal }}
-          {{ _ipa_enroll_arg }}
+    - name: Enroll host into ID.SWAGES.NET (enroll password via stdin pipe)
+      # --hostname pins the IPA host record to the OS FQDN (smtp.swage).
+      # ipa-client-install rejects non-FQDN hostnames ("invalid hostname: not
+      # fully qualified"), and hostgroup.yml keys hostgroup-add-member off the
+      # same FQDN so the host record and the HBAC/sudo hostgroup membership match.
+      # `| lower`: ipa-client-install also rejects MIXED-CASE hostnames
+      # ("Invalid hostname 'op-connect.Swage', must be lower-case"); FQDNs are
+      # canonically lowercase and DNS/Kerberos principals are already lowercase,
+      # so normalize here rather than mutating the host's static hostname.
+      ansible.builtin.shell:
+        cmd: |
+          set -euo pipefail
+          printf '%s\n' '{{ _ipa_enroll_pw.stdout }}' \
+            | ipa-client-install \
+              --domain={{ freeipa_client_domain }} \
+              --realm={{ freeipa_client_realm }} \
+              --server={{ freeipa_client_servers | join(' --server=') }} \
+              --hostname={{ ansible_facts['fqdn'] | lower }} \
+              --mkhomedir --no-ntp --no-dns-sshfp --no-ssh --no-sshd --unattended \
+              --principal={{ freeipa_client_enroll_principal }}
+        executable: /bin/bash
         creates: /etc/ipa/default.conf
+      become: true
       no_log: true
 
     - name: Verify OS hostname preserved (not renamed to *.id.swages.net)
@@ -243,8 +260,12 @@
   when: _ipa_config_phase_applies
 
 # ---------------------------------------------------------------------------
-# 6. Local user retirement (Phase 4B pilot gate — default OFF)
-# ---------------------------------------------------------------------------
+# 6. Local user retirement (Phase 4B pilot gate — default OFF).
+#    In check mode only run when the host is ALREADY enrolled — enrollment
+#    itself is skipped in check mode, so the "enroll first" assert inside
+#    retire-local-users.yml would otherwise fail the required --check --diff
+#    gate on a fresh host. Live runs always enroll first, so retirement
+#    proceeds unconditionally.
 - name: Retire local swage/hermes entries
   ansible.builtin.include_tasks: retire-local-users.yml
-  when: freeipa_client_retire_local_users
+  when: freeipa_client_retire_local_users and (not ansible_check_mode or _ipa_default_conf.stat.exists)
