@@ -38,10 +38,13 @@
     group: root
     mode: '0644'
 
-- name: Create symbolic link /usr/bin/mailx -> /usr/bin/s-nail (Debian)
+- name: Create symbolic links /usr/bin/mail and /usr/bin/mailx -> /usr/bin/s-nail (Debian)
   ansible.builtin.file:
     src: /usr/bin/s-nail
-    dest: /usr/bin/mailx
+    dest: "{{ item }}"
     state: link
     force: true
+  loop:
+    - /usr/bin/mail
+    - /usr/bin/mailx
   when: ansible_facts['os_family'] == "Debian"

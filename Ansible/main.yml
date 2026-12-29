@@ -13,6 +13,9 @@
     - role: base
       become: true
       tags: base
+    - role: unattended_upgrades
+      become: true
+      tags: unattended_upgrades
     - role: auto_reboot
       become: true
       tags: auto_reboot
@@ -185,6 +188,8 @@
 - hosts: freeipa
   become: true
   roles:
+    - role: unattended_upgrades
+      tags: unattended_upgrades
     - role: auto_reboot
       tags: auto_reboot
     - role: freeipa-server

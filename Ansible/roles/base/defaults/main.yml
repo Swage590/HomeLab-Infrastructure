@@ -7,8 +7,6 @@ fallback_dns_servers:
   - "1.1.1.1"
   - "8.8.8.8"
 
-unattended_config_src: "files/50unattended-upgrades.js.j2"
-unattended_config_dest: "/etc/apt/apt.conf.d/50unattended-upgrades"
 tld_domain: Swage
 email_domain: swages.cloud
 

@@ -1,0 +1,69 @@
+---
+- name: Configure unattended-upgrades (Debian/Ubuntu)
+  when: ansible_facts['os_family'] == "Debian"
+  block:
+    - name: Install unattended-upgrades package
+      ansible.builtin.apt:
+        name: unattended-upgrades
+        state: present
+        update_cache: true
+
+    - name: Enable automatic updates
+      ansible.builtin.copy:
+        dest: /etc/apt/apt.conf.d/20auto-upgrades
+        content: |
+          APT::Periodic::Update-Package-Lists "1";
+          APT::Periodic::Download-Upgradeable-Packages "1";
+          APT::Periodic::AutocleanInterval "7";
+          APT::Periodic::Unattended-Upgrade "1";
+        owner: root
+        group: root
+        mode: '0644'
+
+    - name: Template custom 50unattended-upgrades config
+      ansible.builtin.template:
+        src: "{{ unattended_config_src }}"
+        dest: "{{ unattended_config_dest }}"
+        owner: root
+        group: root
+        mode: '0644'
+
+    - name: Ensure APT daily and upgrade timers are enabled and started
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+      loop:
+        - apt-daily.timer
+        - apt-daily-upgrade.timer
+
+    - name: Ensure unattended-upgrades shutdown hook service is enabled
+      ansible.builtin.systemd:
+        name: unattended-upgrades.service
+        enabled: true
+      when: not ansible_check_mode
+
+- name: Configure dnf-automatic (RedHat/Rocky)
+  when: ansible_facts['os_family'] == "RedHat"
+  block:
+    - name: Install dnf-automatic package
+      ansible.builtin.dnf:
+        name: dnf-automatic
+        state: present
+
+    - name: Deploy /etc/dnf/automatic.conf
+      ansible.builtin.template:
+        src: dnf-automatic.conf.j2
+        dest: "{{ dnf_automatic_config_dest }}"
+        owner: root
+        group: root
+        mode: '0644'
+
+    # Check-mode guard: dnf-automatic.timer does not exist during a dry run
+    # before dnf installs the package.
+    - name: Ensure dnf-automatic timer is enabled and started
+      ansible.builtin.systemd:
+        name: dnf-automatic.timer
+        enabled: true
+        state: started
+      when: not ansible_check_mode

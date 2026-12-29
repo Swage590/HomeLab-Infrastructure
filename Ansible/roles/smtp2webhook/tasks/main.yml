@@ -28,6 +28,7 @@
     owner: root
     group: root
     mode: "0755"
+  notify: Restart smtp2webhook
 
 - name: Copy requirements.txt
   ansible.builtin.copy:
@@ -45,6 +46,7 @@
     src: files/smtp2webhook.service
     dest: /etc/systemd/system/{{ service_name }}
     mode: "0644"
+  notify: Restart smtp2webhook
 
 - name: Reload systemd to read new service file
   ansible.builtin.systemd:

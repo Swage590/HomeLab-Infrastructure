@@ -20,6 +20,3 @@
 
 - name: Configure Email
   ansible.builtin.include_tasks: mailx-playbook.yaml
-
-- name: Ensure Auto-Update is Configured
-  ansible.builtin.include_tasks: unattended-upgrades-playbook.yaml

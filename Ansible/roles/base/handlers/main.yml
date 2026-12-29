@@ -3,20 +3,6 @@
     name: systemd-resolved
     state: restarted
 
-- name: Restart unattended-upgrades if systemd timer exists
-  ansible.builtin.systemd:
-    name: unattended-upgrades.service
-    state: restarted
-    enabled: true
-  failed_when: false
-
-- name: Ensure apt-daily-upgrade timer is enabled
-  ansible.builtin.systemd:
-    name: apt-daily-upgrade.timer
-    enabled: true
-    state: started
-  failed_when: false
-
 - name: Rebuild GRUB config
   ansible.builtin.shell: |
     if command -v update-grub >/dev/null 2>&1; then

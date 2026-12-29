@@ -4,7 +4,8 @@ Description=Run check-reboot.service daily
 [Timer]
 # Runs based on the Ansible variable defined
 OnCalendar={{ auto_reboot_time }}
-Persistent=true
+# Do not catch up missed windows outside the scheduled maintenance window
+Persistent=false
 
 [Install]
 WantedBy=timers.target

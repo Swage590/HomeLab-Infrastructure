@@ -1,4 +1,5 @@
 import asyncio
+import re
 import sys
 import requests
 from email.message import EmailMessage
@@ -6,6 +7,210 @@ from aiosmtpd.controller import Controller
 from aiosmtpd.handlers import AsyncMessage
 
 WEBHOOK_URL = '{{ discord_webhook_url }}'
+
+UU_SUBJECT_RE = re.compile(
+    r"unattended-upgrades result for\s+([^:]+):\s*(SUCCESS|FAILURE)",
+    re.IGNORECASE,
+)
+
+# Upstream dnf-automatic EmailEmitter subjects (note upstream "occured" spelling):
+#   "Updates applied on '<host>'."
+#   "Updates downloaded on '<host>'."
+#   "Updates available on '<host>'."
+#   "An error has occured on '<host>'."
+DNF_SUBJECT_RE = re.compile(
+    r"^(?:Updates\s+(applied|downloaded|available)|An error has occurr?ed)\s+on\s+'([^']+)'\.?$",
+    re.IGNORECASE,
+)
+
+
+def _plural(count: int, singular: str, plural: str | None = None) -> str:
+    word = singular if count == 1 else (plural or f"{singular}s")
+    return f"{count} {word}"
+
+
+def _extract_pkg_section(body: str, header_prefix: str, skip_origin_headers: bool = False) -> list[str]:
+    """Extract package tokens from a blank-line-delimited unattended-upgrades section."""
+    pattern = re.compile(
+        rf"^{re.escape(header_prefix)}\s*\n(.*?)(?:\n\n|\Z)",
+        re.MULTILINE | re.DOTALL,
+    )
+    match = pattern.search(body)
+    if not match:
+        return []
+
+    pkgs: list[str] = []
+    for line in match.group(1).splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if skip_origin_headers and stripped.endswith(":"):
+            continue
+        pkgs.extend(stripped.split())
+    return pkgs
+
+
+def format_dnf_automatic_summary(
+    subject: str, body: str
+) -> str | None:
+    """Return a compact Discord summary for dnf-automatic emails, or None if not a DNF email."""
+    subj_match = DNF_SUBJECT_RE.search(subject.strip())
+    if not subj_match:
+        return None
+
+    body = body.replace("\r\n", "\n").replace("\r", "\n")
+    action = subj_match.group(1)
+    host = subj_match.group(2).strip()
+
+    if action is None:
+        # "An error has occured on '<host>'."
+        lines = [f"❌ **{host}** — DNF Automatic (`FAILURE`)"]
+        # Drop the leading "An error has occured on '<host>':" header line if present
+        err_body = re.sub(
+            r"^An error has occurr?ed on\s+'[^']+':?\s*\n?",
+            "",
+            body.strip(),
+            flags=re.IGNORECASE,
+        ).strip()
+        if err_body:
+            if len(err_body) > 600:
+                err_body = err_body[:600] + "..."
+            lines.append(f"```\n{err_body}\n```")
+        return "\n".join(lines)
+
+    status = action.upper()
+    icon = "✅" if status == "APPLIED" else "ℹ️"
+    lines = [f"{icon} **{host}** — DNF Automatic (`{status}`)"]
+
+    # Parse DNF Transaction Summary counts (e.g. "Upgrade  12 Packages", "Install   1 Package")
+    summary_section = body
+    ts_idx = body.find("Transaction Summary")
+    if ts_idx != -1:
+        summary_section = body[ts_idx:]
+
+    labels = [
+        ("Upgrade", "Upgraded"),
+        ("Install", "Installed"),
+        ("Remove", "Removed"),
+        ("Downgrade", "Downgraded"),
+        ("Skip", "Skipped"),
+    ]
+    found_any = False
+    for key, label in labels:
+        m = re.search(
+            rf"^\s*{key}\s+(\d+)\s+Packages?\b",
+            summary_section,
+            re.MULTILINE | re.IGNORECASE,
+        )
+        if m:
+            count = int(m.group(1))
+            if count > 0:
+                lines.append(f"• **{label}:** {_plural(count, 'package')}")
+                found_any = True
+
+    if not found_any:
+        lines.append("• Updates processed (no package count found in summary).")
+
+    return "\n".join(lines)
+
+
+def format_unattended_upgrades_summary(
+    subject: str, rcpttos: list[str], body: str
+) -> str | None:
+    """Return a compact Discord summary for unattended-upgrades emails, or None for other emails."""
+    body = body.replace("\r\n", "\n").replace("\r", "\n")
+    subj_match = UU_SUBJECT_RE.search(subject)
+    is_uu_rcpt = any("unattupgrades@" in r.lower() for r in rcpttos)
+    if not subj_match and not is_uu_rcpt:
+        return None
+
+    if subj_match:
+        host = subj_match.group(1).strip()
+        status = subj_match.group(2).upper()
+    else:
+        host = rcpttos[0].split("-unattupgrades@")[0] if rcpttos else "unknown"
+        status = "FAILURE" if "failure" in subject.lower() else "SUCCESS"
+
+    reboot_required = (
+        "[reboot required]" in subject.lower()
+        or "Warning: A reboot is required" in body
+    )
+
+    upgraded = _extract_pkg_section(body, "Packages that were upgraded:")
+    attempted = _extract_pkg_section(body, "Packages that attempted to upgrade:")
+    removed = _extract_pkg_section(body, "Packages that were auto-removed:")
+    kept_back = _extract_pkg_section(
+        body,
+        "Packages with upgradable origin but kept back:",
+        skip_origin_headers=True,
+    )
+    kept_installed = _extract_pkg_section(
+        body, "Packages that were kept from being auto-removed:"
+    )
+    reboot_pkgs = _extract_pkg_section(
+        body, "The following packages require a reboot:"
+    )
+
+    if status == "FAILURE":
+        icon = "❌"
+    elif reboot_required:
+        icon = "🔄"
+    else:
+        icon = "✅"
+
+    status_label = f"`{status}` • Reboot Required" if reboot_required else f"`{status}`"
+    lines = [f"{icon} **{host}** — Unattended Upgrades ({status_label})"]
+
+    if upgraded:
+        lines.append(f"• **Upgraded:** {_plural(len(upgraded), 'package')}")
+    elif attempted:
+        lines.append(f"• **Attempted:** {_plural(len(attempted), 'package')}")
+
+    if removed:
+        lines.append(f"• **Auto-removed:** {_plural(len(removed), 'package')}")
+    if kept_back:
+        lines.append(f"• **Kept back:** {_plural(len(kept_back), 'package')}")
+    if kept_installed:
+        lines.append(
+            f"• **Kept from auto-remove:** {_plural(len(kept_installed), 'package')}"
+        )
+    if reboot_pkgs:
+        preview = ", ".join(f"`{p}`" for p in reboot_pkgs[:5])
+        extra = f" (+{len(reboot_pkgs) - 5} more)" if len(reboot_pkgs) > 5 else ""
+        lines.append(
+            f"• **Reboot triggers:** {_plural(len(reboot_pkgs), 'package')} ({preview}{extra})"
+        )
+
+    if status == "FAILURE":
+        result_match = re.search(r"^Unattended upgrade result:\s*(.+)$", body, re.MULTILINE)
+        if result_match:
+            lines.append(f"• **Result:** {result_match.group(1).strip()}")
+        err_lines = [
+            ln.strip()
+            for ln in body.splitlines()
+            if re.search(r"\b(ERROR|CRITICAL|E:)\b", ln)
+        ]
+        if err_lines:
+            snippet = "\n".join(err_lines[-5:])
+            if len(snippet) > 600:
+                snippet = snippet[:600] + "..."
+            lines.append(f"```\n{snippet}\n```")
+    elif len(lines) == 1:
+        lines.append("• No package changes reported.")
+
+    return "\n".join(lines)
+
+
+def format_upgrade_summary(
+    subject: str, rcpttos: list[str], body: str
+) -> str | None:
+    """Summarize Debian unattended-upgrades and Rocky dnf-automatic emails."""
+    # Check DNF subject first since Rocky also sends to <host>-unattupgrades@<domain>
+    summary = format_dnf_automatic_summary(subject, body)
+    if summary is not None:
+        return summary
+    return format_unattended_upgrades_summary(subject, rcpttos, body)
+
 
 class WebhookHandler(AsyncMessage):
     async def handle_message(self, message: EmailMessage):
@@ -31,12 +236,18 @@ class WebhookHandler(AsyncMessage):
         print(f"Received email from: {mailfrom}")
         print(f"Recipients: {rcpttos}")
 
-        payload = {
-            "content": f"**From:** {mailfrom}\n"
-                       f"**To:** {', '.join(rcpttos)}\n"
-                       f"**Subject:** {subject}\n\n"
-                       f"{body}"
-        }
+        summary = format_upgrade_summary(subject, rcpttos, body)
+        if summary is not None:
+            content = summary
+        else:
+            content = (
+                f"**From:** {mailfrom}\n"
+                f"**To:** {', '.join(rcpttos)}\n"
+                f"**Subject:** {subject}\n\n"
+                f"{body}"
+            )
+
+        payload = {"content": content}
 
         print(payload)
 

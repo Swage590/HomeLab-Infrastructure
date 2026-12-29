@@ -1,0 +1,49 @@
+# Managed by Ansible (roles/unattended_upgrades)
+# DNF 4 automatic upgrades configuration for Rocky Linux / EL10 hosts.
+# Reboots are intentionally disabled here; staggered per-host reboots are
+# handled by roles/auto_reboot (check-reboot.timer + needs-restarting -r).
+
+[commands]
+# What kind of upgrade to perform:
+# default  = all available upgrades
+# security = only the security upgrades
+upgrade_type = {{ dnf_automatic_upgrade_type }}
+random_sleep = 0
+
+# Maximum time in seconds to wait until the system is on-line and able to
+# connect to remote repositories.
+network_online_timeout = 60
+
+# Block system shutdown while applying package updates.
+systemd_inhibit = yes
+
+# Whether updates should be downloaded and applied by dnf-automatic.timer.
+download_updates = {{ dnf_automatic_download_updates }}
+apply_updates = {{ dnf_automatic_apply_updates }}
+
+# Never reboot directly from dnf-automatic (handled by roles/auto_reboot).
+reboot = {{ dnf_automatic_reboot }}
+
+
+[emitters]
+# Name to use for this system in messages that are emitted.
+system_name = {{ inventory_hostname }}
+
+# Send reports via built-in SMTP client and log to journald (stdio).
+emit_via = {{ dnf_automatic_emit_via }}
+
+# Also emit reports when an upgrade error occurs.
+send_error_messages = {{ dnf_automatic_send_error_messages }}
+
+
+[email]
+email_from = System@{{ inventory_hostname }}.{{ tld_domain }}
+email_to = {{ inventory_hostname }}-unattupgrades@{{ email_domain }}
+email_host = {{ smtp_server }}
+email_port = {{ smtp_port }}
+email_tls = no
+
+
+[base]
+# Use this to filter DNF core messages
+debuglevel = 1

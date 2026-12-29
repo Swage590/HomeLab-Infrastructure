@@ -1,0 +1,19 @@
+---
+# Shared notification settings (matches roles/base defaults; overridden by group_vars/dev.yml if set)
+smtp_server: "smtp.swage"
+smtp_port: 25
+tld_domain: Swage
+email_domain: swages.cloud
+
+# Debian / Ubuntu (unattended-upgrades)
+unattended_config_src: "50unattended-upgrades.j2"
+unattended_config_dest: "/etc/apt/apt.conf.d/50unattended-upgrades"
+
+# RedHat / Rocky Linux (dnf-automatic)
+dnf_automatic_upgrade_type: "default"
+dnf_automatic_download_updates: "yes"
+dnf_automatic_apply_updates: "yes"
+dnf_automatic_reboot: "never"
+dnf_automatic_emit_via: "email,stdio"
+dnf_automatic_send_error_messages: "yes"
+dnf_automatic_config_dest: "/etc/dnf/automatic.conf"
