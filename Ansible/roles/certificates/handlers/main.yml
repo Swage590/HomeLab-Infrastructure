@@ -12,6 +12,10 @@
     name: "{{ 'sshd' if ansible_facts['os_family'] in ['Archlinux', 'RedHat'] else 'ssh' }}"
     state: reloaded
 
+- name: reload systemd
+  ansible.builtin.systemd:
+    daemon_reload: true
+
 # Termux has no systemd/service manager: validate config first (never kill
 # sshd on a bad config), then restart via runit if sshd is supervised, else
 # fall back to the standalone listener (runsv sshd is `want up` on phone, so

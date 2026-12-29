@@ -358,9 +358,17 @@
       ansible.builtin.systemd:
         name: "{{ item.item }}"
         state: stopped
-        enabled: false
+        enabled: "{{ false if item.item.endswith('.timer') else omit }}"
       loop: "{{ _step_renew_units.results }}"
       when: item.stat.exists
+
+    - name: Remove legacy step-ssh-renew unit files
+      ansible.builtin.file:
+        path: "/etc/systemd/system/{{ item.item }}"
+        state: absent
+      loop: "{{ _step_renew_units.results }}"
+      when: item.stat.exists
+      notify: reload systemd
 
     # NOTE: the step CLI binary itself is left installed for now; it gets
     # purged in the step-ca decommission phase after full cutover is verified.
