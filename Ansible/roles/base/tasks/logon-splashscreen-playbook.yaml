@@ -13,10 +13,14 @@
     - _timg_check.rc != 0
     - ansible_facts['os_family'] == "Debian"
 
-- name: Ensure timg is installed (Arch/Omarchy)
-  community.general.pacman:
-    name: timg
+- name: Ensure timg is installed (Arch/Omarchy via AUR)
+  kewlfft.aur.aur:
+    use: yay
+    name:
+      - timg
     state: present
+  become: true
+  become_user: "{{ base_user | default('swage') }}"
   when:
     - _timg_check.rc != 0
     - ansible_facts['os_family'] == "Archlinux"
