@@ -1,0 +1,14 @@
+---
+- name: Reload systemd for external-gatus
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+- name: Restart external-gatus
+  ansible.builtin.systemd:
+    name: external-gatus
+    state: restarted
+
+- name: Reload caddy
+  ansible.builtin.systemd:
+    name: caddy
+    state: reloaded

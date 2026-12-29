@@ -1,0 +1,10 @@
+[Unit]
+Description=Every 2 minutes push Hermes heartbeat to GCP Lookout Gatus
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=2min
+Unit=hermes-lookout-heartbeat.service
+
+[Install]
+WantedBy=timers.target

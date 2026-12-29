@@ -1,0 +1,23 @@
+---
+# External cloud monitor (`lookout.swage`) settings.
+# Secrets (`gatus_discord_webhook_url`, `gatus_heartbeat_token`) live in
+# `group_vars/cloud_monitor/vault.yml`, synced from 1Password via sync-vars.py.
+# WireGuard private keys live exclusively in GCP Secret Manager (`lookout-wg-config`).
+
+base_split_dns: true
+
+# WireGuard client (fetches keys from GCP Secret Manager via attached IAM SA)
+wg_gcp_project_id: "homelab-hashicorp-vault"
+wg_gcp_secret_id: "lookout-wg-config"
+wg_allowed_ips: "10.59.20.0/24, 10.59.21.0/24"
+wg_dns_server: "10.59.20.1"
+wg_routing_domains:
+  - "~swage"
+  - "~id.swages.net"
+
+# External Gatus + Caddy public status page
+external_gatus_version: "5.38.0"
+external_gatus_public_domain: "ext-status.swages.net"
+external_gatus_wg_ip: "10.59.21.7"
+external_gatus_port: 8080
+external_gatus_swapfile_size_mb: 1024

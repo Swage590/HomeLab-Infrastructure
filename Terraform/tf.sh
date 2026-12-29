@@ -89,16 +89,28 @@ _pve_secret="$(vault kv get -field=token_secret kv/homelab/hermes-proxmox)"
 _unifi_user="$(vault kv get -field=username kv/homelab/hermes-unifi)"
 _unifi_pass="$(vault kv get -field=password kv/homelab/hermes-unifi)"
 _unifi_url="$(vault kv get -field=endpoint kv/homelab/hermes-unifi)"
+_gcp_project="$(vault kv get -field=project_id kv/homelab/hermes-gcp)"
+_gcp_region="$(vault kv get -field=region kv/homelab/hermes-gcp)"
+_gcp_zone="$(vault kv get -field=zone kv/homelab/hermes-gcp)"
+_gcp_creds="$(vault kv get -field=credentials_json kv/homelab/hermes-gcp)"
+_cf_token="$(vault kv get -field=dns_edit kv/homelab/cloudflare)"
 
 [[ -n "$_pve_id" && -n "$_pve_secret" ]] || { echo "ERROR: kv/homelab/hermes-proxmox incomplete" >&2; exit 1; }
 [[ -n "$_unifi_user" && -n "$_unifi_pass" && -n "$_unifi_url" ]] || { echo "ERROR: kv/homelab/hermes-unifi incomplete" >&2; exit 1; }
+[[ -n "$_gcp_project" && -n "$_gcp_creds" ]] || { echo "ERROR: kv/homelab/hermes-gcp incomplete" >&2; exit 1; }
+[[ -n "$_cf_token" ]] || { echo "ERROR: kv/homelab/cloudflare incomplete" >&2; exit 1; }
 
 export TF_VAR_proxmox_api_token="${_pve_id}=${_pve_secret}"
 export TF_VAR_unifi_username="$_unifi_user"
 export TF_VAR_unifi_password="$_unifi_pass"
 export TF_VAR_unifi_api_url="$_unifi_url"
+export TF_VAR_gcp_project_id="$_gcp_project"
+export TF_VAR_gcp_region="${_gcp_region:-us-east1}"
+export TF_VAR_gcp_zone="${_gcp_zone:-us-east1-b}"
+export TF_VAR_gcp_credentials_json="$_gcp_creds"
+export TF_VAR_cloudflare_api_token="$_cf_token"
 
 # Drop the Vault token + raw secrets now that KV reads are done (keep them out of terraform's env)
-unset VAULT_TOKEN _pve_id _pve_secret _unifi_user _unifi_pass _unifi_url
+unset VAULT_TOKEN _pve_id _pve_secret _unifi_user _unifi_pass _unifi_url _gcp_project _gcp_region _gcp_zone _gcp_creds _cf_token
 
 exec terraform "${TF_ARGS[@]}"

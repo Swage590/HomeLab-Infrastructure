@@ -1,0 +1,8 @@
+[Unit]
+Description=Push Hermes host heartbeat to GCP Lookout Gatus
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/default/hermes-lookout-heartbeat
+ExecStart=/usr/bin/curl -fsS --max-time 10 -X POST -H "Authorization: Bearer ${HEARTBEAT_TOKEN}" "${LOOKOUT_HEARTBEAT_URL}"

@@ -12,9 +12,13 @@
     marker: "# {mark} ANSIBLE MANAGED DNS BLOCK"
     block: |
       [Resolve]
+      {% if base_split_dns | default(false) | bool %}
+      DNS={{ fallback_dns_servers | join(" ") }}
+      {% else %}
       DNS={{ dns_servers | join(" ") }}
       FallbackDNS={{ fallback_dns_servers | join(" ") }}
       Domains={{ tld_domain | lower }}
+      {% endif %}
       DNSStubListener=yes
   notify: Restart systemd-resolved
 

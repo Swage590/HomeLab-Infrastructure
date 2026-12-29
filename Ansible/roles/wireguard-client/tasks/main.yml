@@ -1,0 +1,110 @@
+---
+# Split-tunnel WireGuard client for external cloud hosts (e.g., `lookout.swage`).
+# Keys are fetched directly from GCP Secret Manager using the VM's IAM service
+# account — zero WireGuard private keys live in Ansible Vault or Terraform state.
+
+- name: Ensure WireGuard and helper packages are installed
+  ansible.builtin.apt:
+    name:
+      - wireguard-tools
+      - jq
+      - curl
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Ensure /etc/wireguard directory exists (0700)
+  ansible.builtin.file:
+    path: /etc/wireguard
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Deploy GCP Secret Manager WireGuard config fetcher
+  ansible.builtin.template:
+    src: wg-fetch-secret.sh.j2
+    dest: /usr/local/sbin/wg-fetch-secret.sh
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Refresh /etc/wireguard/wg0.conf from GCP Secret Manager (idempotent)
+  ansible.builtin.command:
+    cmd: /usr/local/sbin/wg-fetch-secret.sh
+  register: _wg_fetch
+  changed_when: "'CHANGED' in _wg_fetch.stdout"
+  notify: Sync WireGuard wg0 config
+  when: not ansible_check_mode
+
+- name: Ensure wg-quick@wg0 systemd drop-in directory exists
+  ansible.builtin.file:
+    path: /etc/systemd/system/wg-quick@wg0.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Configure wg-quick@wg0 to refresh keys from GCP Secret Manager on start
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/wg-quick@wg0.service.d/10-gcp-secret.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Unit]
+      After=network-online.target
+      Wants=network-online.target
+
+      [Service]
+      ExecStartPre=/usr/local/sbin/wg-fetch-secret.sh
+  notify: Reload systemd for wireguard-client
+
+- name: Ensure wg-quick@wg0 is enabled and running
+  ansible.builtin.systemd:
+    name: wg-quick@wg0
+    enabled: true
+    state: started
+
+- name: Ensure wg0 split-DNS routing domains are active in systemd-resolved
+  ansible.builtin.command:
+    argv: "{{ ['resolvectl', 'domain', 'wg0'] + (wg_routing_domains | default(['~swage', '~id.swages.net'])) }}"
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Ensure wg0 DNS server is active in systemd-resolved
+  ansible.builtin.command:
+    argv:
+      - resolvectl
+      - dns
+      - wg0
+      - "{{ wg_dns_server | default('10.59.20.1') }}"
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Deploy WireGuard DDNS endpoint re-resolver script
+  ansible.builtin.template:
+    src: wg-reresolve-dns.sh.j2
+    dest: /usr/local/sbin/wg-reresolve-dns.sh
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Deploy wg-reresolve-dns systemd service and timer
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - wg-reresolve-dns.service
+    - wg-reresolve-dns.timer
+  notify: Reload systemd for wireguard-client
+
+- name: Enable and start wg-reresolve-dns.timer
+  ansible.builtin.systemd:
+    name: wg-reresolve-dns.timer
+    daemon_reload: true
+    enabled: true
+    state: started

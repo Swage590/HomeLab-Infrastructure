@@ -1,0 +1,8 @@
+# Managed by Ansible (roles/external-gatus) — DO NOT EDIT MANUALLY.
+{{ external_gatus_public_domain }} {
+	# Block external-endpoint heartbeat API on the public internet (wg0 only)
+	@external_api path_regexp ^/api/v1/endpoints/.*/external$
+	respond @external_api 403
+
+	reverse_proxy 127.0.0.1:{{ external_gatus_port }}
+}

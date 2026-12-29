@@ -45,9 +45,16 @@ groups:
   jumpbox:
     jumpbox_kubeconfig: "op-doc://Home Lab/Kubeconfig: Swage"
 
-  # Scoped to Hermes management VM (dedicated hermes-system ServiceAccount kubeconfig)
+  # Scoped to Hermes management VM (dedicated hermes-system ServiceAccount kubeconfig
+  # + Lookout dead-man's-switch heartbeat token)
   hermes_mgmt:
     hermes_kubeconfig: "op-doc://Hermes/Kubeconfig: Hermes"
+    gatus_heartbeat_token: "op://Home Lab/Lookout Gatus Secrets/heartbeat_token"
+
+  # Scoped to GCP external outage monitor (`lookout.swage`)
+  cloud_monitor:
+    gatus_discord_webhook_url: "op://Home Lab/Lookout Gatus Secrets/discord_webhook_url"
+    gatus_heartbeat_token: "op://Home Lab/Lookout Gatus Secrets/heartbeat_token"
 
 # Host variables template: applied to each host discovered in the inventory.
 # sync-vars.py automatically skips ansible_become_password when inventory sets

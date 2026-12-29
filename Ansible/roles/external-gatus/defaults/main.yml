@@ -1,0 +1,30 @@
+---
+external_gatus_version: "5.38.0"
+external_gatus_image: "ghcr.io/twin/gatus:v{{ external_gatus_version }}"
+external_gatus_public_domain: "ext-status.swages.net"
+external_gatus_port: 8080
+external_gatus_swapfile_path: "/swapfile"
+external_gatus_swapfile_size_mb: 1024
+
+external_gatus_public_endpoints:
+  - name: "Homelab Status (Gatus)"
+    url: "https://status.swages.net"
+    alert: true
+  - name: "Homepage"
+    url: "https://swages.net"
+    alert: false
+  - name: "Home Assistant"
+    url: "https://ha.swages.net"
+    alert: false
+  - name: "Emby"
+    url: "https://emby.swages.net"
+    alert: false
+  - name: "BookStack"
+    url: "https://bookstack.swages.net"
+    alert: false
+  - name: "PhotoPrism"
+    url: "https://photoprism.swages.net"
+    alert: false
+  - name: "Blog"
+    url: "https://blog.swages.net"
+    alert: false

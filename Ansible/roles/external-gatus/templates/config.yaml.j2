@@ -1,0 +1,80 @@
+# Managed by Ansible (roles/external-gatus) — DO NOT EDIT MANUALLY.
+web:
+  port: {{ external_gatus_port }}
+
+metrics: true
+
+storage:
+  type: sqlite
+  path: /data/data.db
+
+alerting:
+  discord:
+    webhook-url: "${DISCORD_WEBHOOK_URL}"
+    default-alert:
+      enabled: false
+      failure-threshold: 3
+      success-threshold: 2
+      send-on-resolved: true
+
+ui:
+  title: "Swage External Lookout"
+  header: "Swage External Lookout"
+  description: "Out-of-band cloud status & dead-man's-switch for Swage's Expedition Homelab"
+  link: "https://{{ external_gatus_public_domain }}"
+  dark-mode: true
+  buttons:
+    - name: "Homelab Status"
+      link: "https://status.swages.net"
+    - name: "Homepage"
+      link: "https://swages.net"
+  custom-css: |
+    body, #global {
+      background: radial-gradient(circle at top, #1b2229 0%, #121518 65%, #0d1013 100%) !important;
+      color: #EAE6DF !important;
+    }
+    .endpoint {
+      background-color: rgba(22, 25, 29, 0.90) !important;
+      border: 1px solid rgba(216, 166, 87, 0.24) !important;
+    }
+    .endpoint-header {
+      color: #EAE6DF !important;
+    }
+    a {
+      color: #5FD49E;
+    }
+
+# --- Public Internet Probes (strictly 1 Discord alert: Homelab Status) -------
+endpoints:
+{% for ep in external_gatus_public_endpoints %}
+  - name: "{{ ep.name }}"
+    group: "Public Services"
+    url: "{{ ep.url }}"
+    interval: 1m
+    conditions:
+      - "[STATUS] == 200"
+      - "[CERTIFICATE_EXPIRATION] > 48h"
+{% if ep.alert | default(false) %}
+    alerts:
+      - type: discord
+        enabled: true
+        failure-threshold: 3
+        success-threshold: 2
+        send-on-resolved: true
+        description: "Homelab unreachable from GCP Lookout — triage at https://{{ external_gatus_public_domain }} (check K3s vs Hermes heartbeats)"
+{% endif %}
+{% endfor %}
+
+# --- Dead-Man's-Switch Heartbeats (pushed over wg0; displayed for triage) ----
+external-endpoints:
+  - name: "K3s"
+    group: "Heartbeats"
+    token: "${HEARTBEAT_TOKEN}"
+    heartbeat:
+      interval: 5m
+
+  - name: "Hermes"
+    group: "Heartbeats"
+    token: "${HEARTBEAT_TOKEN}"
+    heartbeat:
+      interval: 5m

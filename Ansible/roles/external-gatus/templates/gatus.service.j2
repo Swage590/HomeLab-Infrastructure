@@ -1,0 +1,27 @@
+[Unit]
+Description=External Gatus Outage Monitor (Podman)
+After=network-online.target wg-quick@wg0.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+Restart=always
+RestartSec=5
+TimeoutStartSec=120
+ExecStartPre=-/usr/bin/podman rm -f external-gatus
+ExecStart=/usr/bin/podman run \
+  --rm \
+  --name external-gatus \
+  --network host \
+  --cap-drop=ALL \
+  --cap-add=NET_RAW \
+  --security-opt=no-new-privileges \
+  --env-file /etc/gatus/gatus.env \
+  -e GATUS_CONFIG_PATH=/config/config.yaml \
+  -v /etc/gatus/config.yaml:/config/config.yaml:ro \
+  -v /var/lib/gatus:/data:rw \
+  {{ external_gatus_image }}
+ExecStop=/usr/bin/podman stop -t 10 external-gatus
+
+[Install]
+WantedBy=multi-user.target

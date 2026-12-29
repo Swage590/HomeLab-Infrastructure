@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Managed by Ansible (roles/wireguard-client) — DO NOT EDIT MANUALLY.
+# Re-resolves the dynamic WireGuard peer endpoint (vpn.swages.net:51820) when
+# the latest handshake is older than 135 seconds (ISP IP rotation recovery).
+set -euo pipefail
+
+IFACE="wg0"
+CONF="/etc/wireguard/${IFACE}.conf"
+STALE_SECONDS=135
+
+[[ -f "${CONF}" ]] || exit 0
+ip link show "${IFACE}" >/dev/null 2>&1 || exit 0
+
+PEER_PUB="$(awk -F= '/^[[:space:]]*PublicKey[[:space:]]*=/{sub(/^[[:space:]]*PublicKey[[:space:]]*=[[:space:]]*/,""); gsub(/[[:space:]]+/,""); print; exit}' "${CONF}")"
+ENDPOINT="$(awk -F= '/^[[:space:]]*Endpoint[[:space:]]*=/{sub(/^[[:space:]]*Endpoint[[:space:]]*=[[:space:]]*/,""); gsub(/[[:space:]]+/,""); print; exit}' "${CONF}")"
+[[ -n "${PEER_PUB}" && -n "${ENDPOINT}" ]] || exit 0
+
+NOW="$(date +%s)"
+LAST_HS="$(wg show "${IFACE}" latest-handshakes | awk -v p="${PEER_PUB}" '$1 == p {print $2}')"
+LAST_HS="${LAST_HS:-0}"
+
+if (( LAST_HS == 0 || (NOW - LAST_HS) > STALE_SECONDS )); then
+  wg set "${IFACE}" peer "${PEER_PUB}" endpoint "${ENDPOINT}"
+fi

@@ -30,6 +30,46 @@ variable "unifi_api_url" {
   type        = string
 }
 
+variable "gcp_project_id" {
+  description = "GCP project ID for homelab resources (Vault KMS + Lookout VM), from kv/homelab/hermes-gcp"
+  type        = string
+}
+
+variable "gcp_region" {
+  description = "GCP region (Always Free: us-east1), from kv/homelab/hermes-gcp"
+  type        = string
+  default     = "us-east1"
+}
+
+variable "gcp_zone" {
+  description = "GCP zone for Lookout VM, from kv/homelab/hermes-gcp"
+  type        = string
+  default     = "us-east1-b"
+}
+
+variable "gcp_credentials_json" {
+  description = "GCP service account JSON for terraform-homelab, from kv/homelab/hermes-gcp"
+  type        = string
+  sensitive   = true
+}
+
+variable "cloudflare_api_token" {
+  description = "Cloudflare DNS edit API token for swages.net, from kv/homelab/cloudflare"
+  type        = string
+  sensitive   = true
+}
+
+provider "google" {
+  project     = var.gcp_project_id
+  region      = var.gcp_region
+  zone        = var.gcp_zone
+  credentials = var.gcp_credentials_json
+}
+
+provider "cloudflare" {
+  api_token = var.cloudflare_api_token
+}
+
 provider "proxmox" {
   # Endpoint is stable and non-secret; the bpg provider appends /api2/json itself,
   # so this stays the bare base URL (NOT the KV's .../api2/json API path).

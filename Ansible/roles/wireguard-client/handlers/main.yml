@@ -1,0 +1,14 @@
+---
+# Hot-sync wg0 without tearing down the interface (preserves active Ansible SSH over wg0)
+- name: Sync WireGuard wg0 config
+  ansible.builtin.shell: |
+    set -euo pipefail
+    wg syncconf wg0 <(wg-quick strip wg0)
+    resolvectl dns wg0 {{ wg_dns_server | default('10.59.20.1') }}
+    resolvectl domain wg0 {% for d in (wg_routing_domains | default(['~swage', '~id.swages.net'])) %}'{{ d }}' {% endfor %}
+  args:
+    executable: /bin/bash
+
+- name: Reload systemd for wireguard-client
+  ansible.builtin.systemd:
+    daemon_reload: true

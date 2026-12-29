@@ -1,0 +1,7 @@
+[Unit]
+Description=Re-resolve WireGuard DDNS endpoint on stale handshake
+After=wg-quick@wg0.service network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/wg-reresolve-dns.sh

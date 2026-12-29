@@ -22,5 +22,13 @@ terraform {
       source  = "hashicorp/local"
       version = "~> 2.5"
     }
+    google = {
+      source  = "hashicorp/google"
+      version = "~> 6.0"
+    }
+    cloudflare = {
+      source  = "cloudflare/cloudflare"
+      version = "~> 4.49"
+    }
   }
 }

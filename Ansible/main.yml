@@ -217,6 +217,17 @@
       become: true
       tags: vault
 
+# External GCP Always Free e2-micro outage monitor (`lookout.swage`).
+# Split-tunnel WireGuard client (keys from GCP Secret Manager) + native Gatus
+# + Caddy auto-TLS (`ext-status.swages.net`).
+- hosts: cloud_monitor
+  become: true
+  roles:
+    - role: wireguard-client
+      tags: wireguard
+    - role: external-gatus
+      tags: external-gatus
+
 # FreeIPA Phase 4A — break-glass `localadmin` across the Ubuntu/Debian fleet.
 # The `ubuntu` group is exactly the 15 online Proxmox VMs/LXCs (pve_hosts,
 # phone, rtxserver and the Rocky IPA masters are out of scope). Password

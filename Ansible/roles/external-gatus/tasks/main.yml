@@ -1,0 +1,133 @@
+---
+# External Gatus + Caddy auto-TLS (`ext-status.swages.net`) on GCP e2-micro.
+# Runs `ghcr.io/twin/gatus` via daemonless Podman (zero background daemon RAM
+# overhead) + SQLite storage + 1 GB swapfile. Zero runtime homelab dependencies
+# so alerting and the external status page work through total home outages.
+
+# --- 1 GB Swapfile (OOM guard on 1 GB e2-micro for apt/sssd) ----------------
+- name: Check for existing swapfile
+  ansible.builtin.stat:
+    path: "{{ external_gatus_swapfile_path }}"
+  register: _ext_gatus_swap_stat
+
+- name: Create swapfile
+  when: not _ext_gatus_swap_stat.stat.exists
+  block:
+    - name: Allocate swapfile
+      ansible.builtin.command:
+        cmd: "dd if=/dev/zero of={{ external_gatus_swapfile_path }} bs=1M count={{ external_gatus_swapfile_size_mb }}"
+        creates: "{{ external_gatus_swapfile_path }}"
+
+    - name: Set swapfile permissions (0600)
+      ansible.builtin.file:
+        path: "{{ external_gatus_swapfile_path }}"
+        owner: root
+        group: root
+        mode: "0600"
+      when: not ansible_check_mode
+
+    - name: Format swapfile
+      ansible.builtin.command:
+        cmd: "mkswap {{ external_gatus_swapfile_path }}"
+
+- name: Ensure swapfile fstab entry
+  ansible.builtin.lineinfile:
+    path: /etc/fstab
+    regexp: '^{{ external_gatus_swapfile_path | regex_escape }}\s+\S+\s+swap\s'
+    line: "{{ external_gatus_swapfile_path }} none swap sw 0 0"
+    state: present
+
+- name: Read active swap devices
+  ansible.builtin.command:
+    cmd: swapon --show --noheadings
+  register: _ext_gatus_swapon
+  changed_when: false
+  check_mode: false
+  failed_when: false
+
+- name: Activate swapfile
+  ansible.builtin.command:
+    cmd: "swapon {{ external_gatus_swapfile_path }}"
+  when: external_gatus_swapfile_path not in (_ext_gatus_swapon.stdout_lines | default([]) | map('split') | map('first') | list)
+
+# --- Packages (Podman + Caddy) -----------------------------------------------
+- name: Install podman and caddy
+  ansible.builtin.apt:
+    name:
+      - podman
+      - caddy
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+# --- Directories & Configs ---------------------------------------------------
+- name: Ensure Gatus config and SQLite data directories exist
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: /etc/gatus, mode: "0750" }
+    - { path: /var/lib/gatus, mode: "0755" }
+
+- name: Deploy Gatus secrets environment file
+  ansible.builtin.template:
+    src: gatus.env.j2
+    dest: /etc/gatus/gatus.env
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  notify: Restart external-gatus
+
+- name: Deploy Gatus configuration
+  ansible.builtin.template:
+    src: config.yaml.j2
+    dest: /etc/gatus/config.yaml
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart external-gatus
+
+- name: Pull pinned Gatus container image
+  ansible.builtin.command:
+    cmd: "podman pull {{ external_gatus_image }}"
+  register: _gatus_pull
+  changed_when: "'Trying to pull' in _gatus_pull.stderr or 'Copying blob' in _gatus_pull.stderr"
+  when: not ansible_check_mode
+
+- name: Deploy external-gatus systemd unit
+  ansible.builtin.template:
+    src: gatus.service.j2
+    dest: /etc/systemd/system/external-gatus.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Reload systemd for external-gatus
+    - Restart external-gatus
+
+- name: Enable and start external-gatus service
+  ansible.builtin.systemd:
+    name: external-gatus
+    daemon_reload: true
+    enabled: true
+    state: started
+
+# --- Caddy Reverse Proxy (ext-status.swages.net auto-TLS) --------------------
+- name: Deploy Caddyfile for external status page
+  ansible.builtin.template:
+    src: Caddyfile.j2
+    dest: /etc/caddy/Caddyfile
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload caddy
+
+- name: Ensure caddy service is enabled and started
+  ansible.builtin.systemd:
+    name: caddy
+    enabled: true
+    state: started

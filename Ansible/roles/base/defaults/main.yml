@@ -6,6 +6,7 @@ dns_servers:
 fallback_dns_servers:
   - "1.1.1.1"
   - "8.8.8.8"
+base_split_dns: false
 
 tld_domain: swage
 email_domain: swages.cloud

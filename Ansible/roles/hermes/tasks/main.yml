@@ -662,3 +662,34 @@
     - 10.59.20.0/24
     - 10.42.0.0/16
   when: "'Status: active' in (_ufw_status.stdout | default(''))"
+
+# --- Lookout Dead-Man's-Switch Heartbeat (distinguishes K3s-only vs house/ISP outage) ---
+- name: Deploy Hermes -> Lookout dead-man's-switch heartbeat environment
+  ansible.builtin.template:
+    src: lookout-heartbeat.env.j2
+    dest: /etc/default/hermes-lookout-heartbeat
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  when: gatus_heartbeat_token is defined and (gatus_heartbeat_token | length) > 0
+
+- name: Deploy Hermes -> Lookout heartbeat systemd unit and timer
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - hermes-lookout-heartbeat.service
+    - hermes-lookout-heartbeat.timer
+  when: gatus_heartbeat_token is defined and (gatus_heartbeat_token | length) > 0
+
+- name: Enable and start hermes-lookout-heartbeat.timer
+  ansible.builtin.systemd:
+    name: hermes-lookout-heartbeat.timer
+    daemon_reload: true
+    enabled: true
+    state: started
+  when: gatus_heartbeat_token is defined and (gatus_heartbeat_token | length) > 0

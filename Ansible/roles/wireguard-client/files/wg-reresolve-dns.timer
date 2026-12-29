@@ -1,0 +1,10 @@
+[Unit]
+Description=Periodically re-resolve WireGuard DDNS endpoint
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=3min
+Unit=wg-reresolve-dns.service
+
+[Install]
+WantedBy=timers.target
