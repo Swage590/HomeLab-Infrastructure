@@ -163,7 +163,7 @@
 
 # Phase 3C: native MariaDB on mariadb.swage (10.59.20.13) — replaces tavern's
 # MariaDB Docker Compose stack (13.1.2) as the k3s control-plane datastore +
-# BookStack/PhotoPrism/Uptime Kuma backing DB. base/certificates/auto_reboot
+# BookStack/PhotoPrism backing DB. base/certificates/auto_reboot
 # apply via the `hosts: all` / `managed_os` plays; hermes-user via `ubuntu`.
 # This play installs/tunes the server (bind 0.0.0.0, 300 max connections,
 # 768M InnoDB buffer pool for the 2 GB LXC) and deploys the daily per-DB dump

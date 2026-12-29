@@ -1,7 +1,7 @@
 ---
 # Native MariaDB on the mariadb.swage LXC (10.59.20.13) — Phase 3C.
 # Replaces tavern's MariaDB Docker Compose stack (13.1.2) as the backing DB
-# for the k3s control-plane datastore + BookStack + PhotoPrism + Uptime Kuma.
+# for the k3s control-plane datastore + BookStack + PhotoPrism.
 #
 # Version note: Ubuntu 26.04 ships MariaDB 11.8 LTS (vs tavern's 13.1.2 docker
 # image). App schemas are simple/legacy, but the cutover runbook requires a
@@ -23,6 +23,5 @@ mariadb_backup_retention_days: 14
 mariadb_backup_databases:
   - k3s
   - photoprism
-  - uptime_kuma
   - bookstack
   - mysql
