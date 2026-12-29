@@ -338,13 +338,36 @@
         create: false
 
 # --- step-ca cleanup (provisioner model retired) ----------------------------
-- name: Remove step-ca provisioner artifacts
+- name: Remove step-ca and smallstep artifacts
   when: ansible_facts['os_family'] in ["Debian", "Archlinux", "RedHat"]
+  tags: [step_cleanup]
   block:
-    - name: Remove provisioner password file
+    - name: Remove legacy step-ca files and directories
       ansible.builtin.file:
-        path: /root/.provisioner-password
+        path: "{{ item }}"
         state: absent
+      loop:
+        - /root/.provisioner-password
+        - /root/.swage-jwk-provisioner-password
+        - /root/setup-step.sh
+        - /root/.step
+        - /etc/apt/sources.list.d/smallstep.list
+        - /etc/apt/sources.list.d/smallstep.sources
+        - /etc/apt/keyrings/smallstep.asc
+        - /etc/apt/trusted.gpg.d/smallstep.asc
+
+    - name: Purge step-cli package (Debian/Ubuntu)
+      ansible.builtin.apt:
+        name: step-cli
+        state: absent
+        purge: true
+      when: ansible_facts['os_family'] == "Debian"
+
+    - name: Remove step-cli package (RedHat/Arch)
+      ansible.builtin.package:
+        name: step-cli
+        state: absent
+      when: ansible_facts['os_family'] in ["RedHat", "Archlinux"]
 
     - name: Check if legacy step-ssh-renew units exist
       ansible.builtin.stat:
@@ -369,6 +392,3 @@
       loop: "{{ _step_renew_units.results }}"
       when: item.stat.exists
       notify: reload systemd
-
-    # NOTE: the step CLI binary itself is left installed for now; it gets
-    # purged in the step-ca decommission phase after full cutover is verified.
