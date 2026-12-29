@@ -49,13 +49,13 @@ groups:
   hermes_mgmt:
     hermes_kubeconfig: "op-doc://Hermes/Kubeconfig: Hermes"
 
-# Host variables template: applied to each host discovered in the inventory
+# Host variables template: applied to each host discovered in the inventory.
+# sync-vars.py automatically skips ansible_become_password when inventory sets
+# ansible_become=false (e.g. [termux], [pve_hosts]) and skips any var already
+# defined in inventory (e.g. ansible_user on [pve_hosts]/[freeipa]).
 hosts:
   vault: "Ansible"
-  # Groups whose hosts authenticate via group_vars / root SSH key rather than
-  # per-host 1Password items in the Ansible vault
-  exclude_groups:
-    - pve_hosts
+  exclude_groups: []
   static_vars:
     ansible_ssh_private_key_file: "/home/swage/private_key"
   dynamic_vars:

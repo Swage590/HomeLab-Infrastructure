@@ -10,6 +10,7 @@ import argparse
 import configparser
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -187,20 +188,48 @@ def expand_host_range(host: str) -> list[str]:
     return [host]
 
 
-def parse_inventory_groups(inventory_file: str) -> tuple[list[str], dict[str, set[str]]]:
-    """Parse hosts and resolved group memberships (including :children) from an INI inventory."""
+def _parse_bool(value: object, default: bool = True) -> bool:
+    """Parse Ansible-style truthy/falsy strings from INI inventory vars."""
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return default
+    s = str(value).strip().lower()
+    if s in {"false", "no", "0", "off"}:
+        return False
+    if s in {"true", "yes", "1", "on"}:
+        return True
+    return default
+
+
+def _strip_quotes(value: str) -> str:
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+        return value[1:-1]
+    return value
+
+
+def parse_inventory_groups(
+    inventory_file: str,
+) -> tuple[list[str], dict[str, set[str]], dict[str, dict[str, str]]]:
+    """Parse hosts, resolved group memberships (including :children), and
+    inventory-declared variables ([group:vars] + inline host vars) from an INI
+    inventory without loading encrypted host_vars/ or group_vars/ files.
+    """
     if not os.path.exists(inventory_file):
         print(f"❌ Error: Inventory file '{inventory_file}' not found.", file=sys.stderr)
         sys.exit(1)
 
     group_hosts: dict[str, set[str]] = {}
     group_children: dict[str, set[str]] = {}
+    group_vars: dict[str, dict[str, str]] = {}
+    host_inline_vars: dict[str, dict[str, str]] = {}
     all_group_names: set[str] = set()
 
     with open(inventory_file) as f:
         for line in f:
             line = line.strip()
-            if not line or line.startswith("#"):
+            if not line or line.startswith("#") or line.startswith(";"):
                 continue
             if line.startswith("[") and line.endswith("]"):
                 all_group_names.add(line[1:-1].split(":")[0])
@@ -212,7 +241,7 @@ def parse_inventory_groups(inventory_file: str) -> tuple[list[str], dict[str, se
     with open(inventory_file) as f:
         for line in f:
             line = line.strip()
-            if not line or line.startswith("#"):
+            if not line or line.startswith("#") or line.startswith(";"):
                 continue
             if line.startswith("[") and line.endswith("]"):
                 header = line[1:-1]
@@ -222,11 +251,18 @@ def parse_inventory_groups(inventory_file: str) -> tuple[list[str], dict[str, se
                     current_group, section_kind = header, "hosts"
                 group_hosts.setdefault(current_group, set())
                 group_children.setdefault(current_group, set())
+                group_vars.setdefault(current_group, {})
                 continue
             if section_kind == "vars":
+                if current_group and "=" in line:
+                    key, val = line.split("=", 1)
+                    group_vars[current_group][key.strip()] = _strip_quotes(val)
                 continue
 
-            first_token = line.split()[0]
+            tokens = shlex.split(line, comments=True)
+            if not tokens:
+                continue
+            first_token = tokens[0]
             if "=" in first_token:
                 continue
 
@@ -235,7 +271,16 @@ def parse_inventory_groups(inventory_file: str) -> tuple[list[str], dict[str, se
                 continue
 
             candidate_hosts = [h for h in expand_host_range(first_token) if h not in all_group_names]
+            inline_kv: dict[str, str] = {}
+            for tok in tokens[1:]:
+                if "=" in tok:
+                    k, v = tok.split("=", 1)
+                    inline_kv[k.strip()] = _strip_quotes(v)
+
             hosts.extend(candidate_hosts)
+            for h in candidate_hosts:
+                if inline_kv:
+                    host_inline_vars.setdefault(h, {}).update(inline_kv)
             if current_group:
                 group_hosts[current_group].update(candidate_hosts)
 
@@ -251,12 +296,43 @@ def parse_inventory_groups(inventory_file: str) -> tuple[list[str], dict[str, se
         return members
 
     resolved_groups = {g: resolve_group(g) for g in all_group_names}
-    return list(dict.fromkeys(hosts)), resolved_groups
+
+    # Compute parent depth so parent group vars apply before child group vars
+    parents_of: dict[str, set[str]] = {g: set() for g in all_group_names}
+    for parent, children in group_children.items():
+        for child in children:
+            parents_of.setdefault(child, set()).add(parent)
+
+    def group_depth(name: str, seen: set[str] | None = None) -> int:
+        if name == "all":
+            return 0
+        seen = seen or set()
+        if name in seen:
+            return 1
+        seen.add(name)
+        parents = parents_of.get(name, set())
+        if not parents:
+            return 1
+        return 1 + max(group_depth(p, seen.copy()) for p in parents)
+
+    ordered_groups = sorted(all_group_names, key=lambda g: (group_depth(g), g))
+
+    unique_hosts = list(dict.fromkeys(hosts))
+    host_inv_vars: dict[str, dict[str, str]] = {}
+    for h in unique_hosts:
+        merged: dict[str, str] = dict(group_vars.get("all", {}))
+        for g in ordered_groups:
+            if g != "all" and h in resolved_groups.get(g, set()):
+                merged.update(group_vars.get(g, {}))
+        merged.update(host_inline_vars.get(h, {}))
+        host_inv_vars[h] = merged
+
+    return unique_hosts, resolved_groups, host_inv_vars
 
 
 def get_hosts_from_inventory(inventory_file: str) -> list[str]:
     """Parse hosts from an INI inventory file, excluding group headers and vars sections."""
-    hosts, _ = parse_inventory_groups(inventory_file)
+    hosts, _, _ = parse_inventory_groups(inventory_file)
     return hosts
 
 
@@ -278,7 +354,35 @@ def sync_group_vars(manifest: dict, vault_password_file: str, max_workers: int):
         write_encrypted_vault_yaml(output_path, fetched_vars, vault_password_file)
 
 
-def sync_host_vars(hosts: list[str], manifest: dict, vault_password_file: str, max_workers: int):
+BECOME_PASSWORD_VARS = {"ansible_become_password", "ansible_become_pass"}
+
+
+def resolve_host_dynamic_vars(
+    dynamic_vars: dict[str, str],
+    inv_vars: dict[str, str],
+) -> dict[str, str]:
+    """Filter manifest dynamic_vars for a single host using its inventory vars:
+    - Skip ansible_become_password/pass when inventory sets ansible_become=false.
+    - Skip any var already explicitly declared in inventory (group or host vars).
+    """
+    become_enabled = _parse_bool(inv_vars.get("ansible_become"), default=True)
+    needed: dict[str, str] = {}
+    for var_name, field_name in dynamic_vars.items():
+        if var_name in BECOME_PASSWORD_VARS and not become_enabled:
+            continue
+        if var_name in inv_vars:
+            continue
+        needed[var_name] = field_name
+    return needed
+
+
+def sync_host_vars(
+    hosts: list[str],
+    manifest: dict,
+    vault_password_file: str,
+    max_workers: int,
+    host_inv_vars: dict[str, dict[str, str]] | None = None,
+):
     """Synchronize host variables for discovered inventory hosts."""
     if not hosts:
         print("ℹ️  No hosts to sync.")
@@ -288,23 +392,43 @@ def sync_host_vars(hosts: list[str], manifest: dict, vault_password_file: str, m
     vault_name = hosts_config.get("vault", "Ansible")
     static_vars = hosts_config.get("static_vars", {})
     dynamic_vars = hosts_config.get("dynamic_vars", {})
+    host_inv_vars = host_inv_vars or {}
 
-    print(f"\n🖥️  Syncing vault variables for {len(hosts)} host(s)...")
+    # Build per-host lookup plan based on inventory auth/become capabilities
+    host_needed_vars: dict[str, dict[str, str]] = {}
+    skipped_hosts: list[str] = []
+    lookup_map: dict[str, str] = {}
 
-    # Build all URIs across all hosts to fetch concurrently
-    # Key format: (hostname, var_name) -> URI
-    lookup_map = {}
     for hostname in hosts:
+        inv_vars = host_inv_vars.get(hostname, {})
+        needed = resolve_host_dynamic_vars(dynamic_vars, inv_vars)
+        if not needed:
+            skipped_hosts.append(hostname)
+            continue
+        host_needed_vars[hostname] = needed
         short_hostname = hostname.split('.')[0]
-        for var_name, field_name in dynamic_vars.items():
+        for var_name, field_name in needed.items():
             uri = f"op://{vault_name}/{short_hostname}/{field_name}"
             lookup_map[f"{hostname}:{var_name}"] = uri
 
+    if skipped_hosts:
+        print(
+            f"⏭️  Skipping {len(skipped_hosts)} host(s) already satisfied by inventory vars "
+            f"(e.g. ansible_user + ansible_become=false): {', '.join(skipped_hosts)}"
+        )
+
+    if not host_needed_vars:
+        print("ℹ️  No hosts require 1Password host_vars synchronization.")
+        return
+
+    print(f"\n🖥️  Syncing vault variables for {len(host_needed_vars)} host(s)...")
+
     fetched_all = fetch_mapping_parallel(lookup_map, max_workers=max_workers)
 
-    for hostname in hosts:
-        host_data = dict(static_vars)
-        for var_name in dynamic_vars:
+    for hostname, needed in host_needed_vars.items():
+        inv_vars = host_inv_vars.get(hostname, {})
+        host_data = {k: v for k, v in static_vars.items() if k not in inv_vars}
+        for var_name in needed:
             key = f"{hostname}:{var_name}"
             host_data[var_name] = fetched_all[key]
 
@@ -376,7 +500,7 @@ def main():
 
         # 3. Sync Host Variables (unless --groups-only is passed)
         if not args.groups_only:
-            hosts, resolved_groups = parse_inventory_groups(args.inventory)
+            hosts, resolved_groups, host_inv_vars = parse_inventory_groups(args.inventory)
             exclude_groups = manifest.get("hosts", {}).get("exclude_groups", []) or []
             excluded_hosts: set[str] = set()
             for grp in exclude_groups:
@@ -397,7 +521,13 @@ def main():
                         expanded_limit.add(tok)
                 hosts = [h for h in hosts if h in expanded_limit]
                 print(f"🎯 Filtered hosts with limit '{args.limit}': {hosts}")
-            sync_host_vars(hosts, manifest, vault_pw_file, max_workers=args.workers)
+            sync_host_vars(
+                hosts,
+                manifest,
+                vault_pw_file,
+                max_workers=args.workers,
+                host_inv_vars=host_inv_vars,
+            )
 
     print("\n✨ All vault variables synchronized successfully.")
 
