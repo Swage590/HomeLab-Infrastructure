@@ -14,16 +14,40 @@
     - ansible_facts['os_family'] == "Debian"
 
 - name: Ensure timg is installed (Arch/Omarchy via AUR)
-  kewlfft.aur.aur:
-    use: yay
-    name:
-      - timg
-    state: present
-  become: true
-  become_user: "{{ base_user | default('swage') }}"
   when:
     - _timg_check.rc != 0
     - ansible_facts['os_family'] == "Archlinux"
+  block:
+    - name: Compute short-lived UTC expiry for temporary pacman sudoers drop-in
+      ansible.builtin.command: date -u -d '+30 minutes' +%Y%m%d%H%M%SZ
+      register: _aur_sudo_deadline
+      changed_when: false
+      check_mode: false
+
+    - name: Temporarily allow pacman without password for AUR build
+      ansible.builtin.copy:
+        content: "{{ base_user | default('swage') }} ALL=(root) NOTAFTER={{ _aur_sudo_deadline.stdout }} NOPASSWD: /usr/bin/pacman\n"
+        dest: /etc/sudoers.d/50-ansible-aur-pacman
+        owner: root
+        group: root
+        mode: "0440"
+        validate: /usr/sbin/visudo -cf %s
+      become: true
+
+    - name: Install timg via yay (AUR)
+      kewlfft.aur.aur:
+        use: yay
+        name:
+          - timg
+        state: present
+      become: true
+      become_user: "{{ base_user | default('swage') }}"
+  always:
+    - name: Remove temporary pacman sudoers drop-in
+      ansible.builtin.file:
+        path: /etc/sudoers.d/50-ansible-aur-pacman
+        state: absent
+      become: true
 
 - name: Ensure timg is installed (Rocky/RHEL, best-effort if EPEL enabled)
   ansible.builtin.dnf:
