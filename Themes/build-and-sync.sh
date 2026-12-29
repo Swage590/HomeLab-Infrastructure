@@ -207,10 +207,14 @@ for src in "${SRC_DIR}"/icons/*.png; do
   rm -f "${tmp_matted}"
 done
 
-# 3. SSH timg banners -> 1024x512 8-bit RGB PNG (also mirror Vault-.png / IPA-.png for legacy regex compatibility)
+# 3. SSH timg banners -> 1024x512 8-bit RGB PNG (+ lowercase copy so Ansible hostname casing never mismatches)
 for src in "${SRC_DIR}"/ssh-banners/*.png; do
   base="$(basename "${src}")"
+  lower_base="$(printf '%s' "${base}" | tr '[:upper:]' '[:lower:]')"
   magick "${src}" -resize 1024x512^ -gravity center -extent 1024x512 -strip PNG24:"${ACTIVE_DIR}/ssh-banners/${base}"
+  if [[ "${lower_base}" != "${base}" ]]; then
+    cp "${ACTIVE_DIR}/ssh-banners/${base}" "${ACTIVE_DIR}/ssh-banners/${lower_base}"
+  fi
 done
 [[ -f "${ACTIVE_DIR}/ssh-banners/Vault.png" ]] && cp "${ACTIVE_DIR}/ssh-banners/Vault.png" "${ACTIVE_DIR}/ssh-banners/Vault-.png"
 [[ -f "${ACTIVE_DIR}/ssh-banners/IPA.png" ]] && cp "${ACTIVE_DIR}/ssh-banners/IPA.png" "${ACTIVE_DIR}/ssh-banners/IPA-.png"

@@ -75,9 +75,9 @@
     modification_time: preserve
     access_time: preserve
 
-- name: Compute normalized host banner key (strips trailing numeric/hyphen HA suffix)
+- name: Compute normalized host banner key (lowercase, strips trailing numeric/hyphen HA suffix)
   ansible.builtin.set_fact:
-    _banner_name: "{{ ansible_facts['hostname'] | regex_replace('[-0-9]+$', '') }}"
+    _banner_name: "{{ ansible_facts['hostname'] | lower | regex_replace('[-0-9]+$', '') }}"
 
 - name: Check if active CephFS theme banner exists on controller
   ansible.builtin.stat:
