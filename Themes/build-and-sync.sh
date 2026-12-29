@@ -2,17 +2,43 @@
 set -euo pipefail
 
 # Build derived homelab theme assets from raw masters on CephFS and publish to active/.
+# Canonical slot registry & SSH banner stamps are read from Themes/slots.yaml (single source of truth).
+#
 # Usage:
-#   ./build-and-sync.sh <theme-name>           # Incremental build & publish to active/
-#   ./build-and-sync.sh <theme-name> --force   # Force full rebuild of all assets
-#   ./build-and-sync.sh <theme-name> --status  # Report generated vs. missing master slots
+#   ./build-and-sync.sh <theme-name>                  # Incremental build & publish to active/
+#   ./build-and-sync.sh <theme-name> --force          # Force full rebuild of all assets
+#   ./build-and-sync.sh <theme-name> --prune          # Build + remove orphaned files in active/
+#   ./build-and-sync.sh <theme-name> --force --prune  # Full rebuild + prune orphans
+#   ./build-and-sync.sh <theme-name> --status         # Report generated vs. missing master slots
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 THEMES_ROOT="${THEMES_ROOT:-/mnt/sharedrive/Lab/themes}"
-THEME="${1:-expedition-colored-pencil}"
-MODE="${2:-build}"
+THEME="expedition-colored-pencil"
+STATUS_ONLY=0
 FORCE_BUILD=0
-[[ "${MODE}" == "--force" ]] && FORCE_BUILD=1
+PRUNE_ORPHANS=0
+
+if [[ $# -gt 0 && "${1}" != --* ]]; then
+  THEME="${1}"
+  shift
+fi
+
+while [[ $# -gt 0 ]]; do
+  case "${1}" in
+    --status) STATUS_ONLY=1 ;;
+    --force)  FORCE_BUILD=1 ;;
+    --prune)  PRUNE_ORPHANS=1 ;;
+    -h|--help)
+      sed -n '4,12p' "${BASH_SOURCE[0]}" | sed 's/^# \?//'
+      exit 0
+      ;;
+    *)
+      echo "Error: Unknown flag '${1}'" >&2
+      exit 1
+      ;;
+  esac
+  shift
+done
 
 SRC_DIR="${THEMES_ROOT}/${THEME}"
 ACTIVE_DIR="${THEMES_ROOT}/active"
@@ -34,56 +60,42 @@ if [[ ! -f "${MANIFEST}" ]]; then
   exit 1
 fi
 
+if [[ ! -f "${SLOTS_YAML}" ]]; then
+  echo "Error: Canonical slot registry not found: ${SLOTS_YAML}" >&2
+  exit 1
+fi
+
 if [[ ! -d "${SRC_DIR}" ]]; then
   echo "Error: CephFS theme directory not found: ${SRC_DIR}" >&2
   exit 1
 fi
 
 check_status() {
-  python3 - "${MANIFEST}" "${SRC_DIR}" <<'PY'
-import os, sys, re
+  python3 - "${SLOTS_YAML}" "${SRC_DIR}" <<'PY'
+import os, sys, yaml
 
-manifest_path, src_dir = sys.argv[1], sys.argv[2]
-with open(manifest_path) as f:
-    lines = f.readlines()
+slots_path, src_dir = sys.argv[1], sys.argv[2]
+with open(slots_path, "r", encoding="utf-8") as f:
+    doc = yaml.safe_load(f) or {}
 
-in_slots = False
-section = None
-slots = {}
-for raw in lines:
-    line = raw.rstrip("\n")
-    if line.startswith("slots:"):
-        in_slots = True
-        continue
-    if not in_slots:
-        continue
-    if line and not line.startswith(" "):
-        break
-    m_sec = re.match(r"^  ([a-z0-9_-]+):\s*$", line)
-    if m_sec:
-        section = m_sec.group(1)
-        slots[section] = []
-        continue
-    m_item = re.match(r"^    -\s+([^\s#]+)", line)
-    if m_item and section:
-        slots[section].append(m_item.group(1))
-
+slots = doc.get("slots") or {}
 total = 0
 present = 0
 print(f"Theme master audit: {src_dir}\n")
 for sec, items in slots.items():
     sec_present = 0
     missing = []
-    for item in items:
+    for entry in items or []:
+        fname = entry["file"] if isinstance(entry, dict) else str(entry)
         total += 1
-        p = os.path.join(src_dir, sec, item)
+        p = os.path.join(src_dir, sec, fname)
         if os.path.isfile(p):
             present += 1
             sec_present += 1
         else:
-            missing.append(item)
+            missing.append(fname)
     status = "OK" if not missing else f"{len(missing)} missing"
-    print(f"  {sec:12s}: {sec_present:2d}/{len(items):2d}  ({status})")
+    print(f"  {sec:12s}: {sec_present:2d}/{len(items or []):2d}  ({status})")
     if missing and len(missing) <= 8:
         for m in missing:
             print(f"      - missing: {sec}/{m}")
@@ -104,7 +116,7 @@ print(f"\nTotal canonical slots ready: {present}/{total}")
 PY
 }
 
-if [[ "${MODE}" == "--status" ]]; then
+if [[ "${STATUS_ONLY}" == "1" ]]; then
   check_status
   exit 0
 fi
@@ -133,6 +145,18 @@ needs_build() {
   [[ ! -f "${dst}" ]] && return 0
   [[ "${src}" -nt "${dst}" ]] && return 0
   return 1
+}
+
+# List canonical filenames declared under a category in Themes/slots.yaml
+list_slot_files() {
+  local category="$1"
+  python3 - "${SLOTS_YAML}" "${category}" <<'PY'
+import sys, yaml
+with open(sys.argv[1], "r", encoding="utf-8") as f:
+    doc = yaml.safe_load(f) or {}
+for entry in (doc.get("slots") or {}).get(sys.argv[2]) or []:
+    print(entry["file"] if isinstance(entry, dict) else str(entry))
+PY
 }
 
 # Detect fonts for SSH banner typography
@@ -322,7 +346,106 @@ stamp_ssh_banner() {
     -strip PNG32:"${dst}"
 }
 
-# 0. Queue all neural cutout jobs (crest-emblem, crest-wide, icons/*.png) into ONE batch session
+# Remove built files in active/ that are no longer declared in Themes/slots.yaml (plus emby-lib-* extras)
+prune_active() {
+  python3 - "${SLOTS_YAML}" "${SRC_DIR}" "${ACTIVE_DIR}" <<'PY'
+import os, sys, yaml
+from pathlib import Path
+
+slots_yaml, src_dir, active_dir = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
+doc = yaml.safe_load(slots_yaml.read_text(encoding="utf-8")) or {}
+slots = doc.get("slots") or {}
+stamps = doc.get("banner_stamps") or {}
+
+def slot_files(cat: str) -> list[str]:
+    return [e["file"] if isinstance(e, dict) else str(e) for e in (slots.get(cat) or [])]
+
+expected: set[str] = set()
+
+# brand & derived boot assets from crest-emblem
+brand_files = set(slot_files("brand"))
+if "crest-emblem.png" in brand_files:
+    expected.update({
+        "brand/crest-emblem.png",
+        "brand/favicon-512.png",
+        "brand/apple-touch-icon.png",
+        "brand/favicon.ico",
+        "boot/plymouth-emblem.png",
+        "boot/ovmf-splash.bmp",
+    })
+if "crest-wide.png" in brand_files:
+    expected.update({"brand/crest-wide.png", "brand/proxmox-logo.png"})
+for f in brand_files - {"crest-emblem.png", "crest-wide.png"}:
+    expected.add(f"brand/{f}")
+
+# icons
+for f in slot_files("icons"):
+    base = Path(f).stem
+    expected.update({f"icons/{base}.png", f"icons/{base}-128.png", f"icons/{base}.ico"})
+
+# ssh-banners (declared masters & their stamps + lowercase + legacy aliases)
+banner_masters = set(slot_files("ssh-banners"))
+stamped_outs: set[str] = set()
+for master, entries in stamps.items():
+    if master not in banner_masters:
+        continue
+    for entry in entries or []:
+        out = entry["out"]
+        stamped_outs.add(out)
+        expected.add(f"ssh-banners/{out}")
+        expected.add(f"ssh-banners/{out.lower()}")
+if "Vault.png" in stamped_outs:
+    expected.add("ssh-banners/Vault-.png")
+if "IPA.png" in stamped_outs:
+    expected.add("ssh-banners/IPA-.png")
+
+# backdrops (canonical + any emby-lib-*.png masters present in SRC_DIR)
+for f in slot_files("backdrops"):
+    base = Path(f).stem
+    if base == "blog-og":
+        expected.add("backdrops/blog-og.png")
+    elif base == "freeipa-login":
+        expected.update({"backdrops/freeipa-login.jpg", "backdrops/freeipa-login.webp"})
+    else:
+        expected.add(f"backdrops/{base}.webp")
+bd_src = src_dir / "backdrops"
+if bd_src.is_dir():
+    for p in bd_src.glob("emby-lib-*.png"):
+        expected.add(f"backdrops/{p.stem}.webp")
+
+# errors
+for f in slot_files("errors"):
+    base = Path(f).stem
+    expected.update({f"errors/{base}.webp", f"errors/{base}.png"})
+
+# devices
+for f in slot_files("devices"):
+    expected.add(f"devices/{f}")
+
+# boot
+for f in slot_files("boot"):
+    expected.add(f"boot/{f}")
+
+removed = 0
+categories = ("brand", "icons", "ssh-banners", "backdrops", "errors", "devices", "boot")
+for cat in categories:
+    cat_dir = active_dir / cat
+    if not cat_dir.is_dir():
+        continue
+    for p in sorted(cat_dir.iterdir()):
+        if not p.is_file():
+            continue
+        rel = f"{cat}/{p.name}"
+        if rel not in expected:
+            p.unlink()
+            print(f"  [prune] removed active/{rel}")
+            removed += 1
+
+print(f"Pruned {removed} orphaned file(s) from {active_dir}.")
+PY
+}
+
+# 0. Queue all neural cutout jobs (crest-emblem, crest-wide, canonical icons) into ONE batch session
 REMBG_JOBS="${WORK_TMP}/rembg-jobs.tsv"
 : > "${REMBG_JOBS}"
 
@@ -340,13 +463,16 @@ fi
 
 shopt -s nullglob
 ICON_BASES=()
-for src in "${SRC_DIR}"/icons/*.png; do
-  base="$(basename "${src}" .png)"
+while IFS= read -r fname; do
+  [[ -z "${fname}" ]] && continue
+  src="${SRC_DIR}/icons/${fname}"
+  [[ ! -f "${src}" ]] && continue
+  base="${fname%.png}"
   if needs_build "${src}" "${ACTIVE_DIR}/icons/${base}.png"; then
     ICON_BASES+=("${base}")
     printf '%s\t%s\n' "${src}" "${WORK_TMP}/cut-icon-${base}.png" >> "${REMBG_JOBS}"
   fi
-done
+done < <(list_slot_files icons)
 
 run_rembg_batch "${REMBG_JOBS}"
 
@@ -368,11 +494,12 @@ if [[ "${BUILD_CREST_WIDE}" == "1" ]]; then
   fit_trimmed_rect "${cut_wide}" "${ACTIVE_DIR}/brand/proxmox-logo.png" 172 30
 fi
 
-for f in avatar-owner.png avatar-default.png; do
+while IFS= read -r f; do
+  [[ -z "${f}" || "${f}" == "crest-emblem.png" || "${f}" == "crest-wide.png" ]] && continue
   if [[ -f "${SRC_DIR}/brand/${f}" ]] && needs_build "${SRC_DIR}/brand/${f}" "${ACTIVE_DIR}/brand/${f}"; then
     magick "${SRC_DIR}/brand/${f}" -resize 512x512 "${ACTIVE_DIR}/brand/${f}"
   fi
-done
+done < <(list_slot_files brand)
 
 # 2. Canonical icons -> transparent neural-cutout, auto-zoomed 512px PNG + 128px PNG + multi-res ICO
 for base in "${ICON_BASES[@]}"; do
@@ -388,9 +515,12 @@ python3 - "${SLOTS_YAML}" > "${STAMP_LIST}" <<'PY'
 import sys, yaml
 with open(sys.argv[1], "r", encoding="utf-8") as f:
     doc = yaml.safe_load(f) or {}
+masters = {e["file"] if isinstance(e, dict) else str(e) for e in (doc.get("slots") or {}).get("ssh-banners") or []}
 stamps = doc.get("banner_stamps") or {}
 for master, entries in stamps.items():
-    for entry in entries:
+    if master not in masters:
+        continue
+    for entry in entries or []:
         print(f"{master}\t{entry['out']}\t{entry['title']}\t{entry.get('subtitle', '')}")
 PY
 
@@ -412,8 +542,11 @@ done < "${STAMP_LIST}"
 [[ -f "${ACTIVE_DIR}/ssh-banners/IPA.png" ]] && needs_build "${ACTIVE_DIR}/ssh-banners/IPA.png" "${ACTIVE_DIR}/ssh-banners/IPA-.png" && cp "${ACTIVE_DIR}/ssh-banners/IPA.png" "${ACTIVE_DIR}/ssh-banners/IPA-.png" || true
 
 # 4. Backdrops -> optimized WebP (+ JPG for FreeIPA, PNG for blog-og)
-for src in "${SRC_DIR}"/backdrops/*.png; do
-  base="$(basename "${src}" .png)"
+while IFS= read -r fname; do
+  [[ -z "${fname}" ]] && continue
+  src="${SRC_DIR}/backdrops/${fname}"
+  [[ ! -f "${src}" ]] && continue
+  base="${fname%.png}"
   if [[ "${base}" == "blog-og" ]]; then
     needs_build "${src}" "${ACTIVE_DIR}/backdrops/blog-og.png" || continue
     magick "${src}" -resize 1200x630^ -gravity center -extent 1200x630 -strip "${ACTIVE_DIR}/backdrops/blog-og.png"
@@ -421,29 +554,37 @@ for src in "${SRC_DIR}"/backdrops/*.png; do
     needs_build "${src}" "${ACTIVE_DIR}/backdrops/freeipa-login.jpg" || continue
     magick "${src}" -resize 1920x1080^ -gravity center -extent 1920x1080 -quality 88 -strip "${ACTIVE_DIR}/backdrops/freeipa-login.jpg"
     magick "${src}" -resize 1920x1080^ -gravity center -extent 1920x1080 -quality 86 "${ACTIVE_DIR}/backdrops/freeipa-login.webp"
-  elif [[ "${base}" == emby-lib-* ]]; then
-    needs_build "${src}" "${ACTIVE_DIR}/backdrops/${base}.webp" || continue
-    magick "${src}" -resize 1280x720^ -gravity center -extent 1280x720 -quality 86 "${ACTIVE_DIR}/backdrops/${base}.webp"
   else
     needs_build "${src}" "${ACTIVE_DIR}/backdrops/${base}.webp" || continue
     magick "${src}" -resize 2560x1440\> -quality 86 "${ACTIVE_DIR}/backdrops/${base}.webp"
   fi
+done < <(list_slot_files backdrops)
+
+for src in "${SRC_DIR}"/backdrops/emby-lib-*.png; do
+  base="$(basename "${src}" .png)"
+  needs_build "${src}" "${ACTIVE_DIR}/backdrops/${base}.webp" || continue
+  magick "${src}" -resize 1280x720^ -gravity center -extent 1280x720 -quality 86 "${ACTIVE_DIR}/backdrops/${base}.webp"
 done
 
 # 5. Traefik error vignettes -> 512px WebP + PNG
-for src in "${SRC_DIR}"/errors/*.png; do
-  base="$(basename "${src}" .png)"
+while IFS= read -r fname; do
+  [[ -z "${fname}" ]] && continue
+  src="${SRC_DIR}/errors/${fname}"
+  [[ ! -f "${src}" ]] && continue
+  base="${fname%.png}"
   needs_build "${src}" "${ACTIVE_DIR}/errors/${base}.webp" || continue
   magick "${src}" -resize 512x512 -quality 88 "${ACTIVE_DIR}/errors/${base}.webp"
   magick "${src}" -resize 512x512 "${ACTIVE_DIR}/errors/${base}.png"
-done
+done < <(list_slot_files errors)
 
 # 6. Devices -> full-res PNG copies
-for src in "${SRC_DIR}"/devices/*.png; do
-  base="$(basename "${src}")"
-  needs_build "${src}" "${ACTIVE_DIR}/devices/${base}" || continue
-  cp "${src}" "${ACTIVE_DIR}/devices/${base}"
-done
+while IFS= read -r fname; do
+  [[ -z "${fname}" ]] && continue
+  src="${SRC_DIR}/devices/${fname}"
+  [[ ! -f "${src}" ]] && continue
+  needs_build "${src}" "${ACTIVE_DIR}/devices/${fname}" || continue
+  cp "${src}" "${ACTIVE_DIR}/devices/${fname}"
+done < <(list_slot_files devices)
 
 # 7. Boot assets -> non-interlaced 8-bit RGB GRUB PNG + 128px Plymouth spinner
 if [[ -f "${SRC_DIR}/boot/grub-splash.png" ]] && needs_build "${SRC_DIR}/boot/grub-splash.png" "${ACTIVE_DIR}/boot/grub-splash.png"; then
@@ -453,6 +594,11 @@ if [[ -f "${SRC_DIR}/boot/plymouth-spinner.png" ]] && needs_build "${SRC_DIR}/bo
   tmp_spin="${WORK_TMP}/cut-plymouth-spinner.png"
   matte_dark_bg "${SRC_DIR}/boot/plymouth-spinner.png" "${tmp_spin}" 1
   magick "${tmp_spin}" -resize 128x128 PNG32:"${ACTIVE_DIR}/boot/plymouth-spinner.png"
+fi
+
+# 8. Optional orphan pruning in active/
+if [[ "${PRUNE_ORPHANS}" == "1" ]]; then
+  prune_active
 fi
 
 # Ensure world-readable permissions for non-root k3s pods mounting CephFS RO
