@@ -5,7 +5,11 @@
   ansible.builtin.include_tasks: dns-playbook.yaml
 
 - name: Set logon Splashscreen
-  ansible.builtin.include_tasks: logon-splashscreen-playbook.yaml
+  ansible.builtin.include_tasks:
+    file: logon-splashscreen-playbook.yaml
+    apply:
+      tags: [splashscreen]
+  tags: [splashscreen]
 
 - name: Set GRUB2 & Plymouth Boot Splashscreen
   ansible.builtin.include_tasks:
