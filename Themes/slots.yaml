@@ -17,8 +17,8 @@ composition_defaults:
     width: 1024
     height: 1024
   banner:
-    width: 1280
-    height: 640
+    width: 768
+    height: 512
   backdrop:
     width: 1344
     height: 768
@@ -163,3 +163,56 @@ slots:
   boot:
     - { file: grub-splash.png, composition: boot_bg, entity: "GRUB2 & Limine boot menu splash (detail ONLY in bottom 25%, clean dark upper 75% for menu text)" }
     - { file: plymouth-spinner.png, composition: spinner, entity: "Plymouth circular radially symmetrical boot spinner ring with hollow center" }
+
+# Compile-time SSH banner typography & per-replica expansion (read by build-and-sync.sh).
+# Each entry maps a master in ssh-banners/ to one or more stamped 1024x512 transparent PNGs.
+banner_stamps:
+  knight.png:
+    - { out: knight.png, title: "Knight", subtitle: "EXPEDITION · PROXMOX VE" }
+  warrior.png:
+    - { out: warrior.png, title: "Warrior", subtitle: "EXPEDITION · PROXMOX VE" }
+  paladin.png:
+    - { out: paladin.png, title: "Paladin", subtitle: "EXPEDITION · PROXMOX VE" }
+  barbarian.png:
+    - { out: barbarian.png, title: "Barbarian", subtitle: "EXPEDITION · PROXMOX VE" }
+  Shadow-Knight.png:
+    - { out: Shadow-Knight.png, title: "Shadow-Knight", subtitle: "EXPEDITION · K3S MASTER" }
+  Shadow-Warrior.png:
+    - { out: Shadow-Warrior.png, title: "Shadow-Warrior", subtitle: "EXPEDITION · K3S MASTER" }
+  Shadow-Paladin.png:
+    - { out: Shadow-Paladin.png, title: "Shadow-Paladin", subtitle: "EXPEDITION · K3S MASTER" }
+  Shadow-Barbarian.png:
+    - { out: Shadow-Barbarian.png, title: "Shadow-Barbarian", subtitle: "EXPEDITION · K3S WORKER" }
+  Vault.png:
+    - { out: Vault.png, title: "Vault", subtitle: "EXPEDITION · SECRETS & PKI" }
+    - { out: Vault-1.png, title: "Vault-1", subtitle: "EXPEDITION · RAFT LEADER" }
+    - { out: Vault-2.png, title: "Vault-2", subtitle: "EXPEDITION · RAFT NODE" }
+    - { out: Vault-3.png, title: "Vault-3", subtitle: "EXPEDITION · RAFT NODE" }
+  IPA.png:
+    - { out: IPA.png, title: "FreeIPA", subtitle: "EXPEDITION · IDENTITY REALM" }
+    - { out: IPA-1.png, title: "IPA-1", subtitle: "EXPEDITION · IDENTITY PRIMARY" }
+    - { out: IPA-2.png, title: "IPA-2", subtitle: "EXPEDITION · IDENTITY REPLICA" }
+  Hermes.png:
+    - { out: Hermes.png, title: "Hermes", subtitle: "EXPEDITION · AI MGMT PLANE" }
+  op-connect.png:
+    - { out: op-connect.png, title: "op-connect", subtitle: "EXPEDITION · 1PASSWORD BRIDGE" }
+  k3s-lb.png:
+    - { out: k3s-lb.png, title: "k3s-lb", subtitle: "EXPEDITION · API LOAD BALANCER" }
+  postgres.png:
+    - { out: postgres.png, title: "postgres", subtitle: "EXPEDITION · POSTGRESQL 17" }
+  mariadb.png:
+    - { out: mariadb.png, title: "mariadb", subtitle: "EXPEDITION · MARIADB 11.8" }
+  obsidian-sync.png:
+    - { out: obsidian-sync.png, title: "obsidian-sync", subtitle: "EXPEDITION · VAULT SYNC" }
+  smtp.png:
+    - { out: smtp.png, title: "smtp", subtitle: "EXPEDITION · MAIL RELAY" }
+  storehouse.png:
+    - { out: storehouse.png, title: "Storehouse", subtitle: "EXPEDITION · CEPHFS SMB" }
+  rtxserver.png:
+    - { out: rtxserver.png, title: "rtxserver", subtitle: "EXPEDITION · MEDIA & RTX 3060" }
+  RTX-Greed.png:
+    - { out: RTX-Greed.png, title: "RTX-Greed", subtitle: "EXPEDITION · RTX 5070 TI" }
+  x1-carbon.png:
+    - { out: x1-carbon.png, title: "x1-carbon", subtitle: "EXPEDITION · WORKSTATION" }
+  phone.png:
+    - { out: phone.png, title: "phone", subtitle: "EXPEDITION · MOBILE JUMPBOX" }

@@ -1,41 +1,41 @@
 theme: expedition-colored-pencil
-style_prefix: Hand-drawn fantasy colored-pencil illustration on textured dark charcoal slate paper (#16191D), soft layered
-  polychromos wax-pencil shading with visible organic paper grain and gentle painterly blending, strictly no hard black outlines
-  and no ink lineart, forms defined purely by soft tonal values and glowing colored edges. Harmonious palette of deep dark
-  charcoal shadows, lush emerald green (#3BA87A), luminous mint-emerald glow (#5FD49E), and warm burnished gold (#D8A657).
+style_prefix: Hand-drawn fantasy colored-pencil illustration on textured deep charcoal-black slate paper, soft layered polychromos
+  wax-pencil shading with visible organic paper grain and gentle painterly blending, strictly no hard black outlines and no
+  ink lineart, forms defined purely by soft tonal values and glowing colored edges. Harmonious palette of deep obsidian-charcoal
+  shadows, lush emerald green, luminous mint-emerald glow, and warm burnished gold.
 composition_prefixes:
-  icon: Single isolated centered emblem/subject with generous clean margin against a flat solid uniform dark charcoal background
-    (#16191D), no border, no frame, bold silhouette readable at 32x32 px.
-  wide_crest: Wide horizontal ornamental banner crest centered against a flat solid uniform dark charcoal background (#16191D)
-    with generous clean margins on all sides.
-  portrait: Centered square fantasy portrait bust on textured dark charcoal paper (#16191D).
-  banner: Wide panoramic 2:1 fantasy scene on dark charcoal paper (#121518), focal subject slightly right of center, outer
-    edges fading softly into deep dark charcoal vignette.
-  backdrop: Atmospheric wide 16:9 UI backdrop on textured dark charcoal paper (#16191D) with rich detail along perimeter/lower
+  icon: Single isolated floating emblem or object centered in a completely solid flat uniform pitch-black void background,
+    no floor, no table, no room, no backdrop scenery, no border, no frame, generous clean pitch-black margin on all four sides,
+    bold clean silhouette readable at small sizes.
+  wide_crest: Wide horizontal ornamental banner crest floating centered in a completely solid flat uniform pitch-black void
+    background, no border, no frame, generous clean pitch-black margins on all sides.
+  portrait: Centered square fantasy portrait bust on textured deep charcoal-black paper, softly vignetted edges.
+  banner: Atmospheric 3:2 fantasy scene on textured deep charcoal-black slate paper, main focal subject framed clearly on
+    the right half and center-right of the composition, left third softly receding into calm uncluttered dark charcoal shadow,
+    outer edges fading gently into pitch-charcoal vignette.
+  backdrop: Atmospheric wide 16:9 UI backdrop on textured deep charcoal-black paper with rich detail along perimeter and lower
     third and calm uncluttered dark negative space for floating UI cards.
-  og_card: Balanced editorial fantasy vignette centered on textured dark charcoal paper (#16191D) fading softly to the borders.
-  vignette: Charming centered fantasy storybook vignette on textured dark charcoal slate paper (#16191D), floating softly
-    with feathered edges fading into solid dark charcoal.
-  wallpaper_16x9: Sweeping 16:9 fantasy desktop wallpaper on textured dark charcoal paper (#16191D) with calm atmospheric
-    depth.
-  wallpaper_16x10: Sweeping 16:10 fantasy laptop wallpaper on textured dark charcoal paper (#16191D) with calm atmospheric
-    depth.
-  wallpaper_9x16: Tall vertical 9:16 fantasy phone wallpaper on textured dark charcoal paper (#16191D) with calm uncluttered
-    upper half for clock and icons.
-  boot_bg: Minimalist dark-charcoal boot menu landscape with softly sketched terrain hugging ONLY the bottom 25% and ultra-clean
-    dark charcoal sky across the upper 75%.
-  spinner: Perfectly circular radially symmetrical ring centered on flat solid dark charcoal background (#16191D) with open
-    hollow dark center.
+  og_card: Balanced editorial fantasy vignette centered on textured deep charcoal-black paper fading softly into dark charcoal
+    borders.
+  vignette: Charming centered fantasy storybook vignette on textured deep charcoal-black slate paper, floating softly with
+    feathered edges fading into solid pitch-charcoal shadow.
+  wallpaper_16x9: Sweeping 16:9 fantasy desktop wallpaper on textured deep charcoal-black paper with calm atmospheric depth.
+  wallpaper_16x10: Sweeping 16:10 fantasy laptop wallpaper on textured deep charcoal-black paper with calm atmospheric depth.
+  wallpaper_9x16: Tall vertical 9:16 fantasy phone wallpaper on textured deep charcoal-black paper with calm uncluttered upper
+    half for clock and icons.
+  boot_bg: Minimalist very dark pitch-charcoal boot menu landscape with softly sketched terrain hugging ONLY the bottom 25%
+    and ultra-clean near-black charcoal sky across the upper 75%.
+  spinner: Perfectly circular radially symmetrical ring floating centered on a completely solid flat pitch-black void background
+    with a clean open hollow pitch-black center.
 negative_rules: Strictly no text, no letters, no words, no numbers, no watermarks, no signatures, no hard black outlines,
   no glossy 3D CGI render.
 lora_tag: ''
 prompts:
-  brand/crest-emblem.png: '`[STYLE] [ICON]` Master expedition crest emblem: a symmetrical four-pointed emerald compass star
-    radiating soft mint-emerald light, gently cradled by warm burnished-gold oak leaves and a crossed subtle quill and slender
-    sword hilt behind the star.'
-  brand/crest-wide.png: 'Wide horizontal 3:1 ornamental expedition banner crest centered on a flat solid dark charcoal background
-    (`#16191D`): a glowing emerald compass rose centerpiece flanked symmetrically by flowing golden oak-leaf flourishes and
-    delicate emerald-tipped botanical scrolls. Generous margin, clean silhouette.'
+  brand/crest-emblem.png: Master expedition crest emblem, a symmetrical four-pointed emerald compass star radiating soft mint-emerald
+    light, gently cradled by warm burnished-gold oak leaves and a crossed subtle quill and slender sword hilt behind the star.
+  brand/crest-wide.png: Wide horizontal ornamental expedition banner crest featuring a glowing emerald compass rose centerpiece
+    flanked symmetrically by flowing golden oak-leaf flourishes and delicate emerald-tipped botanical scrolls. Generous pitch-black
+    margin, clean floating silhouette.
   brand/avatar-owner.png: 'Square fantasy portrait bust on textured dark charcoal paper: a warm, approachable hooded expedition
     cartographer-mage holding a small glowing emerald glass lantern near their chest, warm golden candlelight grazing the
     hood and collar, soft misty forest tones behind.'
@@ -239,9 +239,9 @@ prompts:
   devices/phone-lockscreen.png: Vertical composition with a floating glowing enchanted key and small brass lantern suspended
     peacefully in the lower third amid dark forest mist, while the upper half remains uncluttered starry dark charcoal paper
     for the Android lock clock.
-  boot/grub-splash.png: Minimalist dark-charcoal fantasy landscape with a softly sketched silhouetted Expedition mountain
+  boot/grub-splash.png: Minimalist very dark charcoal fantasy landscape with a softly sketched silhouetted Expedition mountain
     range and tiny distant glowing emerald beacons hugging only the bottom 25% of the frame, while the upper 75% is ultra-clean,
-    very dark textured charcoal sky (`#121518`) so GRUB2 and Limine boot menu entries remain razor-sharp and legible.
-  boot/plymouth-spinner.png: '`[STYLE] [ICON]` A delicate, perfectly circular and radially symmetrical golden-and-emerald
-    arcane compass ring drawn in fine colored-pencil strokes on flat solid `#16191D` charcoal background, hollow open center,
-    clean continuous ring silhouette suitable for smooth 360-degree boot spinner rotation.'
+    very dark near-black textured charcoal sky so boot menu entries remain razor-sharp and legible.
+  boot/plymouth-spinner.png: A delicate, perfectly circular and radially symmetrical golden-and-emerald arcane compass ring
+    drawn in fine colored-pencil strokes floating on a completely flat solid pitch-black background, hollow open pitch-black
+    center, clean continuous ring silhouette suitable for smooth 360-degree boot spinner rotation.

@@ -6,11 +6,10 @@ case $- in
 esac
 
 if [ -f "/etc/profile.d/custom.png" ] && command -v timg >/dev/null 2>&1; then
-    figurine -f "smslant.flf" "Welcome To $(hostname -s)"
+    # Compiled theme banners already embed consistent typography + role subtitle
     timg "/etc/profile.d/custom.png"
 else
     figurine -f "smslant.flf" Welcome To
-    # Choose a random entry
     random_entry=$(shuf -n 1 /etc/profile.d/fontlist)
     figurine -f "$random_entry.flf" "$(hostname -f)"
 fi

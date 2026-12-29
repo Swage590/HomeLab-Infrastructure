@@ -17,6 +17,17 @@ FORCE_BUILD=0
 SRC_DIR="${THEMES_ROOT}/${THEME}"
 ACTIVE_DIR="${THEMES_ROOT}/active"
 MANIFEST="${SCRIPT_DIR}/themes/${THEME}/theme.yaml"
+SLOTS_YAML="${SCRIPT_DIR}/slots.yaml"
+
+REMBG_MODEL="${REMBG_MODEL:-birefnet-general-lite}"
+REMBG_PYTHON="${REMBG_PYTHON:-}"
+if [[ -z "${REMBG_PYTHON}" ]]; then
+  if [[ -x "${HOME}/llama-worker/rembg-venv/bin/python3" ]]; then
+    REMBG_PYTHON="${HOME}/llama-worker/rembg-venv/bin/python3"
+  elif python3 -c "import rembg" 2>/dev/null; then
+    REMBG_PYTHON="python3"
+  fi
+fi
 
 if [[ ! -f "${MANIFEST}" ]]; then
   echo "Error: Theme manifest not found: ${MANIFEST}" >&2
@@ -81,7 +92,6 @@ for sec, items in slots.items():
             print(f"      - missing: {sec}/{m}")
         print(f"      - ... and {len(missing) - 5} more")
 
-# Report any extra Emby library cards
 bd_dir = os.path.join(src_dir, "backdrops")
 if os.path.isdir(bd_dir):
     emby_cards = sorted(f for f in os.listdir(bd_dir) if f.startswith("emby-lib-"))
@@ -107,6 +117,9 @@ fi
 echo "Building theme '${THEME}' -> ${ACTIVE_DIR}"
 mkdir -p "${ACTIVE_DIR}"/{brand,icons,ssh-banners,backdrops,errors,devices,boot}
 
+WORK_TMP="$(mktemp -d)"
+trap 'rm -rf "${WORK_TMP}"' EXIT
+
 # Force full rebuild when switching active themes or when --force is passed
 PREV_THEME="$(cat "${ACTIVE_DIR}/.active-theme" 2>/dev/null || true)"
 if [[ "${PREV_THEME}" != "${THEME}" ]]; then
@@ -122,7 +135,14 @@ needs_build() {
   return 1
 }
 
-# Core-protected soft-halo dark-background matting for isolated icons/emblems.
+# Detect fonts for SSH banner typography
+TITLE_FONT="${SCRIPT_DIR}/themes/${THEME}/fonts/Cinzel.ttf"
+if [[ ! -f "${TITLE_FONT}" ]]; then
+  TITLE_FONT="$(magick -list font 2>/dev/null | awk '/Font:/{print $2}' | grep -E '^(DejaVu-Serif-Bold|Liberation-Serif-Bold|DejaVu-Sans-Bold)$' | head -n1 || echo DejaVu-Sans-Bold)"
+fi
+SANS_FONT="$(magick -list font 2>/dev/null | awk '/Font:/{print $2}' | grep -E '^(DejaVu-Sans|Liberation-Sans|Noto-Sans)$' | head -n1 || echo DejaVu-Sans)"
+
+# Core-protected soft-halo dark-background matting fallback (and hollow-center spinner cutout).
 # Leaves images that already contain real alpha transparency untouched.
 matte_dark_bg() {
   local src="$1"
@@ -156,6 +176,57 @@ matte_dark_bg() {
     -alpha off -compose CopyOpacity -composite -shave 4x4 "${dst}"
 }
 
+# Batch neural cutout using a single loaded rembg ONNX session (fast, zero dark box remnants).
+# Input: newline-delimited "src\tdst" manifest file.
+run_rembg_batch() {
+  local jobs_file="$1"
+  [[ ! -s "${jobs_file}" ]] && return 0
+
+  if [[ -n "${REMBG_PYTHON}" ]]; then
+    local count
+    count=$(wc -l < "${jobs_file}")
+    echo "Running neural rembg (${REMBG_MODEL}) cutout on ${count} asset(s)..."
+    "${REMBG_PYTHON}" - "${REMBG_MODEL}" "${jobs_file}" <<'PY'
+import sys, time
+from pathlib import Path
+from PIL import Image
+from rembg import new_session, remove
+
+model_name = sys.argv[1]
+jobs_path = Path(sys.argv[2])
+t0 = time.monotonic()
+session = new_session(model_name)
+
+jobs = []
+for line in jobs_path.read_text(encoding="utf-8").splitlines():
+    if not line.strip():
+        continue
+    src, dst = line.split("\t", 1)
+    jobs.append((Path(src), Path(dst)))
+
+for idx, (src, dst) in enumerate(jobs, 1):
+    with Image.open(src) as im:
+        im_rgba = im.convert("RGBA")
+        # Keep images that already contain real transparency
+        alpha = im_rgba.getchannel("A")
+        extrema = alpha.getextrema()
+        if extrema[0] < 250:
+            im_rgba.save(dst, "PNG")
+            continue
+        out = remove(im_rgba, session=session, post_process_mask=True)
+        out.save(dst, "PNG")
+    if idx % 10 == 0 or idx == len(jobs):
+        print(f"  [rembg] {idx}/{len(jobs)} complete ({time.monotonic() - t0:.1f}s)")
+PY
+  else
+    echo "[warn] rembg not installed; falling back to ImageMagick matte_dark_bg."
+    while IFS=$'\t' read -r src dst; do
+      [[ -z "${src}" ]] && continue
+      matte_dark_bg "${src}" "${dst}"
+    done < "${jobs_file}"
+  fi
+}
+
 # Trim faint transparent margins (alpha < 15%) and zoom subject to fill ~94% of a square canvas
 fit_trimmed_square() {
   local src="$1"
@@ -166,9 +237,9 @@ fit_trimmed_square() {
   local bbox
   bbox=$(magick "${src}" -alpha extract -threshold 15% -format '%@' info: 2>/dev/null || true)
   if [[ -n "${bbox}" && "${bbox}" != "0x0+0+0" ]]; then
-    magick "${src}" -crop "${bbox}" +repage -resize "${inner}x${inner}" -background none -gravity center -extent "${size}x${size}" "${dst}"
+    magick "${src}" -crop "${bbox}" +repage -resize "${inner}x${inner}" -background none -gravity center -extent "${size}x${size}" PNG32:"${dst}"
   else
-    magick "${src}" -resize "${size}x${size}" "${dst}"
+    magick "${src}" -resize "${size}x${size}" PNG32:"${dst}"
   fi
 }
 
@@ -181,32 +252,120 @@ fit_trimmed_rect() {
   local bbox
   bbox=$(magick "${src}" -alpha extract -threshold 15% -format '%@' info: 2>/dev/null || true)
   if [[ -n "${bbox}" && "${bbox}" != "0x0+0+0" ]]; then
-    magick "${src}" -crop "${bbox}" +repage -resize "${w}x${h}" -background none -gravity center -extent "${w}x${h}" "${dst}"
+    magick "${src}" -crop "${bbox}" +repage -resize "${w}x${h}" -background none -gravity center -extent "${w}x${h}" PNG32:"${dst}"
   else
-    magick "${src}" -resize "${w}x${h}" -background none -gravity center -extent "${w}x${h}" "${dst}"
+    magick "${src}" -resize "${w}x${h}" -background none -gravity center -extent "${w}x${h}" PNG32:"${dst}"
   fi
 }
 
-# 1. Brand identity + derived favicons, Proxmox header logo, OVMF BMP
+# Compile-time SSH banner renderer:
+#   - Places right-composed 768x512 master art on the right 75% of a 1024x512 transparent canvas
+#   - Smooth S-curve left transparency fade (0% opaque for x<=266 -> 100% opaque by x=553)
+#   - Soft 18px outer edge feather on top/bottom/right so it melts cleanly into any terminal bg
+#   - Stamps burnished-gold Cinzel host title + emerald glow + subtle gold divider + tracked subtitle
+stamp_ssh_banner() {
+  local src="$1"
+  local dst="$2"
+  local title="$3"
+  local subtitle="$4"
+
+  local len=${#title}
+  local title_pt=58
+  if (( len > 14 )); then
+    title_pt=40
+  elif (( len > 12 )); then
+    title_pt=44
+  elif (( len > 10 )); then
+    title_pt=50
+  fi
+
+  local art_layer="${WORK_TMP}/banner-art.png"
+  local rule_layer="${WORK_TMP}/banner-rule.png"
+
+  # 1. Right-aligned 768x512 art on 1024x512 transparent canvas with smooth left fade + outer feather
+  magick -size 1024x512 xc:none \
+    \( "${src}" -resize 768x512^ -gravity center -extent 768x512 \) \
+    -gravity east -composite \
+    \( \
+      \( -size 512x1024 gradient:white-black -rotate 90 -level 26%,54% -sigmoidal-contrast 4,50% \) \
+      \( -size 1024x512 xc:white -bordercolor black -shave 18x18 -border 18x18 -blur 0x12 \) \
+      -compose Multiply -composite \
+    \) \
+    -alpha off -compose CopyOpacity -composite \
+    PNG32:"${art_layer}"
+
+  # 2. Delicate gold-to-transparent horizontal accent rule (300x2, opaque left -> transparent right)
+  magick -size 300x2 xc:"#D8A657" \
+    \( -size 2x300 gradient:black-white -rotate 90 -level 0%,95% \) \
+    -alpha off -compose CopyOpacity -composite \
+    PNG32:"${rule_layer}"
+
+  # 3. Composite typography layers (emerald glow + dark drop shadow + burnished gold title + subtitle)
+  magick "${art_layer}" \
+    \( -size 1024x512 xc:none -font "${TITLE_FONT}" -pointsize "${title_pt}" \
+       -fill "rgba(59,168,122,0.55)" -gravity west -annotate +44-16 "${title}" -blur 0x9 \) \
+    -compose Over -composite \
+    \( -size 1024x512 xc:none -font "${TITLE_FONT}" -pointsize "${title_pt}" \
+       -fill "rgba(8,10,12,0.88)" -gravity west -annotate +46-13 "${title}" -blur 0x3 \) \
+    -compose Over -composite \
+    \( -size 1024x512 xc:none -font "${TITLE_FONT}" -pointsize "${title_pt}" \
+       -fill "#E5B96A" -stroke "#8C6122" -strokewidth 0.6 \
+       -gravity west -annotate +44-16 "${title}" \) \
+    -compose Over -composite \
+    "${rule_layer}" -gravity west -geometry +46+22 -compose Over -composite \
+    \( -size 1024x512 xc:none -font "${SANS_FONT}" -pointsize 14 -kerning 2.6 \
+       -fill "rgba(8,10,12,0.85)" -gravity west -annotate +47+46 "${subtitle}" -blur 0x2 \) \
+    -compose Over -composite \
+    \( -size 1024x512 xc:none -font "${SANS_FONT}" -pointsize 14 -kerning 2.6 \
+       -fill "#5FD49E" -gravity west -annotate +46+45 "${subtitle}" \) \
+    -compose Over -composite \
+    -strip PNG32:"${dst}"
+}
+
+# 0. Queue all neural cutout jobs (crest-emblem, crest-wide, icons/*.png) into ONE batch session
+REMBG_JOBS="${WORK_TMP}/rembg-jobs.tsv"
+: > "${REMBG_JOBS}"
+
+BUILD_CREST_EMBLEM=0
 if [[ -f "${SRC_DIR}/brand/crest-emblem.png" ]] && needs_build "${SRC_DIR}/brand/crest-emblem.png" "${ACTIVE_DIR}/brand/crest-emblem.png"; then
-  tmp_crest="$(mktemp --suffix=.png)"
-  matte_dark_bg "${SRC_DIR}/brand/crest-emblem.png" "${tmp_crest}"
-  fit_trimmed_square "${tmp_crest}" "${ACTIVE_DIR}/brand/crest-emblem.png" 1024 94
-  fit_trimmed_square "${tmp_crest}" "${ACTIVE_DIR}/brand/favicon-512.png" 512 96
-  fit_trimmed_square "${tmp_crest}" "${ACTIVE_DIR}/brand/apple-touch-icon.png" 180 92
-  magick "${ACTIVE_DIR}/brand/favicon-512.png" -define icon:auto-resize=64,48,32,16 "${ACTIVE_DIR}/brand/favicon.ico"
-  fit_trimmed_square "${tmp_crest}" "${ACTIVE_DIR}/boot/plymouth-emblem.png" 256 94
-  # OVMF UEFI BIOS splash: 800x600 24-bit uncompressed BMP centered on pure black
-  magick "${ACTIVE_DIR}/brand/crest-emblem.png" -resize 360x360 -background "#000000" -gravity center -extent 800x600 -alpha remove -type TrueColor BMP3:"${ACTIVE_DIR}/boot/ovmf-splash.bmp"
-  rm -f "${tmp_crest}"
+  BUILD_CREST_EMBLEM=1
+  printf '%s\t%s\n' "${SRC_DIR}/brand/crest-emblem.png" "${WORK_TMP}/cut-crest-emblem.png" >> "${REMBG_JOBS}"
 fi
 
+BUILD_CREST_WIDE=0
 if [[ -f "${SRC_DIR}/brand/crest-wide.png" ]] && needs_build "${SRC_DIR}/brand/crest-wide.png" "${ACTIVE_DIR}/brand/crest-wide.png"; then
-  tmp_wide="$(mktemp --suffix=.png)"
-  matte_dark_bg "${SRC_DIR}/brand/crest-wide.png" "${tmp_wide}"
-  fit_trimmed_rect "${tmp_wide}" "${ACTIVE_DIR}/brand/crest-wide.png" 1200 320
-  fit_trimmed_rect "${tmp_wide}" "${ACTIVE_DIR}/brand/proxmox-logo.png" 172 30
-  rm -f "${tmp_wide}"
+  BUILD_CREST_WIDE=1
+  printf '%s\t%s\n' "${SRC_DIR}/brand/crest-wide.png" "${WORK_TMP}/cut-crest-wide.png" >> "${REMBG_JOBS}"
+fi
+
+shopt -s nullglob
+ICON_BASES=()
+for src in "${SRC_DIR}"/icons/*.png; do
+  base="$(basename "${src}" .png)"
+  if needs_build "${src}" "${ACTIVE_DIR}/icons/${base}.png"; then
+    ICON_BASES+=("${base}")
+    printf '%s\t%s\n' "${src}" "${WORK_TMP}/cut-icon-${base}.png" >> "${REMBG_JOBS}"
+  fi
+done
+
+run_rembg_batch "${REMBG_JOBS}"
+
+# 1. Brand identity + derived favicons, Proxmox header logo, OVMF BMP
+if [[ "${BUILD_CREST_EMBLEM}" == "1" ]]; then
+  cut_crest="${WORK_TMP}/cut-crest-emblem.png"
+  fit_trimmed_square "${cut_crest}" "${ACTIVE_DIR}/brand/crest-emblem.png" 1024 94
+  fit_trimmed_square "${cut_crest}" "${ACTIVE_DIR}/brand/favicon-512.png" 512 96
+  fit_trimmed_square "${cut_crest}" "${ACTIVE_DIR}/brand/apple-touch-icon.png" 180 92
+  magick "${ACTIVE_DIR}/brand/favicon-512.png" -define icon:auto-resize=64,48,32,16 "${ACTIVE_DIR}/brand/favicon.ico"
+  fit_trimmed_square "${cut_crest}" "${ACTIVE_DIR}/boot/plymouth-emblem.png" 256 94
+  # OVMF UEFI BIOS splash: 800x600 24-bit uncompressed BMP centered on pure black
+  magick "${ACTIVE_DIR}/brand/crest-emblem.png" -resize 360x360 -background "#000000" -gravity center -extent 800x600 -alpha remove -type TrueColor BMP3:"${ACTIVE_DIR}/boot/ovmf-splash.bmp"
+fi
+
+if [[ "${BUILD_CREST_WIDE}" == "1" ]]; then
+  cut_wide="${WORK_TMP}/cut-crest-wide.png"
+  fit_trimmed_rect "${cut_wide}" "${ACTIVE_DIR}/brand/crest-wide.png" 1200 320
+  fit_trimmed_rect "${cut_wide}" "${ACTIVE_DIR}/brand/proxmox-logo.png" 172 30
 fi
 
 for f in avatar-owner.png avatar-default.png; do
@@ -215,30 +374,40 @@ for f in avatar-owner.png avatar-default.png; do
   fi
 done
 
-# 2. Canonical icons -> transparent matted, auto-zoomed 512px PNG + 128px PNG + multi-res ICO
-shopt -s nullglob
-for src in "${SRC_DIR}"/icons/*.png; do
-  base="$(basename "${src}" .png)"
-  needs_build "${src}" "${ACTIVE_DIR}/icons/${base}.png" || continue
-  tmp_matted="$(mktemp --suffix=.png)"
-  matte_dark_bg "${src}" "${tmp_matted}"
-  fit_trimmed_square "${tmp_matted}" "${ACTIVE_DIR}/icons/${base}.png" 512 94
-  fit_trimmed_square "${tmp_matted}" "${ACTIVE_DIR}/icons/${base}-128.png" 128 96
+# 2. Canonical icons -> transparent neural-cutout, auto-zoomed 512px PNG + 128px PNG + multi-res ICO
+for base in "${ICON_BASES[@]}"; do
+  cut_icon="${WORK_TMP}/cut-icon-${base}.png"
+  fit_trimmed_square "${cut_icon}" "${ACTIVE_DIR}/icons/${base}.png" 512 94
+  fit_trimmed_square "${cut_icon}" "${ACTIVE_DIR}/icons/${base}-128.png" 128 96
   magick "${ACTIVE_DIR}/icons/${base}-128.png" -define icon:auto-resize=64,32,16 "${ACTIVE_DIR}/icons/${base}.ico"
-  rm -f "${tmp_matted}"
 done
 
-# 3. SSH timg banners -> 1024x512 8-bit RGB PNG (+ lowercase copy so Ansible hostname casing never mismatches)
-for src in "${SRC_DIR}"/ssh-banners/*.png; do
-  base="$(basename "${src}")"
-  lower_base="$(printf '%s' "${base}" | tr '[:upper:]' '[:lower:]')"
-  if needs_build "${src}" "${ACTIVE_DIR}/ssh-banners/${base}"; then
-    magick "${src}" -resize 1024x512^ -gravity center -extent 1024x512 -strip PNG24:"${ACTIVE_DIR}/ssh-banners/${base}"
+# 3. SSH timg banners -> 1024x512 RGBA transparent PNGs with left fade + Cinzel host typography
+STAMP_LIST="${WORK_TMP}/banner-stamps.tsv"
+python3 - "${SLOTS_YAML}" > "${STAMP_LIST}" <<'PY'
+import sys, yaml
+with open(sys.argv[1], "r", encoding="utf-8") as f:
+    doc = yaml.safe_load(f) or {}
+stamps = doc.get("banner_stamps") or {}
+for master, entries in stamps.items():
+    for entry in entries:
+        print(f"{master}\t{entry['out']}\t{entry['title']}\t{entry.get('subtitle', '')}")
+PY
+
+while IFS=$'\t' read -r master out title subtitle; do
+  [[ -z "${master}" ]] && continue
+  src="${SRC_DIR}/ssh-banners/${master}"
+  [[ ! -f "${src}" ]] && continue
+  dst="${ACTIVE_DIR}/ssh-banners/${out}"
+  lower_out="$(printf '%s' "${out}" | tr '[:upper:]' '[:lower:]')"
+  if needs_build "${src}" "${dst}" || [[ "${SLOTS_YAML}" -nt "${dst}" ]]; then
+    stamp_ssh_banner "${src}" "${dst}" "${title}" "${subtitle}"
   fi
-  if [[ "${lower_base}" != "${base}" ]] && needs_build "${ACTIVE_DIR}/ssh-banners/${base}" "${ACTIVE_DIR}/ssh-banners/${lower_base}"; then
-    cp "${ACTIVE_DIR}/ssh-banners/${base}" "${ACTIVE_DIR}/ssh-banners/${lower_base}"
+  if [[ "${lower_out}" != "${out}" ]] && needs_build "${dst}" "${ACTIVE_DIR}/ssh-banners/${lower_out}"; then
+    cp "${dst}" "${ACTIVE_DIR}/ssh-banners/${lower_out}"
   fi
-done
+done < "${STAMP_LIST}"
+
 [[ -f "${ACTIVE_DIR}/ssh-banners/Vault.png" ]] && needs_build "${ACTIVE_DIR}/ssh-banners/Vault.png" "${ACTIVE_DIR}/ssh-banners/Vault-.png" && cp "${ACTIVE_DIR}/ssh-banners/Vault.png" "${ACTIVE_DIR}/ssh-banners/Vault-.png" || true
 [[ -f "${ACTIVE_DIR}/ssh-banners/IPA.png" ]] && needs_build "${ACTIVE_DIR}/ssh-banners/IPA.png" "${ACTIVE_DIR}/ssh-banners/IPA-.png" && cp "${ACTIVE_DIR}/ssh-banners/IPA.png" "${ACTIVE_DIR}/ssh-banners/IPA-.png" || true
 
@@ -281,10 +450,9 @@ if [[ -f "${SRC_DIR}/boot/grub-splash.png" ]] && needs_build "${SRC_DIR}/boot/gr
   magick "${SRC_DIR}/boot/grub-splash.png" -resize 1920x1080^ -gravity center -extent 1920x1080 -interlace none -strip PNG24:"${ACTIVE_DIR}/boot/grub-splash.png"
 fi
 if [[ -f "${SRC_DIR}/boot/plymouth-spinner.png" ]] && needs_build "${SRC_DIR}/boot/plymouth-spinner.png" "${ACTIVE_DIR}/boot/plymouth-spinner.png"; then
-  tmp_spin="$(mktemp --suffix=.png)"
+  tmp_spin="${WORK_TMP}/cut-plymouth-spinner.png"
   matte_dark_bg "${SRC_DIR}/boot/plymouth-spinner.png" "${tmp_spin}" 1
-  magick "${tmp_spin}" -resize 128x128 "${ACTIVE_DIR}/boot/plymouth-spinner.png"
-  rm -f "${tmp_spin}"
+  magick "${tmp_spin}" -resize 128x128 PNG32:"${ACTIVE_DIR}/boot/plymouth-spinner.png"
 fi
 
 # Ensure world-readable permissions for non-root k3s pods mounting CephFS RO

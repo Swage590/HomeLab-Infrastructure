@@ -298,7 +298,10 @@ def main() -> int:
         build_script = SCRIPT_DIR / "build-and-sync.sh"
         if build_script.exists():
             print(f"Publishing '{args.theme}' via build-and-sync.sh...")
-            subprocess.run([str(build_script), args.theme], check=True)
+            build_cmd = [str(build_script), args.theme]
+            if args.force and not args.only:
+                build_cmd.append("--force")
+            subprocess.run(build_cmd, check=True)
 
     return 0
 
