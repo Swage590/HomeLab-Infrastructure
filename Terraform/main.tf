@@ -13,6 +13,8 @@ variable "vms" {
     os_family    = optional(string) # "ubuntu" (default) or "rocky"
     disk_size    = optional(number) # GiB; default 100
     fqdn         = optional(string) # default "${name}.${domain}"
+    monitor      = optional(bool)   # Gatus status portal; default true
+    alert        = optional(bool)   # Gatus Discord alerting; default true
   }))
 }
 
@@ -402,6 +404,8 @@ variable "lxcs" {
     unprivileged = optional(bool)
     nesting      = optional(bool)
     datastore_id = optional(string)
+    monitor      = optional(bool) # Gatus status portal; default true
+    alert        = optional(bool) # Gatus Discord alerting; default true
   }))
   default = {}
 }

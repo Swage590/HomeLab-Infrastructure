@@ -1,0 +1,42 @@
+# Managed by HomeLab-Infrastructure/Terraform (gatus.tf) — DO NOT EDIT MANUALLY.
+# Mounted read-only into Gatus at /config/infra/infra-hosts.yaml via CephFS.
+# Client devices (phone, RTX-Greed, x1-carbon) are intentionally excluded.
+endpoints:
+%{ for vm in vms ~}
+  - name: "${vm.name}"
+    group: "Compute — VMs"
+    url: "icmp://${vm.ip}"
+    interval: 1m
+    conditions:
+      - "[CONNECTED] == true"
+%{ if vm.alert ~}
+    alerts:
+      - type: discord
+        failure-threshold: 4
+        success-threshold: 2
+        send-on-resolved: true
+%{ else ~}
+    alerts:
+      - type: discord
+        enabled: false
+%{ endif ~}
+%{ endfor ~}
+%{ for ct in lxcs ~}
+  - name: "${ct.name}"
+    group: "Compute — LXCs"
+    url: "icmp://${ct.ip}"
+    interval: 1m
+    conditions:
+      - "[CONNECTED] == true"
+%{ if ct.alert ~}
+    alerts:
+      - type: discord
+        failure-threshold: 4
+        success-threshold: 2
+        send-on-resolved: true
+%{ else ~}
+    alerts:
+      - type: discord
+        enabled: false
+%{ endif ~}
+%{ endfor ~}
