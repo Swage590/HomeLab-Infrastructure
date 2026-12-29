@@ -51,7 +51,7 @@ variable "rocky_cloud_image_file_name" {
 variable "domain" {
   description = "TLD of your env"
   type        = string
-  default     = "Swage"
+  default     = "swage"
 }
 
 # --- Storage Defaults ---
@@ -74,6 +74,10 @@ variable "shared_snippets_datastore_id" {
 }
 
 locals {
+  # Shared operator + automation bootstrap SSH public keys
+  swage_ssh_key  = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHNVigjWD/3m7VN4DxPG8nadvsq6eBb/NBNH0iomRVih"
+  hermes_ssh_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIGW9L0S/GrsTdTSWoC5z2//WdU+80ndmZj1bG8yvPET hermes@Hermes.Swage"
+
   # Flag HA vs Local: explicit flag if defined, otherwise infer from "Shadow-" prefix
   is_ha = {
     for k, vm in var.vms : k => coalesce(
@@ -196,17 +200,17 @@ resource "proxmox_virtual_environment_file" "user_data" {
 
   source_raw {
     data = local.vm_os_family[each.key] == "rocky" ? templatefile("${path.module}/user-data-rocky.yml.tftpl", {
-      hostname       = each.value.name
       fqdn           = local.vm_fqdn[each.key]
       password_hash  = htpasswd_password.vm_password[each.key].sha512
-      swage_ssh_key  = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHNVigjWD/3m7VN4DxPG8nadvsq6eBb/NBNH0iomRVih"
-      hermes_ssh_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIGW9L0S/GrsTdTSWoC5z2//WdU+80ndmZj1bG8yvPET hermes@Hermes.Swage"
+      swage_ssh_key  = local.swage_ssh_key
+      hermes_ssh_key = local.hermes_ssh_key
       }) : templatefile("${path.module}/user-data.yml.tftpl", {
       hostname       = each.value.name
       username       = "swage"
       password_hash  = htpasswd_password.vm_password[each.key].sha512
       fqdn           = local.vm_fqdn[each.key]
-      ssh_public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHNVigjWD/3m7VN4DxPG8nadvsq6eBb/NBNH0iomRVih"
+      swage_ssh_key  = local.swage_ssh_key
+      hermes_ssh_key = local.hermes_ssh_key
     })
     file_name = "user-data-${each.key}.yml"
   }
@@ -568,8 +572,8 @@ resource "proxmox_virtual_environment_container" "ubuntu_lxc" {
 
     user_account {
       keys = [
-        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHNVigjWD/3m7VN4DxPG8nadvsq6eBb/NBNH0iomRVih",                     # Swage
-        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIGW9L0S/GrsTdTSWoC5z2//WdU+80ndmZj1bG8yvPET hermes@Hermes.Swage", # Hermes headless automation (root bootstrap + Vault-cert access)
+        local.swage_ssh_key,  # Swage
+        local.hermes_ssh_key, # Hermes headless automation (root bootstrap + Vault-cert access)
       ]
       password = onepassword_item._1pass_lxc_entry[each.key].password
     }

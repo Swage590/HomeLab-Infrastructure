@@ -141,6 +141,7 @@
     - name: Select hosts needing a new certificate
       ansible.builtin.set_fact:
         needs_signing: "{{ cert_probe.results | selectattr('stdout', 'search', 'MIGRATE|MISSING|EXPIRING') | map(attribute='item') | list }}"
+        fresh_hosts: "{{ cert_probe.results | selectattr('stdout', 'search', 'FRESH') | map(attribute='item') | list }}"
 
     - name: Sign host keys with Vault SSH CA (control node)
       ansible.builtin.shell: |
@@ -216,6 +217,27 @@
         mode: "0644"
         backup: true
       when: staged_cert.stat.exists
+      notify: Validate and reload sshd
+
+    - name: Ensure sshd_config.d directory exists
+      ansible.builtin.file:
+        path: /etc/ssh/sshd_config.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      when: staged_cert.stat.exists or (inventory_hostname in (hostvars['localhost']['fresh_hosts'] | default([])))
+
+    - name: Enable Vault SSH host certificate in sshd
+      ansible.builtin.copy:
+        dest: /etc/ssh/sshd_config.d/10-vault-host-cert.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          HostKey {{ ssh_host_key_path }}
+          HostCertificate {{ ssh_host_key_path }}-cert.pub
+      when: staged_cert.stat.exists or (inventory_hostname in (hostvars['localhost']['fresh_hosts'] | default([])))
       notify: Validate and reload sshd
 
     - name: Record signing CA fingerprint (migration marker)

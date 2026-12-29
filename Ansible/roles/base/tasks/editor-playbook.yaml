@@ -1,0 +1,32 @@
+---
+- name: Ensure vim is installed
+  ansible.builtin.package:
+    name: "{{ 'vim-enhanced' if ansible_facts['os_family'] == 'RedHat' else 'vim' }}"
+    state: present
+
+- name: Check if /usr/bin/vim.basic exists (Debian/Ubuntu)
+  ansible.builtin.stat:
+    path: /usr/bin/vim.basic
+  register: _vim_basic_stat
+  when: ansible_facts['os_family'] == "Debian"
+
+- name: Set vim as the default system editor (Debian/Ubuntu)
+  community.general.alternatives:
+    name: editor
+    path: /usr/bin/vim.basic
+  when:
+    - ansible_facts['os_family'] == "Debian"
+    - not ansible_check_mode or (_vim_basic_stat.stat.exists | default(false))
+
+- name: Configure default EDITOR and VISUAL in /etc/environment
+  ansible.builtin.lineinfile:
+    path: /etc/environment
+    regexp: "^{{ item.key }}="
+    line: "{{ item.key }}={{ item.value }}"
+    create: true
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - { key: "EDITOR", value: "vim" }
+    - { key: "VISUAL", value: "vim" }

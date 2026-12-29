@@ -20,3 +20,6 @@
 
 - name: Configure Email
   ansible.builtin.include_tasks: mailx-playbook.yaml
+
+- name: Configure Default Editor
+  ansible.builtin.include_tasks: editor-playbook.yaml

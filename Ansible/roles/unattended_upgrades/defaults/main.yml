@@ -2,7 +2,7 @@
 # Shared notification settings (matches roles/base defaults; overridden by group_vars/dev.yml if set)
 smtp_server: "smtp.swage"
 smtp_port: 25
-tld_domain: Swage
+tld_domain: swage
 email_domain: swages.cloud
 
 # Debian / Ubuntu (unattended-upgrades)
