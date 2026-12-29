@@ -12,9 +12,9 @@
 #   4. Point the control user's known_hosts at the Vault host CA
 #
 # Usage:
-#   ansible-playbook vault-host-certs.yml                 # default group: ubuntu
-#   ansible-playbook vault-host-certs.yml -e target_group=vault
-#   ansible-playbook vault-host-certs.yml -e target_group=freeipa -e control_ssh_user=localadmin
+#   ansible-playbook playbooks/vault-host-certs.yml                 # default group: ubuntu
+#   ansible-playbook playbooks/vault-host-certs.yml -e target_group=vault
+#   ansible-playbook playbooks/vault-host-certs.yml -e target_group=freeipa -e control_ssh_user=localadmin
 #
 # Requires: authenticated `vault` CLI on the control node (VAULT_TOKEN env or
 # ambient login), ssh access to targets as control_ssh_user.

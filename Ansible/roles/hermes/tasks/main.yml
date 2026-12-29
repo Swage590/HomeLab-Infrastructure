@@ -217,9 +217,9 @@
     - wm-api
     - homelab-ansible
 
-- name: Symlink ~/bin/vault-ssh -> HomeLab-Infrastructure/Ansible/vault-ssh.sh
+- name: Symlink ~/bin/vault-ssh -> HomeLab-Infrastructure/Ansible/scripts/vault/vault-ssh.sh
   ansible.builtin.file:
-    src: "/home/{{ hermes_owner }}/HomeLab-Infrastructure/Ansible/vault-ssh.sh"
+    src: "/home/{{ hermes_owner }}/HomeLab-Infrastructure/Ansible/scripts/vault/vault-ssh.sh"
     dest: "/home/{{ hermes_owner }}/bin/vault-ssh"
     owner: "{{ hermes_owner }}"
     group: "{{ hermes_owner }}"

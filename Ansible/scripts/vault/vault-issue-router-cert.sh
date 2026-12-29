@@ -11,8 +11,8 @@
 #   Control Plane -> Console Settings -> SSL Certificate
 #
 # Usage:
-#   ./vault-issue-router-cert.sh
-#   ./vault-issue-router-cert.sh --out-dir ~/Downloads/router-cert --ttl 8760h
+#   ./scripts/vault/vault-issue-router-cert.sh
+#   ./scripts/vault/vault-issue-router-cert.sh --out-dir ~/Downloads/router-cert --ttl 8760h
 # ============================================================================
 set -euo pipefail
 

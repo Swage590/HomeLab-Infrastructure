@@ -5,7 +5,7 @@
 # Replaces the step-ca provisioner model:
 #   * Trust anchors (root + intermediate) are distributed from Vault PKI
 #   * Host SSH certificates are signed on the CONTROL NODE by the playbook
-#     `vault-host-certs.yml` (hosts never hold signing credentials)
+#     `playbooks/vault-host-certs.yml` (hosts never hold signing credentials)
 #   * TrustedUserCAKeys enables short-lived user certs from the client CA
 #   * step-ca artifacts (provisioner password, renewal timer) are removed
 #

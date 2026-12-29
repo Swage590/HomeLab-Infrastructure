@@ -4,11 +4,11 @@
 #
 # Prereqs:
 #   - Vault AppRole role '<hostname>' exists (created via vault-approle-setup.sh)
-#   - Host already has initial Vault-signed cert from vault-host-certs.yml
+#   - Host already has initial Vault-signed cert from playbooks/vault-host-certs.yml
 #
 # Usage:
-#   ansible-playbook vault-agent-deploy.yml -l rtxserver
-#   ansible-playbook vault-agent-deploy.yml -l all:!windows,!ios
+#   ansible-playbook playbooks/vault-agent-deploy.yml -l rtxserver
+#   ansible-playbook playbooks/vault-agent-deploy.yml -l all:!windows,!ios
 
 - name: Deploy Vault Agent to Linux hosts
   hosts: managed_os:!vault:!k8s

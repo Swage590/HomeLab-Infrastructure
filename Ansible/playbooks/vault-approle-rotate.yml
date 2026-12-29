@@ -3,7 +3,7 @@
 # Run periodically (e.g. monthly) or on-demand after suspected compromise.
 #
 # Usage:
-#   ansible-playbook vault-approle-rotate.yml
+#   ansible-playbook playbooks/vault-approle-rotate.yml
 
 - name: Rotate AppRole secret_ids
   hosts: localhost
@@ -51,4 +51,4 @@
 
     - name: Report
       ansible.builtin.debug:
-        msg: "Rotated secret_id for {{ rotate_out.results | length }} roles. Redeploy vault-agent-deploy.yml to push new creds to hosts."
+        msg: "Rotated secret_id for {{ rotate_out.results | length }} roles. Redeploy playbooks/vault-agent-deploy.yml to push new creds to hosts."

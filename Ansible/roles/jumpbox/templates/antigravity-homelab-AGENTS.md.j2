@@ -32,7 +32,7 @@ The shared `homelab-*` skills under `Hermes Skills/` were authored for the auton
    - `git` and `gh` (not `git-op` / `gh-op`)
    - `~/HomeLab-Infrastructure/Ansible/run-ansible.sh` (not `homelab-ansible`)
    - `~/HomeLab-Infrastructure/Terraform/tf.sh` (interactive Vault auth, not `--approle`, unless requested)
-   - `vault-ssh` / `~/HomeLab-Infrastructure/Ansible/vault-ssh.sh` for Vault SSH certs
+   - `vault-ssh` / `~/HomeLab-Infrastructure/Ansible/scripts/vault/vault-ssh.sh` for Vault SSH certs
 2. **No Kanban Workflow:** Ignore Hermes-only Kanban instructions (`kanban_comment`, `kanban_block`, `kanban_request_review`, `local-pool` turn limits). Communicate directly with Swage in this session.
 3. **Fleet SSH:** Always SSH by hostname (`postgres`, `op-connect`, `Shadow-Knight`, etc.), never by raw IP — Vault SSH host certs match hostnames.
 
