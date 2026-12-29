@@ -152,14 +152,12 @@ case "$cmd" in
     fi
 
     # Only resume immediately if no manual pause, no other leases, and no busy desktop/gaming app
-    shopt -s nullglob
-    remaining=("$LEASE_DIR"/*.lock)
-    shopt -u nullglob
+    remaining_count=$(find "$LEASE_DIR" -maxdepth 1 -name '*.lock' 2>/dev/null | wc -l)
 
     if [ -f "$PAUSE_FILE" ]; then
       echo "gpu-lease: RELEASED '$NAME' (keeping llama-server paused due to manual pause file)"
-    elif [ "${#remaining[@]}" -gt 0 ]; then
-      echo "gpu-lease: RELEASED '$NAME' (other leases still active: ${#remaining[@]})"
+    elif [ "$remaining_count" -gt 0 ]; then
+      echo "gpu-lease: RELEASED '$NAME' (other leases still active: ${remaining_count})"
     elif bp="$(busy_proc_running)"; then
       echo "gpu-lease: RELEASED '$NAME' (not resuming — '$bp' is running)"
     else
@@ -172,16 +170,16 @@ case "$cmd" in
     prune_stale_locks
     echo "llama-server : $(systemctl --user is-active "$SERVICE" 2>/dev/null || echo inactive)"
     echo "manual pause : $([ -f "$PAUSE_FILE" ] && echo yes || echo no)"
-    shopt -s nullglob
-    locks=("$LEASE_DIR"/*.lock)
-    shopt -u nullglob
-    if [ "${#locks[@]}" -eq 0 ]; then
+    lease_count=$(find "$LEASE_DIR" -maxdepth 1 -name '*.lock' 2>/dev/null | wc -l)
+    if [ "$lease_count" -eq 0 ]; then
       echo "active leases: none"
     else
       echo -n "active leases:"
-      for l in "${locks[@]}"; do
+      shopt -s nullglob
+      for l in "$LEASE_DIR"/*.lock; do
         echo -n " $(basename "$l" .lock)(pid=$(cat "$l" 2>/dev/null))"
       done
+      shopt -u nullglob
       echo ""
     fi
     if slots_processing; then
