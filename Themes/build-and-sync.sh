@@ -3,13 +3,16 @@ set -euo pipefail
 
 # Build derived homelab theme assets from raw masters on CephFS and publish to active/.
 # Usage:
-#   ./build-and-sync.sh <theme-name>           # Build & publish to /mnt/sharedrive/Lab/themes/active
+#   ./build-and-sync.sh <theme-name>           # Incremental build & publish to active/
+#   ./build-and-sync.sh <theme-name> --force   # Force full rebuild of all assets
 #   ./build-and-sync.sh <theme-name> --status  # Report generated vs. missing master slots
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 THEMES_ROOT="${THEMES_ROOT:-/mnt/sharedrive/Lab/themes}"
 THEME="${1:-expedition-colored-pencil}"
 MODE="${2:-build}"
+FORCE_BUILD=0
+[[ "${MODE}" == "--force" ]] && FORCE_BUILD=1
 
 SRC_DIR="${THEMES_ROOT}/${THEME}"
 ACTIVE_DIR="${THEMES_ROOT}/active"
@@ -104,6 +107,21 @@ fi
 echo "Building theme '${THEME}' -> ${ACTIVE_DIR}"
 mkdir -p "${ACTIVE_DIR}"/{brand,icons,ssh-banners,backdrops,errors,devices,boot}
 
+# Force full rebuild when switching active themes or when --force is passed
+PREV_THEME="$(cat "${ACTIVE_DIR}/.active-theme" 2>/dev/null || true)"
+if [[ "${PREV_THEME}" != "${THEME}" ]]; then
+  FORCE_BUILD=1
+fi
+
+needs_build() {
+  local src="$1"
+  local dst="$2"
+  [[ "${FORCE_BUILD}" == "1" ]] && return 0
+  [[ ! -f "${dst}" ]] && return 0
+  [[ "${src}" -nt "${dst}" ]] && return 0
+  return 1
+}
+
 # Core-protected soft-halo dark-background matting for isolated icons/emblems.
 # Leaves images that already contain real alpha transparency untouched.
 matte_dark_bg() {
@@ -170,7 +188,7 @@ fit_trimmed_rect() {
 }
 
 # 1. Brand identity + derived favicons, Proxmox header logo, OVMF BMP
-if [[ -f "${SRC_DIR}/brand/crest-emblem.png" ]]; then
+if [[ -f "${SRC_DIR}/brand/crest-emblem.png" ]] && needs_build "${SRC_DIR}/brand/crest-emblem.png" "${ACTIVE_DIR}/brand/crest-emblem.png"; then
   tmp_crest="$(mktemp --suffix=.png)"
   matte_dark_bg "${SRC_DIR}/brand/crest-emblem.png" "${tmp_crest}"
   fit_trimmed_square "${tmp_crest}" "${ACTIVE_DIR}/brand/crest-emblem.png" 1024 94
@@ -183,7 +201,7 @@ if [[ -f "${SRC_DIR}/brand/crest-emblem.png" ]]; then
   rm -f "${tmp_crest}"
 fi
 
-if [[ -f "${SRC_DIR}/brand/crest-wide.png" ]]; then
+if [[ -f "${SRC_DIR}/brand/crest-wide.png" ]] && needs_build "${SRC_DIR}/brand/crest-wide.png" "${ACTIVE_DIR}/brand/crest-wide.png"; then
   tmp_wide="$(mktemp --suffix=.png)"
   matte_dark_bg "${SRC_DIR}/brand/crest-wide.png" "${tmp_wide}"
   fit_trimmed_rect "${tmp_wide}" "${ACTIVE_DIR}/brand/crest-wide.png" 1200 320
@@ -192,13 +210,16 @@ if [[ -f "${SRC_DIR}/brand/crest-wide.png" ]]; then
 fi
 
 for f in avatar-owner.png avatar-default.png; do
-  [[ -f "${SRC_DIR}/brand/${f}" ]] && magick "${SRC_DIR}/brand/${f}" -resize 512x512 "${ACTIVE_DIR}/brand/${f}"
+  if [[ -f "${SRC_DIR}/brand/${f}" ]] && needs_build "${SRC_DIR}/brand/${f}" "${ACTIVE_DIR}/brand/${f}"; then
+    magick "${SRC_DIR}/brand/${f}" -resize 512x512 "${ACTIVE_DIR}/brand/${f}"
+  fi
 done
 
 # 2. Canonical icons -> transparent matted, auto-zoomed 512px PNG + 128px PNG + multi-res ICO
 shopt -s nullglob
 for src in "${SRC_DIR}"/icons/*.png; do
   base="$(basename "${src}" .png)"
+  needs_build "${src}" "${ACTIVE_DIR}/icons/${base}.png" || continue
   tmp_matted="$(mktemp --suffix=.png)"
   matte_dark_bg "${src}" "${tmp_matted}"
   fit_trimmed_square "${tmp_matted}" "${ACTIVE_DIR}/icons/${base}.png" 512 94
@@ -211,25 +232,31 @@ done
 for src in "${SRC_DIR}"/ssh-banners/*.png; do
   base="$(basename "${src}")"
   lower_base="$(printf '%s' "${base}" | tr '[:upper:]' '[:lower:]')"
-  magick "${src}" -resize 1024x512^ -gravity center -extent 1024x512 -strip PNG24:"${ACTIVE_DIR}/ssh-banners/${base}"
-  if [[ "${lower_base}" != "${base}" ]]; then
+  if needs_build "${src}" "${ACTIVE_DIR}/ssh-banners/${base}"; then
+    magick "${src}" -resize 1024x512^ -gravity center -extent 1024x512 -strip PNG24:"${ACTIVE_DIR}/ssh-banners/${base}"
+  fi
+  if [[ "${lower_base}" != "${base}" ]] && needs_build "${ACTIVE_DIR}/ssh-banners/${base}" "${ACTIVE_DIR}/ssh-banners/${lower_base}"; then
     cp "${ACTIVE_DIR}/ssh-banners/${base}" "${ACTIVE_DIR}/ssh-banners/${lower_base}"
   fi
 done
-[[ -f "${ACTIVE_DIR}/ssh-banners/Vault.png" ]] && cp "${ACTIVE_DIR}/ssh-banners/Vault.png" "${ACTIVE_DIR}/ssh-banners/Vault-.png"
-[[ -f "${ACTIVE_DIR}/ssh-banners/IPA.png" ]] && cp "${ACTIVE_DIR}/ssh-banners/IPA.png" "${ACTIVE_DIR}/ssh-banners/IPA-.png"
+[[ -f "${ACTIVE_DIR}/ssh-banners/Vault.png" ]] && needs_build "${ACTIVE_DIR}/ssh-banners/Vault.png" "${ACTIVE_DIR}/ssh-banners/Vault-.png" && cp "${ACTIVE_DIR}/ssh-banners/Vault.png" "${ACTIVE_DIR}/ssh-banners/Vault-.png" || true
+[[ -f "${ACTIVE_DIR}/ssh-banners/IPA.png" ]] && needs_build "${ACTIVE_DIR}/ssh-banners/IPA.png" "${ACTIVE_DIR}/ssh-banners/IPA-.png" && cp "${ACTIVE_DIR}/ssh-banners/IPA.png" "${ACTIVE_DIR}/ssh-banners/IPA-.png" || true
 
 # 4. Backdrops -> optimized WebP (+ JPG for FreeIPA, PNG for blog-og)
 for src in "${SRC_DIR}"/backdrops/*.png; do
   base="$(basename "${src}" .png)"
   if [[ "${base}" == "blog-og" ]]; then
+    needs_build "${src}" "${ACTIVE_DIR}/backdrops/blog-og.png" || continue
     magick "${src}" -resize 1200x630^ -gravity center -extent 1200x630 -strip "${ACTIVE_DIR}/backdrops/blog-og.png"
   elif [[ "${base}" == "freeipa-login" ]]; then
+    needs_build "${src}" "${ACTIVE_DIR}/backdrops/freeipa-login.jpg" || continue
     magick "${src}" -resize 1920x1080^ -gravity center -extent 1920x1080 -quality 88 -strip "${ACTIVE_DIR}/backdrops/freeipa-login.jpg"
     magick "${src}" -resize 1920x1080^ -gravity center -extent 1920x1080 -quality 86 "${ACTIVE_DIR}/backdrops/freeipa-login.webp"
   elif [[ "${base}" == emby-lib-* ]]; then
+    needs_build "${src}" "${ACTIVE_DIR}/backdrops/${base}.webp" || continue
     magick "${src}" -resize 1280x720^ -gravity center -extent 1280x720 -quality 86 "${ACTIVE_DIR}/backdrops/${base}.webp"
   else
+    needs_build "${src}" "${ACTIVE_DIR}/backdrops/${base}.webp" || continue
     magick "${src}" -resize 2560x1440\> -quality 86 "${ACTIVE_DIR}/backdrops/${base}.webp"
   fi
 done
@@ -237,20 +264,23 @@ done
 # 5. Traefik error vignettes -> 512px WebP + PNG
 for src in "${SRC_DIR}"/errors/*.png; do
   base="$(basename "${src}" .png)"
+  needs_build "${src}" "${ACTIVE_DIR}/errors/${base}.webp" || continue
   magick "${src}" -resize 512x512 -quality 88 "${ACTIVE_DIR}/errors/${base}.webp"
   magick "${src}" -resize 512x512 "${ACTIVE_DIR}/errors/${base}.png"
 done
 
 # 6. Devices -> full-res PNG copies
 for src in "${SRC_DIR}"/devices/*.png; do
-  cp "${src}" "${ACTIVE_DIR}/devices/$(basename "${src}")"
+  base="$(basename "${src}")"
+  needs_build "${src}" "${ACTIVE_DIR}/devices/${base}" || continue
+  cp "${src}" "${ACTIVE_DIR}/devices/${base}"
 done
 
 # 7. Boot assets -> non-interlaced 8-bit RGB GRUB PNG + 128px Plymouth spinner
-if [[ -f "${SRC_DIR}/boot/grub-splash.png" ]]; then
+if [[ -f "${SRC_DIR}/boot/grub-splash.png" ]] && needs_build "${SRC_DIR}/boot/grub-splash.png" "${ACTIVE_DIR}/boot/grub-splash.png"; then
   magick "${SRC_DIR}/boot/grub-splash.png" -resize 1920x1080^ -gravity center -extent 1920x1080 -interlace none -strip PNG24:"${ACTIVE_DIR}/boot/grub-splash.png"
 fi
-if [[ -f "${SRC_DIR}/boot/plymouth-spinner.png" ]]; then
+if [[ -f "${SRC_DIR}/boot/plymouth-spinner.png" ]] && needs_build "${SRC_DIR}/boot/plymouth-spinner.png" "${ACTIVE_DIR}/boot/plymouth-spinner.png"; then
   tmp_spin="$(mktemp --suffix=.png)"
   matte_dark_bg "${SRC_DIR}/boot/plymouth-spinner.png" "${tmp_spin}" 1
   magick "${tmp_spin}" -resize 128x128 "${ACTIVE_DIR}/boot/plymouth-spinner.png"

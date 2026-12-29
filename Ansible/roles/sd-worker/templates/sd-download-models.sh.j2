@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Idempotent model downloader for stable-diffusion.cpp on RTX-Greed.
+# Managed by Ansible (HomeLab-Infrastructure/Ansible/roles/sd-worker).
+# Usage:
+#   sd-download-models [draft|final|all]
+set -euo pipefail
+
+MODE="${1:-all}"
+MODELS_DIR="{{ sd_worker_models_dir }}"
+mkdir -p "${MODELS_DIR}"/{diffusion,encoders,vae,loras}
+
+dl() {
+  local url="$1"
+  local dst="$2"
+  if [[ -s "${dst}" ]]; then
+    echo "OK (exists): ${dst}"
+    return 0
+  fi
+  echo "Downloading $(basename "${dst}")..."
+  curl -fSL -C - --retry 3 -o "${dst}.part" "${url}"
+  mv "${dst}.part" "${dst}"
+}
+
+# Shared FLUX.1 encoders & VAE (~5.5 GB total)
+dl "{{ sd_worker_clip_l_url }}" "${MODELS_DIR}/encoders/clip_l.safetensors"
+dl "{{ sd_worker_t5xxl_url }}"  "${MODELS_DIR}/encoders/t5xxl_fp8_e4m3fn.safetensors"
+dl "{{ sd_worker_vae_url }}"    "${MODELS_DIR}/vae/ae.safetensors"
+
+case "${MODE}" in
+  draft)
+    dl "{{ sd_worker_flux_schnell_url }}" "${MODELS_DIR}/diffusion/flux1-schnell-q8_0.gguf"
+    ;;
+  final)
+    dl "{{ sd_worker_flux_dev_url }}"     "${MODELS_DIR}/diffusion/flux1-dev-q8_0.gguf"
+    ;;
+  all)
+    dl "{{ sd_worker_flux_schnell_url }}" "${MODELS_DIR}/diffusion/flux1-schnell-q8_0.gguf"
+    dl "{{ sd_worker_flux_dev_url }}"     "${MODELS_DIR}/diffusion/flux1-dev-q8_0.gguf"
+    ;;
+  *)
+    echo "Usage: sd-download-models [draft|final|all]" >&2
+    exit 2
+    ;;
+esac
+
+echo "Models ready in ${MODELS_DIR}."

@@ -200,6 +200,12 @@
       become: true
       tags: llama-worker
 
+- hosts: RTX-Greed
+  roles:
+    - role: sd-worker
+      become: true
+      tags: sd-worker
+
 - hosts: vault
   roles:
     - role: vault

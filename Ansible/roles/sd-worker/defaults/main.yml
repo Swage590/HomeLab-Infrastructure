@@ -1,0 +1,23 @@
+---
+# Local stable-diffusion.cpp image generation worker defaults (RTX-Greed).
+# Shares ~/llama-worker/ with llama.cpp and coordinates GPU access via `gpu-lease`.
+
+sd_worker_owner: swage
+sd_worker_base_dir: "/home/{{ sd_worker_owner }}/llama-worker"
+sd_worker_cpp_dir: "{{ sd_worker_base_dir }}/sd-cpp"
+sd_worker_models_dir: "{{ sd_worker_base_dir }}/sd-models"
+
+# Pinned leejet/stable-diffusion.cpp release (Vulkan backend works natively on
+# Arch/Omarchy RTX 5070 Ti Blackwell without CUDA toolkit dependency churn)
+sd_worker_release_tag: "master-1352-400a530"
+sd_worker_release_commit: "400a530"
+sd_worker_backend: "vulkan"
+sd_worker_archive_name: "sd-master-{{ sd_worker_release_commit }}-bin-Linux-Ubuntu-24.04-x86_64-{{ sd_worker_backend }}.zip"
+sd_worker_release_url: "https://github.com/leejet/stable-diffusion.cpp/releases/download/{{ sd_worker_release_tag }}/{{ sd_worker_archive_name }}"
+
+# Default ungated HuggingFace GGUF & encoder URLs (FLUX.1-schnell draft + FLUX.1-dev final)
+sd_worker_clip_l_url: "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/clip_l.safetensors"
+sd_worker_t5xxl_url: "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/t5xxl_fp8_e4m3fn.safetensors"
+sd_worker_vae_url: "https://huggingface.co/second-state/FLUX.1-schnell-GGUF/resolve/main/ae.safetensors"
+sd_worker_flux_schnell_url: "https://huggingface.co/leejet/FLUX.1-schnell-gguf/resolve/main/flux1-schnell-q8_0.gguf"
+sd_worker_flux_dev_url: "https://huggingface.co/leejet/FLUX.1-dev-gguf/resolve/main/flux1-dev-q8_0.gguf"

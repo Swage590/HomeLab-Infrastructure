@@ -1,0 +1,165 @@
+# Theme-agnostic master registry of all 101 canonical homelab artwork slots.
+# Consumed by:
+#   - Themes/expand-prompts.py (Qwen4 prompt expansion for any new theme.yaml)
+#   - Themes/generate-theme.py (local stable-diffusion.cpp oneshot runner)
+#   - Themes/build-and-sync.sh (derived asset builder & status audit)
+#
+# All width/height values are multiples of 64 for FLUX / DiT native generation.
+
+composition_defaults:
+  icon:
+    width: 1024
+    height: 1024
+  wide_crest:
+    width: 1344
+    height: 768
+  portrait:
+    width: 1024
+    height: 1024
+  banner:
+    width: 1280
+    height: 640
+  backdrop:
+    width: 1344
+    height: 768
+  og_card:
+    width: 1344
+    height: 768
+  vignette:
+    width: 1024
+    height: 1024
+  wallpaper_16x9:
+    width: 1344
+    height: 768
+  wallpaper_16x10:
+    width: 1280
+    height: 832
+  wallpaper_9x16:
+    width: 768
+    height: 1344
+  boot_bg:
+    width: 1344
+    height: 768
+  spinner:
+    width: 1024
+    height: 1024
+
+slots:
+  brand:
+    - { file: crest-emblem.png, composition: icon, entity: "Master Homelab Crest (The Expedition — compass/emblem for favicon, OVMF BIOS, Plymouth)" }
+    - { file: crest-wide.png, composition: wide_crest, entity: "Wide Horizontal Homelab Header Crest (Authentik, Proxmox VE, BookStack, Emby, FreeIPA navbar)" }
+    - { file: avatar-owner.png, composition: portrait, entity: "Owner/Admin Portrait (Swage — Authentik, Blog, Omarchy, Home Assistant)" }
+    - { file: avatar-default.png, composition: portrait, entity: "Default Guest User Avatar (Authentik, Emby, BookStack fallback)" }
+
+  icons:
+    # 1A. User-Facing Web Apps (15)
+    - { file: app-homepage.png, composition: icon, entity: "Homepage (swages.net central homelab dashboard & wayfinder)" }
+    - { file: app-authentik.png, composition: icon, entity: "Authentik (auth.swages.net SSO identity provider & gatekeeper)" }
+    - { file: app-blog.png, composition: icon, entity: "Swage's Blog (blog.swages.net personal writing & journal)" }
+    - { file: app-bookstack.png, composition: icon, entity: "BookStack (bookstack.swages.net documentation wiki & library)" }
+    - { file: app-windmill.png, composition: icon, entity: "Windmill (windmill.swages.net workflow & script automation engine)" }
+    - { file: app-photoprism.png, composition: icon, entity: "PhotoPrism (photoprism.swages.net self-hosted photo gallery)" }
+    - { file: app-uptime-kuma.png, composition: icon, entity: "Uptime Kuma (status.swages.net uptime monitoring & health watch)" }
+    - { file: app-home-assistant.png, composition: icon, entity: "Home Assistant (ha.swages.net smart home automation hub)" }
+    - { file: app-emby.png, composition: icon, entity: "Emby (emby.swages.net self-hosted media & movie theater server)" }
+    - { file: app-radarr.png, composition: icon, entity: "Radarr (radarr.swages.net movie collection manager)" }
+    - { file: app-sonarr.png, composition: icon, entity: "Sonarr (sonarr.swages.net TV series collection manager)" }
+    - { file: app-prowlarr.png, composition: icon, entity: "Prowlarr (prowlarr.swages.net indexer hunter & aggregator)" }
+    - { file: app-qbittorrent.png, composition: icon, entity: "qBittorrent (download client on rtxserver)" }
+    - { file: app-cleanuparr.png, composition: icon, entity: "Cleanuparr (automated media queue & housekeeping cleaner)" }
+    - { file: app-llm-pool.png, composition: icon, entity: "LLM Pool (llm.swage pooled local llama.cpp AI inference)" }
+    # 1B. Platform & Backend (6)
+    - { file: backend-traefik.png, composition: icon, entity: "Traefik (reverse proxy & ingress gateway)" }
+    - { file: backend-metallb.png, composition: icon, entity: "MetalLB (bare-metal Kubernetes load balancer)" }
+    - { file: backend-flux.png, composition: icon, entity: "Flux CD (GitOps continuous delivery controller)" }
+    - { file: backend-ceph.png, composition: icon, entity: "Ceph Storage (distributed CephFS & RBD storage cluster)" }
+    - { file: backend-watchtower.png, composition: icon, entity: "Watchtower (automated container image updater)" }
+    - { file: backend-k3s.png, composition: icon, entity: "Kubernetes / k3s (container orchestration cluster)" }
+    # 1C. Physical Hardware & Networking (8)
+    - { file: host-knight.png, composition: icon, entity: "Knight (Proxmox VE hypervisor node 1 — Expedition party Knight)" }
+    - { file: host-warrior.png, composition: icon, entity: "Warrior (Proxmox VE hypervisor node 2 — Expedition party Warrior)" }
+    - { file: host-paladin.png, composition: icon, entity: "Paladin (Proxmox VE hypervisor node 3 — Expedition party Paladin)" }
+    - { file: host-barbarian.png, composition: icon, entity: "Barbarian (Proxmox VE hypervisor node 4 — Expedition party Barbarian)" }
+    - { file: hw-ha-host.png, composition: icon, entity: "Home Assistant Host (dedicated mini-PC smart home appliance)" }
+    - { file: hw-ucg-max.png, composition: icon, entity: "Ubiquiti Cloud Gateway Max (router, firewall, VPN gateway)" }
+    - { file: hw-switch-mini.png, composition: icon, entity: "Ubiquiti Switch Flex Mini 2.5G (airgapped Ceph storage fabric switch)" }
+    - { file: hw-switch-16.png, composition: icon, entity: "Ubiquiti 16 Port Switch (house Ethernet & PoE backbone switch)" }
+    # 1D. VMs, LXCs & Workstations (18)
+    - { file: host-shadow-knight.png, composition: icon, entity: "Shadow-Knight (k3s master VM — shadow-realm echo of Knight)" }
+    - { file: host-shadow-warrior.png, composition: icon, entity: "Shadow-Warrior (k3s master VM — shadow-realm echo of Warrior)" }
+    - { file: host-shadow-paladin.png, composition: icon, entity: "Shadow-Paladin (k3s master VM — shadow-realm echo of Paladin)" }
+    - { file: host-shadow-barbarian.png, composition: icon, entity: "Shadow-Barbarian (k3s worker VM — shadow-realm echo of Barbarian)" }
+    - { file: host-vault.png, composition: icon, entity: "Vault-1/2/3 (HashiCorp Vault Raft HA secrets & PKI cluster)" }
+    - { file: host-hermes.png, composition: icon, entity: "Hermes (AI management plane & Kanban webapp VM)" }
+    - { file: host-op-connect.png, composition: icon, entity: "op-connect (1Password Connect secrets bridge HA VM)" }
+    - { file: host-ipa.png, composition: icon, entity: "IPA-1/2 (FreeIPA HA identity & directory servers)" }
+    - { file: host-k3s-lb.png, composition: icon, entity: "k3s-lb (nginx TCP load balancer LXC for k3s control plane)" }
+    - { file: host-postgres.png, composition: icon, entity: "postgres (PostgreSQL 17 LXC backing Authentik & Windmill)" }
+    - { file: host-mariadb.png, composition: icon, entity: "mariadb (MariaDB 11.8 LXC backing k3s, BookStack, PhotoPrism, Uptime Kuma)" }
+    - { file: host-obsidian-sync.png, composition: icon, entity: "obsidian-sync (headless Obsidian vault sync LXC)" }
+    - { file: host-smtp.png, composition: icon, entity: "smtp (SMTP-to-Discord webhook relay LXC)" }
+    - { file: host-storehouse.png, composition: icon, entity: "Storehouse (Samba SMB file server LXC over CephFS)" }
+    - { file: host-rtxserver.png, composition: icon, entity: "rtxserver (media/servarr host & RTX 3060 AI worker)" }
+    - { file: host-rtx-greed.png, composition: icon, entity: "RTX-Greed (primary gaming/dev desktop & RTX 5070 Ti AI powerhouse)" }
+    - { file: host-x1-carbon.png, composition: icon, entity: "x1-carbon (ThinkPad X1 Carbon portable workstation)" }
+    - { file: host-phone.png, composition: icon, entity: "phone (Android Termux mobile jumpbox)" }
+
+  ssh-banners:
+    - { file: knight.png, composition: banner, entity: "Knight Proxmox node SSH banner" }
+    - { file: warrior.png, composition: banner, entity: "Warrior Proxmox node SSH banner" }
+    - { file: paladin.png, composition: banner, entity: "Paladin Proxmox node SSH banner" }
+    - { file: barbarian.png, composition: banner, entity: "Barbarian Proxmox node SSH banner" }
+    - { file: Shadow-Knight.png, composition: banner, entity: "Shadow-Knight k3s master SSH banner (shadow mirror of Knight)" }
+    - { file: Shadow-Warrior.png, composition: banner, entity: "Shadow-Warrior k3s master SSH banner (shadow mirror of Warrior)" }
+    - { file: Shadow-Paladin.png, composition: banner, entity: "Shadow-Paladin k3s master SSH banner (shadow mirror of Paladin)" }
+    - { file: Shadow-Barbarian.png, composition: banner, entity: "Shadow-Barbarian k3s worker SSH banner (shadow mirror of Barbarian)" }
+    - { file: Vault.png, composition: banner, entity: "Vault-1/2/3 HA secrets cluster SSH banner" }
+    - { file: IPA.png, composition: banner, entity: "IPA-1/2 FreeIPA identity servers SSH banner" }
+    - { file: Hermes.png, composition: banner, entity: "Hermes AI management plane SSH banner" }
+    - { file: op-connect.png, composition: banner, entity: "op-connect 1Password Connect VM SSH banner" }
+    - { file: k3s-lb.png, composition: banner, entity: "k3s-lb control plane load balancer LXC SSH banner" }
+    - { file: postgres.png, composition: banner, entity: "postgres PostgreSQL 17 LXC SSH banner" }
+    - { file: mariadb.png, composition: banner, entity: "mariadb MariaDB 11.8 LXC SSH banner" }
+    - { file: obsidian-sync.png, composition: banner, entity: "obsidian-sync Obsidian vault sync LXC SSH banner" }
+    - { file: smtp.png, composition: banner, entity: "smtp mail-to-Discord relay LXC SSH banner" }
+    - { file: storehouse.png, composition: banner, entity: "storehouse CephFS SMB server LXC SSH banner" }
+    - { file: rtxserver.png, composition: banner, entity: "rtxserver media & RTX 3060 AI worker SSH banner" }
+    - { file: RTX-Greed.png, composition: banner, entity: "RTX-Greed primary RTX 5070 Ti desktop SSH banner" }
+    - { file: x1-carbon.png, composition: banner, entity: "x1-carbon ThinkPad laptop SSH banner" }
+    - { file: phone.png, composition: banner, entity: "phone Android Termux jumpbox SSH banner" }
+
+  backdrops:
+    - { file: homepage-bg.png, composition: backdrop, entity: "Homepage dashboard full-bleed background (calm upper two-thirds for cards)" }
+    - { file: authentik-login.png, composition: backdrop, entity: "Authentik SSO login flow backdrop (focal threshold left third, calm center-right for login card)" }
+    - { file: authentik-recovery.png, composition: backdrop, entity: "Authentik password recovery flow backdrop (calm center-right for form)" }
+    - { file: authentik-enroll.png, composition: backdrop, entity: "Authentik enrollment & OAuth consent flow backdrop (calm center for form)" }
+    - { file: emby-login.png, composition: backdrop, entity: "Emby media theater login backdrop (calm center for login card)" }
+    - { file: home-assistant-bg.png, composition: backdrop, entity: "Home Assistant smart-home dashboard backdrop (subtle corners, very calm central 75%)" }
+    - { file: proxmox-login.png, composition: backdrop, entity: "Proxmox VE hypervisor login backdrop (detail along bottom third, calm upper two-thirds)" }
+    - { file: freeipa-login.png, composition: backdrop, entity: "FreeIPA identity realm login backdrop (framed sides, calm center)" }
+    - { file: bookstack-hero.png, composition: backdrop, entity: "BookStack documentation library hero/login backdrop (framed sides, calm center)" }
+    - { file: photoprism-cover.png, composition: backdrop, entity: "PhotoPrism photo gallery cover backdrop (calm center)" }
+    - { file: uptime-kuma-bg.png, composition: backdrop, entity: "Uptime Kuma status page backdrop (horizon along bottom third, calm sky above)" }
+    - { file: blog-hero.png, composition: backdrop, entity: "Swage's Blog hero banner (detail right half, calm left half for headline)" }
+    - { file: blog-og.png, composition: og_card, entity: "Swage's Blog OpenGraph social preview vignette" }
+
+  errors:
+    - { file: 401-unauthorized.png, composition: vignette, entity: "HTTP 401 Unauthorized error vignette (gatekeeper halting entry, zero text/numbers)" }
+    - { file: 403-forbidden.png, composition: vignette, entity: "HTTP 403 Forbidden error vignette (sealed warded doorway, zero text/numbers)" }
+    - { file: 404-not-found.png, composition: vignette, entity: "HTTP 404 Not Found error vignette (lost explorer with blank map, zero text/numbers)" }
+    - { file: 500-internal-error.png, composition: vignette, entity: "HTTP 500 Internal Server Error vignette (alchemical workshop mishap, zero text/numbers)" }
+    - { file: 502-bad-gateway.png, composition: vignette, entity: "HTTP 502 Bad Gateway vignette (broken bridge to flickering portal, zero text/numbers)" }
+    - { file: 503-service-unavailable.png, composition: vignette, entity: "HTTP 503 Service Unavailable vignette (closed craftsman workshop door, zero text/numbers)" }
+    - { file: 504-gateway-timeout.png, composition: vignette, entity: "HTTP 504 Gateway Timeout vignette (spent hourglass & sleepy owl, zero text/numbers)" }
+
+  devices:
+    - { file: rtx-greed-wallpaper.png, composition: wallpaper_16x9, entity: "RTX-Greed 16:9 desktop wallpaper" }
+    - { file: rtx-greed-lockscreen.png, composition: wallpaper_16x9, entity: "RTX-Greed 16:9 Hyprlock lockscreen (calm center for clock & prompt)" }
+    - { file: x1-carbon-wallpaper.png, composition: wallpaper_16x10, entity: "x1-carbon 16:10 laptop desktop wallpaper" }
+    - { file: x1-carbon-lockscreen.png, composition: wallpaper_16x10, entity: "x1-carbon 16:10 laptop lockscreen (calm center-right for clock & prompt)" }
+    - { file: phone-wallpaper.png, composition: wallpaper_9x16, entity: "Android phone 9:16 vertical home screen wallpaper (calm upper half for icons)" }
+    - { file: phone-lockscreen.png, composition: wallpaper_9x16, entity: "Android phone 9:16 vertical lock screen wallpaper (calm upper half for clock)" }
+
+  boot:
+    - { file: grub-splash.png, composition: boot_bg, entity: "GRUB2 & Limine boot menu splash (detail ONLY in bottom 25%, clean dark upper 75% for menu text)" }
+    - { file: plymouth-spinner.png, composition: spinner, entity: "Plymouth circular radially symmetrical boot spinner ring with hollow center" }

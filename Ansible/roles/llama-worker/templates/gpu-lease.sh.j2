@@ -1,0 +1,210 @@
+#!/usr/bin/env bash
+# Cooperative GPU lease manager for RTX-Greed.
+# Coordinates local batch jobs (e.g., stable-diffusion.cpp theme generation) with
+# llama-server.service (Hermes) and interactive gaming/desktop processes.
+# Managed by Ansible (HomeLab-Infrastructure/Ansible/roles/llama-worker).
+set -euo pipefail
+
+SERVICE="llama-server.service"
+PORT="{{ llama_worker_port }}"
+FAILOVER_URL="${GPU_LEASE_FAILOVER_URL:-http://10.59.20.30:{{ llama_worker_port }}/health}"
+CACHE_DIR="$HOME/.cache"
+PAUSE_FILE="$CACHE_DIR/llama-worker.paused"
+LEASE_DIR="$CACHE_DIR/llama-worker.paused.d"
+FREE_SINCE_FILE="$CACHE_DIR/llama-worker.free_since"
+BUSY_PROCS=({% for p in llama_worker_busy_processes %}"{{ p }}" {% endfor %})
+
+mkdir -p "$CACHE_DIR" "$LEASE_DIR"
+
+prune_stale_locks() {
+  shopt -s nullglob
+  for lock in "$LEASE_DIR"/*.lock; do
+    local pid
+    pid="$(cat "$lock" 2>/dev/null | tr -dc '0-9')"
+    if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then
+      rm -f "$lock"
+    fi
+  done
+  shopt -u nullglob
+}
+
+busy_proc_running() {
+  for proc in "${BUSY_PROCS[@]}"; do
+    if pgrep -x "$proc" >/dev/null 2>&1; then
+      echo "$proc"
+      return 0
+    fi
+  done
+  return 1
+}
+
+failover_healthy() {
+  curl -sf --max-time 2 "$FAILOVER_URL" >/dev/null 2>&1
+}
+
+slots_processing() {
+  local json
+  json="$(curl -sf --max-time 2 "http://127.0.0.1:${PORT}/slots" 2>/dev/null || echo "")"
+  [ -z "$json" ] && return 1
+  python3 -c 'import json,sys
+data = json.loads(sys.argv[1])
+sys.exit(0 if any(s.get("is_processing") for s in data) else 1)' "$json"
+}
+
+cmd="${1:-status}"
+shift || true
+
+case "$cmd" in
+  acquire)
+    NAME="${1:?Usage: gpu-lease acquire <name> [--quiet-secs 45] [--max-wait 600] [--owner-pid PID] [--ignore-busy]}"
+    shift
+    QUIET_SECS=45
+    MAX_WAIT=600
+    OWNER_PID="$PPID"
+    IGNORE_BUSY=0
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --quiet-secs) QUIET_SECS="$2"; shift 2 ;;
+        --max-wait)   MAX_WAIT="$2"; shift 2 ;;
+        --owner-pid)  OWNER_PID="$2"; shift 2 ;;
+        --ignore-busy) IGNORE_BUSY=1; shift ;;
+        *) echo "Unknown flag: $1" >&2; exit 2 ;;
+      esac
+    done
+
+    prune_stale_locks
+
+    if [ "$IGNORE_BUSY" -eq 0 ]; then
+      if bp="$(busy_proc_running)"; then
+        echo "gpu-lease: refusing acquire — desktop/gaming process '$bp' is running" >&2
+        exit 3
+      fi
+    fi
+
+    # Determine quiet window: 0s if rtxserver failover is UP; QUIET_SECS if RTX-Greed is solo LLM host
+    EFFECTIVE_QUIET="$QUIET_SECS"
+    if failover_healthy; then
+      EFFECTIVE_QUIET=0
+      echo "gpu-lease: failover rtxserver is UP — draining active slot only (quiet=0s)"
+    else
+      echo "gpu-lease: RTX-Greed is solo LLM host — waiting for ${EFFECTIVE_QUIET}s continuous idle on /slots"
+    fi
+
+    START_TS="$(date +%s)"
+    IDLE_SINCE=""
+    while systemctl --user is-active --quiet "$SERVICE"; do
+      NOW="$(date +%s)"
+      if [ $(( NOW - START_TS )) -ge "$MAX_WAIT" ]; then
+        echo "gpu-lease: timed out after ${MAX_WAIT}s waiting for Hermes/llama-server idle" >&2
+        exit 4
+      fi
+      if slots_processing; then
+        IDLE_SINCE=""
+        echo "gpu-lease: llama-server slot active (Hermes task running) — waiting..."
+      else
+        if [ -z "$IDLE_SINCE" ]; then
+          IDLE_SINCE="$NOW"
+        fi
+        IDLE_FOR=$(( NOW - IDLE_SINCE ))
+        if [ "$IDLE_FOR" -ge "$EFFECTIVE_QUIET" ]; then
+          break
+        fi
+        echo "gpu-lease: llama-server idle ${IDLE_FOR}/${EFFECTIVE_QUIET}s..."
+      fi
+      sleep 3
+    done
+
+    # Record PID lease before stopping llama-server so llama-worker-guard won't restart it
+    printf '%s\n' "$OWNER_PID" > "$LEASE_DIR/${NAME}.lock"
+    rm -f "$FREE_SINCE_FILE"
+
+    if systemctl --user is-active --quiet "$SERVICE"; then
+      echo "gpu-lease: stopping $SERVICE for lease '$NAME' (pid $OWNER_PID)"
+      systemctl --user stop "$SERVICE" || true
+      # Wait briefly for VRAM release
+      for _ in $(seq 1 15); do
+        if ! systemctl --user is-active --quiet "$SERVICE"; then
+          break
+        fi
+        sleep 1
+      done
+    fi
+    echo "gpu-lease: ACQUIRED '$NAME' (pid $OWNER_PID)"
+    ;;
+
+  release)
+    NAME="${1:?Usage: gpu-lease release <name> [--no-resume]}"
+    shift
+    NO_RESUME=0
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --no-resume) NO_RESUME=1; shift ;;
+        *) echo "Unknown flag: $1" >&2; exit 2 ;;
+      esac
+    done
+
+    rm -f "$LEASE_DIR/${NAME}.lock"
+    prune_stale_locks
+
+    if [ "$NO_RESUME" -eq 1 ]; then
+      echo "gpu-lease: RELEASED '$NAME' (--no-resume)"
+      exit 0
+    fi
+
+    # Only resume immediately if no manual pause, no other leases, and no busy desktop/gaming app
+    shopt -s nullglob
+    remaining=("$LEASE_DIR"/*.lock)
+    shopt -u nullglob
+
+    if [ -f "$PAUSE_FILE" ]; then
+      echo "gpu-lease: RELEASED '$NAME' (keeping llama-server paused due to manual pause file)"
+    elif [ "${#remaining[@]}" -gt 0 ]; then
+      echo "gpu-lease: RELEASED '$NAME' (other leases still active: ${#remaining[@]})"
+    elif bp="$(busy_proc_running)"; then
+      echo "gpu-lease: RELEASED '$NAME' (not resuming — '$bp' is running)"
+    else
+      echo "gpu-lease: RELEASED '$NAME' — immediately resuming $SERVICE for Hermes"
+      systemctl --user start "$SERVICE" || true
+    fi
+    ;;
+
+  status)
+    prune_stale_locks
+    echo "llama-server : $(systemctl --user is-active "$SERVICE" 2>/dev/null || echo inactive)"
+    echo "manual pause : $([ -f "$PAUSE_FILE" ] && echo yes || echo no)"
+    shopt -s nullglob
+    locks=("$LEASE_DIR"/*.lock)
+    shopt -u nullglob
+    if [ "${#locks[@]}" -eq 0 ]; then
+      echo "active leases: none"
+    else
+      echo -n "active leases:"
+      for l in "${locks[@]}"; do
+        echo -n " $(basename "$l" .lock)(pid=$(cat "$l" 2>/dev/null))"
+      done
+      echo ""
+    fi
+    if slots_processing; then
+      echo "llama slots  : PROCESSING"
+    else
+      echo "llama slots  : idle"
+    fi
+    echo "rtxserver    : $(failover_healthy && echo UP || echo offline)"
+    if command -v nvidia-smi >/dev/null 2>&1; then
+      echo "gpu vram     : $(nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader 2>/dev/null | head -n1)"
+    fi
+    ;;
+
+  busy-check)
+    if bp="$(busy_proc_running)"; then
+      echo "$bp"
+      exit 0
+    fi
+    exit 1
+    ;;
+
+  *)
+    echo "Usage: gpu-lease {acquire|release|status|busy-check} ..." >&2
+    exit 2
+    ;;
+esac

@@ -75,6 +75,14 @@
             group: "{{ llama_worker_owner }}"
             mode: "0755"
 
+        - name: Template cooperative GPU lease helper
+          ansible.builtin.template:
+            src: gpu-lease.sh.j2
+            dest: "/home/{{ llama_worker_owner }}/.local/bin/gpu-lease"
+            owner: "{{ llama_worker_owner }}"
+            group: "{{ llama_worker_owner }}"
+            mode: "0755"
+
         - name: Template llama-worker-guard systemd unit & timer
           ansible.builtin.template:
             src: "{{ item }}.j2"

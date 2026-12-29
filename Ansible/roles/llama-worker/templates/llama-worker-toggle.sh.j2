@@ -31,6 +31,12 @@ case "$cmd" in
   status)
     echo "service: $(systemctl --user is-active "$SERVICE" 2>/dev/null || true)"
     echo "paused:  $([ -f "$PAUSE_FILE" ] && echo yes || echo no)"
+    if [ -d "$HOME/.cache/llama-worker.paused.d" ]; then
+      shopt -s nullglob
+      locks=("$HOME/.cache/llama-worker.paused.d"/*.lock)
+      shopt -u nullglob
+      echo "leases:  ${#locks[@]}"
+    fi
     curl -sf --max-time 2 "http://127.0.0.1:{{ llama_worker_port }}/health" && echo "" || echo "health: down"
     ;;
   *)

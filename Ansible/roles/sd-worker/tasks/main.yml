@@ -1,0 +1,81 @@
+---
+# Deploy stable-diffusion.cpp (sd-cli + sd-server) and model cache structure on
+# RTX-Greed. Uses Vulkan backend for zero CUDA toolkit churn on Arch/Omarchy.
+
+- name: Configure stable-diffusion.cpp image generation worker
+  when: ansible_facts['os_family'] in ["Archlinux", "Debian"]
+  block:
+    - name: Ensure unzip and python-yaml are available (Arch/Omarchy)
+      community.general.pacman:
+        name:
+          - unzip
+          - python-yaml
+          - python-requests
+        state: present
+      when: ansible_facts['os_family'] == "Archlinux"
+
+    - name: Ensure unzip and python3-yaml are available (Debian/Ubuntu)
+      ansible.builtin.apt:
+        name:
+          - unzip
+          - python3-yaml
+          - python3-requests
+        state: present
+      when: ansible_facts['os_family'] == "Debian"
+
+    - name: Create stable-diffusion.cpp and model cache directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: "{{ sd_worker_owner }}"
+        group: "{{ sd_worker_owner }}"
+        mode: "0755"
+      loop:
+        - "{{ sd_worker_cpp_dir }}"
+        - "{{ sd_worker_cpp_dir }}/{{ sd_worker_release_tag }}"
+        - "{{ sd_worker_models_dir }}"
+        - "{{ sd_worker_models_dir }}/diffusion"
+        - "{{ sd_worker_models_dir }}/encoders"
+        - "{{ sd_worker_models_dir }}/vae"
+        - "{{ sd_worker_models_dir }}/loras"
+        - "/home/{{ sd_worker_owner }}/.local/bin"
+
+    - name: Check if pinned stable-diffusion.cpp sd-cli binary is installed
+      ansible.builtin.stat:
+        path: "{{ sd_worker_cpp_dir }}/{{ sd_worker_release_tag }}/sd-cli"
+      register: _sd_cli_bin
+
+    - name: Download and extract stable-diffusion.cpp release archive
+      when: not _sd_cli_bin.stat.exists
+      become_user: "{{ sd_worker_owner }}"
+      ansible.builtin.unarchive:
+        src: "{{ sd_worker_release_url }}"
+        dest: "{{ sd_worker_cpp_dir }}/{{ sd_worker_release_tag }}"
+        remote_src: true
+        creates: "{{ sd_worker_cpp_dir }}/{{ sd_worker_release_tag }}/sd-cli"
+
+    - name: Ensure sd-cli and sd-server binaries are executable
+      ansible.builtin.file:
+        path: "{{ sd_worker_cpp_dir }}/{{ sd_worker_release_tag }}/{{ item }}"
+        owner: "{{ sd_worker_owner }}"
+        group: "{{ sd_worker_owner }}"
+        mode: "0755"
+      loop:
+        - sd-cli
+        - sd-server
+
+    - name: Point sd-cpp/current symlink at pinned release
+      ansible.builtin.file:
+        src: "{{ sd_worker_cpp_dir }}/{{ sd_worker_release_tag }}"
+        dest: "{{ sd_worker_cpp_dir }}/current"
+        state: link
+        owner: "{{ sd_worker_owner }}"
+        group: "{{ sd_worker_owner }}"
+
+    - name: Install sd-download-models helper script
+      ansible.builtin.template:
+        src: sd-download-models.sh.j2
+        dest: "/home/{{ sd_worker_owner }}/.local/bin/sd-download-models"
+        owner: "{{ sd_worker_owner }}"
+        group: "{{ sd_worker_owner }}"
+        mode: "0755"
