@@ -1,0 +1,44 @@
+# Swage Homelab — Jumpbox Context (Antigravity)
+
+This rule is deployed by Ansible (`roles/jumpbox`) on host `{{ inventory_hostname }}` so Antigravity starts every homelab session oriented without having to scout basic topology, repos, or conventions.
+
+## Local Knowledge & Repositories
+
+- **Obsidian Vault:** `{{ jumpbox_obsidian_vault_path }}` (CephFS mirror on LAN: `{{ jumpbox_obsidian_link }}` → `{{ jumpbox_obsidian_cephfs_src }}`)
+  - **Index & active docs:** `{{ jumpbox_obsidian_vault_path }}/Home Lab🖥️/Homelab Index.md` and `Home Lab🖥️/Projects/`
+  - **Shared skills (auto-discovered via `~/.gemini/config/skills.json`):** `{{ jumpbox_antigravity_skills_dir }}`
+    - Load `homelab-ops`, `homelab-ansible-terraform`, `homelab-flux-k8s`, `homelab-vault-pki-ssh`, `homelab-authentik`, or `homeassistant` on demand for deep runbooks and pitfalls.
+  - **Memory & preferences:** `{{ jumpbox_obsidian_vault_path }}/Hermes Memory/` (`Index.md`, `Homelab.md`, `Preferences.md`, `Home Assistant.md`)
+  - **Historical changelogs:** `{{ jumpbox_obsidian_vault_path }}/Change Logs/`
+- **Git Repositories:**
+  - `~/HomeLab-Infrastructure` — Terraform (`Terraform/tf.sh`) + Ansible (`Ansible/run-ansible.sh`) + Windmill scripts
+  - `~/Kubernetes-Flux` — Flux CD GitOps manifests for k3s
+
+## Core Topology Snapshot
+
+- **Proxmox + Ceph (`Expedition`):** `knight` (`.21`), `warrior` (`.22`), `paladin` (`.23`), `barbarian` (`.24`). Shared CephFS at `/mnt/sharedrive`.
+- **Kubernetes (`k3s` + Flux CD):** Control plane `Shadow-Knight/Warrior/Paladin` (`.221–.223`), worker `Shadow-Barbarian` (`.224`) behind `k3s-lb.swage:6443` (`.10`); MetalLB Traefik VIP `10.59.20.70` (`*.swages.net` public, `*.swage` internal).
+- **Secrets & PKI:** 3-node HashiCorp Vault 2.2.2 Raft HA (`Vault-1/2/3` `.231–.233`, VIP `10.59.20.230` / `vault.swage:8200`, GCP KMS auto-unseal); 1Password Connect on `op-connect.swage` / `connect.swage:8080` (`.7`).
+- **Identity:** Authentik SSO (`auth.swages.net`) + FreeIPA HA (`id.swages.net`, Rocky 10 `IPA-1` `.241` / `IPA-2` `.242`).
+- **Core HA LXCs & Services:** `storehouse` (`.20`, SMB/CephFS), `k3s-lb` (`.10`), `postgres` (`.11`, PG 17), `obsidian-sync` (`.12`), `mariadb` (`.13`), `smtp` (`.15`, `smtp2webhook`), `Hermes` (`.14`, Hermes gateway + Kanban webapp `:9120`), `rtxserver` (`.30`, Servarr/Emby + GPU `llama-worker`), Windmill (`windmill.swages.net`, workspace `homelab`).
+- **Workstations / Jumpboxes:** `RTX-Greed` and `x1-carbon` (Arch/Omarchy; out of server-fleet scope), `phone` (Termux `phone.swage:8022`). Ignore decommissioned `overflow` and `prince`.
+
+## Interactive Jumpbox Override (Adapting `Hermes Skills`)
+
+The shared `homelab-*` skills under `Hermes Skills/` were authored for the autonomous `Hermes` agent on `Hermes` (`10.59.20.14`). When running **interactively as `{{ jumpbox_antigravity_user }}` on `{{ inventory_hostname }}`**:
+
+1. **Identity & Wrappers:** Use Swage's interactive jumpbox tooling instead of Hermes's service-account wrappers unless explicitly asked to test or operate as Hermes on the `Hermes` host:
+   - `op` (not `op-hermes`)
+   - `git` and `gh` (not `git-op` / `gh-op`)
+   - `~/HomeLab-Infrastructure/Ansible/run-ansible.sh` (not `homelab-ansible`)
+   - `~/HomeLab-Infrastructure/Terraform/tf.sh` (interactive Vault auth, not `--approle`, unless requested)
+   - `vault-ssh` / `~/HomeLab-Infrastructure/Ansible/vault-ssh.sh` for Vault SSH certs
+2. **No Kanban Workflow:** Ignore Hermes-only Kanban instructions (`kanban_comment`, `kanban_block`, `kanban_request_review`, `local-pool` turn limits). Communicate directly with Swage in this session.
+3. **Fleet SSH:** Always SSH by hostname (`postgres`, `op-connect`, `Shadow-Knight`, etc.), never by raw IP — Vault SSH host certs match hostnames.
+
+## Standing Safety & Hygiene Rules
+
+- **Confirm before live mutations:** Default to read-only inspection, `terraform plan`/`validate`, and `ansible-playbook --check --diff`. Never run live `terraform apply`, live `ansible-playbook`, destructive `kubectl apply/delete`, or pushes/merges to `main` without Swage's explicit go-ahead.
+- **Never leak secrets:** Never echo, log, or commit raw tokens, passwords, private keys, or credentials. Prefer `op read` / in-memory env vars.
+- **Signed Git commits:** Both `HomeLab-Infrastructure` and `Kubernetes-Flux` use SSH-signed commits — never bypass `commit.gpgsign`.
+- **Obsidian documentation hygiene:** Keep living project plans in `Home Lab🖥️/Projects/<Project Name>.md` (indexed in `Home Lab🖥️/Homelab Index.md`) and completed-work logs in `Change Logs/YYYY-MM — Homelab Changelog.md`. Never store durable docs in `Hermes Queue/`.

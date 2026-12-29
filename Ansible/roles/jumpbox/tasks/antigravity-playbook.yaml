@@ -1,0 +1,144 @@
+---
+# Install Google Antigravity CLI (`agy`) and deploy Option 1 homelab knowledge
+# configuration:
+#   - `~/.gemini/config/skills.json` pointing at synced Obsidian `Hermes Skills`
+#     (local `~/Documents/Cloud Sync Vault` on workstations, `/mnt/obsidian` on
+#     LAN-only servers).
+#   - `~/.gemini/config/plugins/homelab-jumpbox/` (`plugin.json` + `rules/AGENTS.md`)
+#     providing always-on topology orientation and interactive-jumpbox overrides
+#     for Hermes-specific wrappers/Kanban rules.
+#
+# Skipped on Termux (`is_termux=true`) via `roles/jumpbox/tasks/main.yml`.
+
+- name: Resolve jumpbox Antigravity target user home directory
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ jumpbox_antigravity_user }}"
+  become: false
+
+- name: Set Antigravity configuration paths
+  ansible.builtin.set_fact:
+    _jumpbox_agy_home: "{{ ansible_facts.getent_passwd[jumpbox_antigravity_user][4] }}"
+    _jumpbox_agy_needs_become: "{{ ansible_facts['user_id'] != jumpbox_antigravity_user }}"
+    _jumpbox_agy_config_dir: "{{ ansible_facts.getent_passwd[jumpbox_antigravity_user][4] }}/.gemini/config"
+    _jumpbox_agy_plugin_dir: "{{ ansible_facts.getent_passwd[jumpbox_antigravity_user][4] }}/.gemini/config/plugins/homelab-jumpbox"
+
+- name: Install Antigravity CLI (Arch Linux / Omarchy)
+  community.general.pacman:
+    name: antigravity-cli
+    state: present
+  when: ansible_facts['os_family'] == "Archlinux"
+
+- name: Install Antigravity CLI (Debian/Ubuntu)
+  when: ansible_facts['os_family'] == "Debian"
+  block:
+    - name: Ensure curl is installed for Antigravity CLI installer
+      ansible.builtin.apt:
+        name: curl
+        state: present
+
+    - name: Check whether Antigravity CLI is already installed
+      ansible.builtin.stat:
+        path: "{{ _jumpbox_agy_home }}/.local/bin/agy"
+      register: _jumpbox_agy_bin
+      become: "{{ _jumpbox_agy_needs_become }}"
+      check_mode: false
+
+    - name: Install Antigravity CLI via official installer script
+      ansible.builtin.command:
+        argv:
+          - runuser
+          - -u
+          - "{{ jumpbox_antigravity_user }}"
+          - --
+          - env
+          - "HOME={{ _jumpbox_agy_home }}"
+          - bash
+          - -c
+          - 'set -euo pipefail; curl -fsSL "$1" | bash'
+          - _
+          - "{{ jumpbox_antigravity_install_url }}"
+      args:
+        creates: "{{ _jumpbox_agy_home }}/.local/bin/agy"
+      when: not _jumpbox_agy_bin.stat.exists
+
+    - name: Check whether ~/.local/bin is already referenced in ~/.bashrc
+      ansible.builtin.command:
+        argv:
+          - grep
+          - -Fq
+          - .local/bin
+          - "{{ _jumpbox_agy_home }}/.bashrc"
+      register: _jumpbox_agy_bashrc_path
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      become: "{{ _jumpbox_agy_needs_become }}"
+
+    - name: Ensure ~/.local/bin is on PATH in ~/.bashrc for Antigravity CLI
+      ansible.builtin.lineinfile:
+        path: "{{ _jumpbox_agy_home }}/.bashrc"
+        create: true
+        owner: "{{ jumpbox_antigravity_user }}"
+        group: "{{ jumpbox_antigravity_user }}"
+        mode: "0644"
+        line: 'export PATH="$HOME/.local/bin:$PATH"'
+        state: present
+      become: "{{ _jumpbox_agy_needs_become }}"
+      when: _jumpbox_agy_bashrc_path.rc != 0
+
+- name: Check whether CephFS Obsidian vault mount is present
+  ansible.builtin.stat:
+    path: "{{ jumpbox_obsidian_cephfs_src }}"
+  register: _jumpbox_obsidian_cephfs
+  check_mode: false
+
+- name: Ensure /mnt/obsidian symlink points to CephFS Obsidian vault
+  ansible.builtin.file:
+    src: "{{ jumpbox_obsidian_cephfs_src }}"
+    dest: "{{ jumpbox_obsidian_link }}"
+    state: link
+    force: true
+  when: _jumpbox_obsidian_cephfs.stat.exists
+
+- name: Ensure Antigravity config and homelab-jumpbox plugin directories exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ jumpbox_antigravity_user }}"
+    group: "{{ jumpbox_antigravity_user }}"
+    mode: "0755"
+  loop:
+    - "{{ _jumpbox_agy_home }}/.gemini"
+    - "{{ _jumpbox_agy_config_dir }}"
+    - "{{ _jumpbox_agy_config_dir }}/plugins"
+    - "{{ _jumpbox_agy_plugin_dir }}"
+    - "{{ _jumpbox_agy_plugin_dir }}/rules"
+  become: "{{ _jumpbox_agy_needs_become }}"
+
+- name: Deploy Antigravity global skills.json pointing to Obsidian Hermes Skills
+  ansible.builtin.template:
+    src: antigravity-skills.json.j2
+    dest: "{{ _jumpbox_agy_config_dir }}/skills.json"
+    owner: "{{ jumpbox_antigravity_user }}"
+    group: "{{ jumpbox_antigravity_user }}"
+    mode: "0644"
+  become: "{{ _jumpbox_agy_needs_become }}"
+
+- name: Deploy homelab-jumpbox Antigravity plugin manifest
+  ansible.builtin.template:
+    src: antigravity-plugin.json.j2
+    dest: "{{ _jumpbox_agy_plugin_dir }}/plugin.json"
+    owner: "{{ jumpbox_antigravity_user }}"
+    group: "{{ jumpbox_antigravity_user }}"
+    mode: "0644"
+  become: "{{ _jumpbox_agy_needs_become }}"
+
+- name: Deploy homelab-jumpbox Antigravity always-on AGENTS.md rule
+  ansible.builtin.template:
+    src: antigravity-homelab-AGENTS.md.j2
+    dest: "{{ _jumpbox_agy_plugin_dir }}/rules/AGENTS.md"
+    owner: "{{ jumpbox_antigravity_user }}"
+    group: "{{ jumpbox_antigravity_user }}"
+    mode: "0644"
+  become: "{{ _jumpbox_agy_needs_become }}"

@@ -24,3 +24,15 @@ jumpbox_termux_packages:
 # HashiCorp Vault CLI version for Termux (empty = resolve latest stable from
 # the HashiCorp checkpoint API at run time).
 jumpbox_termux_vault_version: ""
+
+# Antigravity CLI (`agy`) & homelab knowledge config (Option 1: shared Obsidian
+# skills via ~/.gemini/config/skills.json + thin jumpbox override plugin).
+jumpbox_antigravity_user: "{{ jumpbox_kubeconfig_user }}"
+jumpbox_antigravity_install_url: "https://antigravity.google/cli/install.sh"
+jumpbox_obsidian_cephfs_src: "/mnt/sharedrive/Lab/obsidian"
+jumpbox_obsidian_link: "/mnt/obsidian"
+# Override per-host (e.g. "~/Documents/Cloud Sync Vault" on desktop/laptop
+# workstations) to prefer a local offline Obsidian Sync vault over CephFS.
+jumpbox_obsidian_vault_path: "{{ jumpbox_obsidian_link }}"
+jumpbox_antigravity_skills_dir: "{{ jumpbox_obsidian_vault_path }}/Hermes Skills"
+jumpbox_antigravity_skills_exclude: []

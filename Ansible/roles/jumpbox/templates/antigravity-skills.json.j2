@@ -1,0 +1,2 @@
+{% set _entry = {'path': jumpbox_antigravity_skills_dir} | combine({'exclude': jumpbox_antigravity_skills_exclude} if (jumpbox_antigravity_skills_exclude | default([]) | length > 0) else {}) %}
+{{ {'entries': [_entry]} | to_nice_json }}

@@ -54,3 +54,13 @@
         - kubeconfig
   tags:
     - kubeconfig
+
+- name: Install and configure Antigravity CLI
+  ansible.builtin.include_tasks:
+    file: antigravity-playbook.yaml
+    apply:
+      tags:
+        - antigravity
+  when: not (is_termux | default(false) | bool)
+  tags:
+    - antigravity
