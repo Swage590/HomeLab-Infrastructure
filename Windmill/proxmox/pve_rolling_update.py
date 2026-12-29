@@ -17,9 +17,11 @@ across the 4 `shadow-*.swage` k3s worker nodes) via a 2-step Windmill Flow:
           unless `allow_major_upgrade=True`)
     - Before each live reboot: sets `ceph osd set noout`, enables Proxmox HA
       node-maintenance (live-migrates HA VMs/LXCs off the node), cordons + drains
-      the node's pinned `shadow-<node>.swage` k3s worker, runs `apt-get dist-upgrade`,
-      reboots if needed, then disables maintenance, unsets `noout`, uncordons k3s,
-      and waits for full cluster recovery before moving to the next node.
+      the node's pinned `shadow-<node>.swage` k3s worker, runs `apt-get dist-upgrade`
+      and (optionally) `fwupdmgr update` to stage LVFS BIOS/UEFI firmware capsules,
+      reboots if needed (with an extended timeout when firmware is staged), then
+      disables maintenance, unsets `noout`, uncordons k3s, and waits for full
+      cluster recovery before moving to the next node.
     - Returns `deferred_self_node` so Step 2 handles the final node safely.
 
   Step 2 (`mode="specific_nodes"`, `nodes=[deferred_self_node]`, Flow retries=2):
@@ -68,6 +70,8 @@ REBOOT_TRIGGER_PREFIXES = (
     "systemd",
     "libc6",
     "pve-qemu-kvm",
+    "intel-microcode",
+    "amd64-microcode",
 )
 
 
@@ -416,6 +420,107 @@ def _inspect_node_updates(ssh: VaultSSHClient, node: str, refresh_apt: bool) -> 
     }
 
 
+def _inspect_firmware_updates(ssh: VaultSSHClient, node: str, refresh_fwupd: bool) -> dict[str, Any]:
+    """Query LVFS hardware firmware updates via fwupdmgr (safe & read-only)."""
+    has_fwupd = ssh.run(node, "command -v fwupdmgr >/dev/null 2>&1 && echo YES || echo NO", timeout=15).stdout.strip()
+    if has_fwupd != "YES":
+        return {
+            "installed": False,
+            "update_count": 0,
+            "updates": [],
+            "updates_sample": [],
+            "pending_reboot": False,
+            "will_reboot": False,
+        }
+
+    refresh_warning: str | None = None
+    if refresh_fwupd:
+        ref_res = ssh.run(
+            node,
+            "fwupdmgr refresh --no-unreported-check >/dev/null 2>&1; rc=$?; echo $rc",
+            timeout=120,
+            check=False,
+        )
+        ref_rc = ref_res.stdout.strip().splitlines()[-1] if ref_res.stdout.strip() else "1"
+        if ref_rc not in ("0", "2"):
+            refresh_warning = f"fwupdmgr refresh exited rc={ref_rc}; using cached LVFS metadata"
+            _log(f"{node}: warning: {refresh_warning}")
+
+    upd_res = ssh.run(
+        node,
+        "fwupdmgr get-updates --no-unreported-check --no-metadata-check --json",
+        timeout=60,
+        check=False,
+    )
+    updates: list[dict[str, Any]] = []
+    if upd_res.returncode == 0 and upd_res.stdout.strip():
+        data = json.loads(upd_res.stdout)
+        for dev in data.get("Devices", []):
+            flags = dev.get("Flags") or []
+            releases = dev.get("Releases") or []
+            if "updatable" not in flags or not releases or dev.get("UpdateError"):
+                continue
+            updates.append(
+                {
+                    "device": dev.get("Name", "unknown"),
+                    "current": dev.get("Version", ""),
+                    "new": releases[0].get("Version", ""),
+                    "needs_reboot": "needs-reboot" in flags,
+                }
+            )
+    elif upd_res.returncode != 2:
+        raise RuntimeError(
+            f"fwupdmgr get-updates failed on {node} (rc={upd_res.returncode}): "
+            f"{upd_res.stderr.strip() or upd_res.stdout.strip()}"
+        )
+
+    pending_res = ssh.run(
+        node,
+        "fwupdmgr get-devices --no-unreported-check 2>/dev/null | grep -qi 'Update State:.*Needs reboot' && echo YES || echo NO",
+        timeout=30,
+        check=False,
+    )
+    pending_reboot = pending_res.stdout.strip() == "YES"
+
+    report: dict[str, Any] = {
+        "installed": True,
+        "update_count": len(updates),
+        "updates": updates,
+        "updates_sample": [f"{u['device']} {u['current']}->{u['new']}" for u in updates],
+        "pending_reboot": pending_reboot,
+        "will_reboot": pending_reboot or any(u["needs_reboot"] for u in updates),
+    }
+    if refresh_warning:
+        report["refresh_warning"] = refresh_warning
+    return report
+
+
+def _apply_firmware_updates(ssh: VaultSSHClient, node: str) -> dict[str, Any]:
+    """Download and stage LVFS firmware capsules without triggering an immediate reboot."""
+    res = ssh.run(
+        node,
+        "fwupdmgr update --assume-yes --no-reboot-check --no-unreported-check --no-metadata-check --no-security-fix --json",
+        timeout=300,
+        check=False,
+    )
+    if res.returncode not in (0, 2):
+        raise RuntimeError(
+            f"fwupdmgr update failed on {node} (rc={res.returncode}):\n"
+            f"stdout: {res.stdout.strip()}\nstderr: {res.stderr.strip()}"
+        )
+
+    pending_res = ssh.run(
+        node,
+        "fwupdmgr get-devices --no-unreported-check 2>/dev/null | grep -qi 'Update State:.*Needs reboot' && echo YES || echo NO",
+        timeout=30,
+        check=False,
+    )
+    return {
+        "applied": res.returncode == 0,
+        "needs_reboot": (res.returncode == 0) or (pending_res.stdout.strip() == "YES"),
+    }
+
+
 def _wait_ha_drained(ssh: VaultSSHClient, node: str, timeout_s: int = 300) -> None:
     deadline = time.time() + timeout_s
     pat = re.compile(rf"^service\s+\S+\s+\({re.escape(node)},\s+started\)")
@@ -470,8 +575,10 @@ def main(
     mode: str = "other_nodes",
     dry_run: bool = True,
     allow_major_upgrade: bool = False,
+    include_firmware: bool = True,
     refresh_apt: bool = True,
     reboot_timeout_s: int = 600,
+    firmware_reboot_timeout_s: int = 900,
     recovery_timeout_s: int = 600,
     discord_webhook_vault_path: str = "homelab/windmill-workflows/proxmox",
 ) -> dict[str, Any]:
@@ -487,8 +594,10 @@ def main(
           - "all": upgrade all `nodes` in order (only safe outside k3s or in dry_run).
         dry_run: If True, run full pre-flight & update inspection without draining/upgrading/rebooting.
         allow_major_upgrade: If False, abort if proxmox-ve or ceph-mon has a major version bump.
-        refresh_apt: Run `apt-get update` during inspection (safe & read-only on installed packages).
-        reboot_timeout_s: Max seconds to wait for a rebooted PVE host to return.
+        include_firmware: If True, inspect and stage LVFS hardware firmware updates via fwupdmgr.
+        refresh_apt: Run `apt-get update` and `fwupdmgr refresh` during inspection (read-only).
+        reboot_timeout_s: Max seconds to wait for a standard rebooted PVE host to return.
+        firmware_reboot_timeout_s: Max seconds to wait when a BIOS/UEFI firmware capsule is staged.
         recovery_timeout_s: Max seconds to wait for Ceph/Corosync/Vault/k3s recovery after reboot.
         discord_webhook_vault_path: Optional Vault KV path holding `discord_webhook_url`.
     """
@@ -497,6 +606,7 @@ def main(
         if n not in ALL_PVE_NODES:
             raise ValueError(f"Unknown Proxmox node '{n}' (expected subset of {ALL_PVE_NODES})")
 
+    include_firmware = True if include_firmware is None else bool(include_firmware)
     self_pve, self_k8s, self_pod = _detect_self_pve_node()
     _log(
         f"Starting PVE rolling update: mode={mode} dry_run={dry_run} "
@@ -554,7 +664,19 @@ def main(
             _log(f"=== Processing Proxmox node: {node} ===")
             _assert_cluster_healthy(ssh, node, verify, f"pre-{node}")
             info = _inspect_node_updates(ssh, node, refresh_apt=refresh_apt)
-            node_reports[node] = {"inspect": info}
+            fw_info = (
+                _inspect_firmware_updates(ssh, node, refresh_fwupd=refresh_apt)
+                if include_firmware
+                else {
+                    "installed": False,
+                    "update_count": 0,
+                    "updates": [],
+                    "updates_sample": [],
+                    "pending_reboot": False,
+                    "will_reboot": False,
+                }
+            )
+            node_reports[node] = {"inspect": info, "firmware": fw_info}
 
             if info["major_bumps"] and not allow_major_upgrade:
                 msg = f"{node}: blocked by major-version safety brake: {info['major_bumps']}"
@@ -565,15 +687,20 @@ def main(
                     raise RuntimeError(msg)
                 continue
 
-            if info["upgradable_count"] == 0 and not info["reboot_required_file"]:
-                _log(f"{node}: already up to date and no reboot required — skipping")
+            has_apt_work = info["upgradable_count"] > 0 or info["reboot_required_file"]
+            has_fw_work = include_firmware and (fw_info["update_count"] > 0 or fw_info["pending_reboot"])
+
+            if not has_apt_work and not has_fw_work:
+                _log(f"{node}: OS & firmware already up to date and no reboot required — skipping")
                 node_reports[node]["action"] = "up_to_date"
                 continue
 
+            planned_reboot = info["will_reboot"] or (include_firmware and fw_info["will_reboot"])
             if dry_run:
                 _log(
-                    f"[DRY-RUN] {node}: would upgrade {info['upgradable_count']} package(s), "
-                    f"will_reboot={info['will_reboot']}"
+                    f"[DRY-RUN] {node}: would upgrade {info['upgradable_count']} apt package(s), "
+                    f"{fw_info['update_count']} firmware update(s) {fw_info['updates_sample']}, "
+                    f"will_reboot={planned_reboot}"
                 )
                 node_reports[node]["action"] = "dry_run_would_upgrade"
                 continue
@@ -605,24 +732,42 @@ def main(
                     check=True,
                 )
 
-                _log(f"{node}: running apt-get dist-upgrade -y ({info['upgradable_count']} packages)")
-                ssh.run(
-                    node,
-                    "DEBIAN_FRONTEND=noninteractive apt-get dist-upgrade -y "
-                    "-o Dpkg::Options::=--force-confold -o Dpkg::Options::=--force-confdef",
-                    timeout=900,
-                )
+                if info["upgradable_count"] > 0:
+                    _log(f"{node}: running apt-get dist-upgrade -y ({info['upgradable_count']} packages)")
+                    ssh.run(
+                        node,
+                        "DEBIAN_FRONTEND=noninteractive apt-get dist-upgrade -y "
+                        "-o Dpkg::Options::=--force-confold -o Dpkg::Options::=--force-confdef",
+                        timeout=900,
+                    )
 
-                # Re-check whether reboot is needed after dist-upgrade
+                fw_staged_reboot = False
+                if include_firmware and fw_info["update_count"] > 0:
+                    _log(f"{node}: staging {fw_info['update_count']} LVFS firmware update(s): {fw_info['updates_sample']}")
+                    fw_apply = _apply_firmware_updates(ssh, node)
+                    node_reports[node]["firmware_apply"] = fw_apply
+                    fw_staged_reboot = fw_apply["needs_reboot"]
+
+                # Re-check whether reboot is needed after dist-upgrade / fwupdmgr
                 rb_check = ssh.run(
                     node,
                     "test -f /var/run/reboot-required && echo YES || echo NO",
                     timeout=20,
                 ).stdout.strip()
-                needs_reboot = info["will_reboot"] or (rb_check == "YES")
+                needs_reboot = (
+                    info["will_reboot"]
+                    or (rb_check == "YES")
+                    or fw_staged_reboot
+                    or (include_firmware and fw_info["pending_reboot"])
+                )
 
                 if needs_reboot:
-                    _wait_node_reboot(ssh, node, timeout_s=reboot_timeout_s)
+                    effective_reboot_timeout = (
+                        max(reboot_timeout_s, firmware_reboot_timeout_s)
+                        if (fw_staged_reboot or (include_firmware and fw_info["pending_reboot"]))
+                        else reboot_timeout_s
+                    )
+                    _wait_node_reboot(ssh, node, timeout_s=effective_reboot_timeout)
                     node_reports[node]["rebooted"] = True
                 else:
                     node_reports[node]["rebooted"] = False
@@ -664,7 +809,9 @@ def main(
             _kubectl(["cordon", PVE_TO_K8S[deferred_self_node]], check=True)
 
         summary_lines = [
-            f"- `{n}`: {r.get('action')} ({r.get('inspect', {}).get('upgradable_count', 0)} pkgs, reboot={r.get('rebooted', r.get('inspect', {}).get('will_reboot'))})"
+            f"- `{n}`: {r.get('action')} ({r.get('inspect', {}).get('upgradable_count', 0)} pkgs, "
+            f"{r.get('firmware', {}).get('update_count', 0)} fw, "
+            f"reboot={r.get('rebooted', r.get('inspect', {}).get('will_reboot') or r.get('firmware', {}).get('will_reboot'))})"
             for n, r in node_reports.items()
         ]
         if not dry_run:

@@ -18,3 +18,8 @@
   ansible.builtin.systemd:
     name: postfix
     state: reloaded
+
+- name: Restart fwupd
+  ansible.builtin.systemd:
+    name: fwupd
+    state: restarted

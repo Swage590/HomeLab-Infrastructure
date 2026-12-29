@@ -33,3 +33,12 @@ pve_oidc_admin_users:
   - "swage"
 pve_oidc_admin_groups:
   - "proxmox-admins"
+
+# Hardware firmware updates via LVFS / fwupd (UEFI BIOS + Intel ME capsule staging).
+# Metadata refreshes run via fwupd-refresh.timer; actual firmware updates and
+# reboots are orchestrated by Windmill's health-gated rolling updater.
+pve_fwupd_enabled: true
+pve_fwupd_esp_location: "/boot/efi"
+pve_fwupd_packages:
+  - fwupd
+  - fwupd-amd64-signed

@@ -1,0 +1,50 @@
+---
+# Install fwupd + UEFI capsule helper on physical Proxmox VE hosts so Dell
+# OptiPlex BIOS / Intel ME / peripheral firmware can be queried and staged
+# via LVFS (fwupd.org). Actual firmware updates & reboots are orchestrated
+# by Windmill's health-gated rolling updater (never auto-reboot here).
+
+- name: Install fwupd and signed UEFI capsule helper
+  ansible.builtin.apt:
+    name: "{{ pve_fwupd_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+# Proxmox's fwupd (+pmx1) drops udisks2 from Recommends, but fwupd 2.0 still
+# requires org.freedesktop.UDisks2 over D-Bus to resolve the ESP GPT partition
+# metadata for UEFI NVRAM capsule BootNext entries. Install without recommends
+# to keep the footprint minimal (no desktop/gvfs/extra storage plugins).
+- name: Install minimal udisks2 for fwupd ESP partition discovery
+  ansible.builtin.apt:
+    name: udisks2
+    state: present
+    install_recommends: false
+  notify: Restart fwupd
+
+- name: Configure fwupd EspLocation for Proxmox UEFI hosts
+  ansible.builtin.copy:
+    dest: /etc/fwupd/fwupd.conf
+    owner: root
+    group: root
+    mode: "0640"
+    content: |
+      # Managed by Ansible (roles/pve_host)
+      [fwupd]
+      EspLocation={{ pve_fwupd_esp_location }}
+  notify: Restart fwupd
+
+- name: Flush handlers so fwupd reloads with udisks2 and EspLocation
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable LVFS metadata refresh timer (refresh only, no auto-reboot)
+  ansible.builtin.systemd:
+    name: fwupd-refresh.timer
+    enabled: true
+    state: started
+
+- name: Refresh LVFS firmware metadata cache
+  ansible.builtin.command: fwupdmgr refresh
+  register: pve_fwupd_refresh
+  failed_when: pve_fwupd_refresh.rc not in [0, 2]
+  changed_when: pve_fwupd_refresh.rc == 0

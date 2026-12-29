@@ -13,7 +13,8 @@ Automates safe, health-gated rolling updates and reboots across the 4-node `Expe
    - Pre-flight: Corosync 4/4 quorate, Ceph `HEALTH_OK`, Vault `vault-1..3.swage` healthy & unsealed, k3s 4/4 `Ready`.
    - Major-version brake: blocks major bumps on `proxmox-ve` or `ceph-mon` unless `allow_major_upgrade=true`.
    - Drain: `ceph osd set noout` → `ha-manager node-maintenance enable` (wait for HA live-migrations) → `kubectl cordon` + `kubectl drain shadow-<node>.swage`.
-   - Upgrade & reboot (if needed) → disable maintenance → `ceph osd unset noout` → `kubectl uncordon` → wait until Ceph `HEALTH_OK`, Corosync 4/4, Vault 3/3, and k3s 4/4 `Ready` before continuing.
+   - Upgrade & firmware: runs `apt-get dist-upgrade` and (when `include_firmware=true` and `fwupdmgr` is installed via `Ansible/roles/pve_host`) stages LVFS Dell BIOS/UEFI firmware capsules (`fwupdmgr update --assume-yes --no-reboot-check`).
+   - Reboot (if needed; uses an extended `900s` timeout when a firmware capsule is staged) → disable maintenance → `ceph osd unset noout` → `kubectl uncordon` → wait until Ceph `HEALTH_OK`, Corosync 4/4, Vault 3/3, and k3s 4/4 `Ready` before continuing.
 
 ## Deployment
 ```bash

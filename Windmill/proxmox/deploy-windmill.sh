@@ -77,6 +77,11 @@ flow = {
                 "default": False,
                 "description": "Allow major version bumps on proxmox-ve or ceph-mon (keep false for automated runs)"
             },
+            "include_firmware": {
+                "type": "boolean",
+                "default": True,
+                "description": "Inspect and stage LVFS hardware firmware updates via fwupdmgr (Dell BIOS/UEFI)"
+            },
             "nodes": {
                 "type": "array",
                 "items": {"type": "string"},
@@ -97,7 +102,8 @@ flow = {
                         "nodes": {"type": "javascript", "expr": "flow_input.nodes"},
                         "mode": {"type": "static", "value": "other_nodes"},
                         "dry_run": {"type": "javascript", "expr": "flow_input.dry_run"},
-                        "allow_major_upgrade": {"type": "javascript", "expr": "flow_input.allow_major_upgrade"}
+                        "allow_major_upgrade": {"type": "javascript", "expr": "flow_input.allow_major_upgrade"},
+                        "include_firmware": {"type": "javascript", "expr": "flow_input.include_firmware ?? true"}
                     }
                 }
             },
@@ -117,7 +123,8 @@ flow = {
                         "nodes": {"type": "javascript", "expr": "[results.batch_1_other_nodes.deferred_self_node]"},
                         "mode": {"type": "static", "value": "specific_nodes"},
                         "dry_run": {"type": "javascript", "expr": "flow_input.dry_run"},
-                        "allow_major_upgrade": {"type": "javascript", "expr": "flow_input.allow_major_upgrade"}
+                        "allow_major_upgrade": {"type": "javascript", "expr": "flow_input.allow_major_upgrade"},
+                        "include_firmware": {"type": "javascript", "expr": "flow_input.include_firmware ?? true"}
                     }
                 }
             }
@@ -147,7 +154,7 @@ else
       timezone: "America/New_York",
       script_path: "f/proxmox/pve_rolling_update_flow",
       is_flow: true,
-      args: {dry_run: false, allow_major_upgrade: false, nodes: ["knight", "warrior", "paladin", "barbarian"]},
+      args: {dry_run: false, allow_major_upgrade: false, include_firmware: true, nodes: ["knight", "warrior", "paladin", "barbarian"]},
       enabled: false,
       summary: "Weekly Proxmox VE rolling update & reboot (Sunday 03:30 ET) — enable after verifying dry-run"
     }')"

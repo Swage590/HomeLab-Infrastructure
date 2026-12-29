@@ -20,6 +20,14 @@
       tags: [pve_updater, pve_host]
   tags: [pve_updater, pve_host]
 
+- name: Configure fwupd / LVFS hardware firmware tooling
+  ansible.builtin.include_tasks:
+    file: firmware.yml
+    apply:
+      tags: [pve_firmware, pve_host]
+  when: pve_fwupd_enabled | bool
+  tags: [pve_firmware, pve_host]
+
 - name: Configure Authentik OIDC realm (cluster-wide)
   ansible.builtin.include_tasks:
     file: oidc.yml
