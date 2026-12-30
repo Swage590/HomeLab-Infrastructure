@@ -551,23 +551,43 @@ def _wait_ha_drained(ssh: VaultSSHClient, node: str, timeout_s: int = 300) -> No
     raise RuntimeError(f"{node}: HA services failed to migrate within {timeout_s}s")
 
 
+def _wait_k8s_api(timeout_s: int = 120) -> None:
+    """Wait until the k3s API is reachable (handles brief k3s-lb / mariadb HA relocations)."""
+    deadline = time.time() + timeout_s
+    last_err = ""
+    while time.time() < deadline:
+        res = _kubectl(["get", "nodes", "-o", "name"], timeout=20, check=False)
+        if res.returncode == 0:
+            return
+        last_err = (res.stderr or res.stdout).strip()[:160]
+        _log(f"Waiting for k3s API after HA transition... ({last_err})")
+        time.sleep(5)
+    raise RuntimeError(f"k3s API did not become reachable within {timeout_s}s: {last_err}")
+
+
 def _wait_node_reboot(ssh: VaultSSHClient, node: str, timeout_s: int) -> None:
-    _log(f"{node}: triggering reboot")
+    old_boot_id = ssh.run(node, "cat /proc/sys/kernel/random/boot_id", timeout=15).stdout.strip()
+    _log(f"{node}: triggering reboot (old boot_id={old_boot_id})")
     ssh.run(node, "nohup sh -c 'sleep 2 && systemctl reboot' >/dev/null 2>&1 &", timeout=20)
-    time.sleep(15)
+    time.sleep(20)
     deadline = time.time() + timeout_s
     while time.time() < deadline:
         res = ssh.run(
             node,
-            "systemctl is-active pve-cluster pvedaemon pveproxy vault-agent >/dev/null && echo READY",
+            "b=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null) && "
+            "systemctl is-active pve-cluster pvedaemon pveproxy vault-agent >/dev/null && "
+            "echo READY:$b",
             timeout=15,
             check=False,
         )
-        if res.returncode == 0 and "READY" in res.stdout:
-            _log(f"{node}: back online with pve-cluster, pvedaemon, pveproxy, vault-agent active")
-            return
+        if res.returncode == 0 and "READY:" in res.stdout:
+            new_boot_id = res.stdout.strip().split("READY:", 1)[1].strip()
+            if new_boot_id and new_boot_id != old_boot_id:
+                _log(f"{node}: back online on new boot_id={new_boot_id} with pve-cluster, pvedaemon, pveproxy, vault-agent active")
+                return
+            _log(f"{node}: still shutting down on old boot_id={old_boot_id}, waiting...")
         time.sleep(10)
-    raise RuntimeError(f"{node}: did not return online within {timeout_s}s after reboot")
+    raise RuntimeError(f"{node}: did not return on a new boot_id within {timeout_s}s after reboot")
 
 
 def _check_peer_worker_ready(self_k8s_node: str) -> bool:
@@ -732,6 +752,7 @@ def main(
                 ssh.run(node, f"ha-manager crm-command node-maintenance enable {node}", timeout=30)
                 maint_enabled = True
                 _wait_ha_drained(ssh, node, timeout_s=300)
+                _wait_k8s_api(timeout_s=120)
 
                 _log(f"{node}: cordoning & draining k3s node {k8s_node}")
                 _kubectl(["cordon", k8s_node], check=True)
@@ -793,6 +814,7 @@ def main(
                 maint_enabled = False
                 ssh.run(node, "ceph osd unset noout", timeout=30)
                 noout_set = False
+                _wait_k8s_api(timeout_s=120)
                 _kubectl(["uncordon", k8s_node], check=True)
                 k8s_cordoned = False
 
