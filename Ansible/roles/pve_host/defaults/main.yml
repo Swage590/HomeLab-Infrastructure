@@ -42,3 +42,37 @@ pve_fwupd_esp_location: "/boot/efi"
 pve_fwupd_packages:
   - fwupd
   - fwupd-amd64-signed
+
+# Standardized Dell OptiPlex BIOS configuration via Linux dell-wmi-sysman sysfs
+# (/sys/class/firmware-attributes/dell-wmi-sysman/attributes/*).
+# Eliminates configuration drift across physical Proxmox hypervisors for
+# unattended power recovery, headless boot reliability, virtualization, and
+# LVFS UEFI capsule updates. Staged changes apply on the next reboot (never
+# auto-reboot here; Windmill's rolling updater detects pending_reboot=1).
+pve_bios_enabled: true
+pve_bios_admin_password: ""
+pve_bios_attributes:
+  # Power & unattended recovery after outages
+  AcPwrRcvry: "On"                     # Power on automatically when AC returns
+  AutoOn: "Everyday"                   # Daily midnight wake fallback if AC recovery misses
+  AutoOnHr: "0"
+  AutoOnMn: "0"
+  DeepSleepCtrl: "Disabled"            # Keep standby rail/EC alive in S4/S5 for AC recovery & WoL
+  WakeOnLan: "LanOnly"                 # Allow remote WoL without PXE boot hijacking
+  BlockSleep: "Disabled"
+
+  # Headless POST reliability (never stall waiting for F1 or Dell recovery UI)
+  WarningsAndErr: "ContWrnErr"         # Continue past POST warnings/errors automatically
+  PowerWarn: "Disabled"                # Don't pause on AC adapter wattage warnings
+  RptKeyErr: "Disabled"                # Don't pause when no keyboard is attached
+  Fastboot: "Thorough"                 # Full hardware init on every cold boot
+  ExtPostTime: "0s"
+  SupportAssistOSRecovery: "Disabled"  # Prevent SupportAssist hijacking Linux boot
+  AutoOSRecoveryThreshold: "OFF"
+  BIOSConnect: "Disabled"
+
+  # Hypervisor / storage / LVFS prerequisites
+  Virtualization: "Enabled"            # Intel VT-x
+  VtForDirectIo: "Enabled"             # Intel VT-d
+  EmbSataRaid: "Ahci"                  # AHCI (not Dell RAID) for Ceph SATA OSDs
+  CapsuleFirmwareUpdate: "Enabled"     # Required for LVFS / fwupd BIOS capsule updates

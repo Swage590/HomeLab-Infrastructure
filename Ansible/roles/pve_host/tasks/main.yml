@@ -28,6 +28,14 @@
   when: pve_fwupd_enabled | bool
   tags: [pve_firmware, pve_host]
 
+- name: Configure standardized Dell BIOS attributes (dell-wmi-sysman)
+  ansible.builtin.include_tasks:
+    file: bios.yml
+    apply:
+      tags: [pve_bios, pve_host]
+  when: pve_bios_enabled | bool
+  tags: [pve_bios, pve_host]
+
 - name: Configure Authentik OIDC realm (cluster-wide)
   ansible.builtin.include_tasks:
     file: oidc.yml

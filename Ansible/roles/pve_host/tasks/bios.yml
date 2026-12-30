@@ -1,0 +1,144 @@
+---
+# Manage Dell OptiPlex BIOS attributes idempotently via Linux dell-wmi-sysman
+# (/sys/class/firmware-attributes/dell-wmi-sysman/attributes/*).
+# Staged changes apply on the next reboot (never auto-reboot here).
+
+- name: Ensure dell_wmi_sysman kernel module is loaded (Dell hosts only)
+  ansible.builtin.command: modprobe dell_wmi_sysman
+  register: _pve_bios_modprobe
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Check for dell-wmi-sysman firmware attributes interface
+  ansible.builtin.stat:
+    path: /sys/class/firmware-attributes/dell-wmi-sysman/attributes
+  register: _pve_bios_sysfs
+  check_mode: false
+
+- name: Reconcile Dell BIOS attributes via dell-wmi-sysman
+  when:
+    - _pve_bios_sysfs.stat.exists
+    - (pve_bios_attributes | default({}) | length) > 0
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import json
+        import os
+        import sys
+        from pathlib import Path
+
+        desired = json.loads(sys.argv[1])
+        check_mode = sys.argv[2].lower() == "true"
+        admin_pwd = os.environ.get("DELL_BIOS_ADMIN_PASSWORD", "")
+
+        base = Path("/sys/class/firmware-attributes/dell-wmi-sysman")
+        attrs_dir = base / "attributes"
+        auth_dir = base / "authentication" / "Admin"
+
+        def read_text(p: Path) -> str:
+            return p.read_text(encoding="utf-8").strip()
+
+        admin_enabled = (auth_dir / "is_enabled").exists() and read_text(auth_dir / "is_enabled") == "1"
+
+        changed = {}
+        unchanged = []
+        skipped = []
+        errors = []
+        auth_supplied = False
+
+        for attr, target_raw in desired.items():
+            target = str(target_raw).strip()
+            attr_dir = attrs_dir / attr
+            cur_file = attr_dir / "current_value"
+            if not cur_file.is_file():
+                skipped.append(attr)
+                continue
+
+            try:
+                current = read_text(cur_file)
+            except Exception as exc:
+                errors.append(f"{attr}: failed reading current_value: {exc}")
+                continue
+
+            if current == target:
+                unchanged.append(attr)
+                continue
+
+            attr_type = read_text(attr_dir / "type") if (attr_dir / "type").exists() else ""
+            if attr_type == "enumeration" and (attr_dir / "possible_values").exists():
+                possible = [v for v in read_text(attr_dir / "possible_values").split(";") if v != ""]
+                if target not in possible:
+                    errors.append(f"{attr}: value '{target}' not in possible_values {possible}")
+                    continue
+            elif attr_type == "integer":
+                try:
+                    t_int = int(target)
+                    lo = int(read_text(attr_dir / "min_value")) if (attr_dir / "min_value").exists() else None
+                    hi = int(read_text(attr_dir / "max_value")) if (attr_dir / "max_value").exists() else None
+                    if (lo is not None and t_int < lo) or (hi is not None and t_int > hi):
+                        errors.append(f"{attr}: value {t_int} outside [{lo}, {hi}]")
+                        continue
+                except ValueError:
+                    errors.append(f"{attr}: non-integer target '{target}'")
+                    continue
+
+            if not check_mode:
+                if admin_enabled and not auth_supplied:
+                    if not admin_pwd:
+                        errors.append(f"{attr}: BIOS Admin password is enabled but pve_bios_admin_password is empty")
+                        break
+                    (auth_dir / "current_password").write_text(admin_pwd, encoding="utf-8")
+                    auth_supplied = True
+                try:
+                    cur_file.write_text(target, encoding="utf-8")
+                    after = read_text(cur_file)
+                    if after != target:
+                        errors.append(f"{attr}: wrote '{target}' but read back '{after}'")
+                        continue
+                except Exception as exc:
+                    errors.append(f"{attr}: write failed ({current} -> {target}): {exc}")
+                    continue
+
+            changed[attr] = {"before": current, "after": target}
+
+        pending_file = attrs_dir / "pending_reboot"
+        pending_reboot = (read_text(pending_file) == "1") if pending_file.exists() else False
+
+        result = {
+            "check_mode": check_mode,
+            "changed": changed,
+            "unchanged_count": len(unchanged),
+            "skipped": skipped,
+            "pending_reboot": pending_reboot,
+            "errors": errors,
+        }
+        print(json.dumps(result))
+        sys.exit(1 if errors else 0)
+      - "{{ pve_bios_attributes | to_json }}"
+      - "{{ ansible_check_mode | string }}"
+  environment:
+    DELL_BIOS_ADMIN_PASSWORD: "{{ pve_bios_admin_password | default('') }}"
+  register: _pve_bios_reconcile
+  check_mode: false
+  changed_when: >-
+    (_pve_bios_reconcile.stdout | default('{}') | from_json).changed | length > 0
+  failed_when: _pve_bios_reconcile.rc != 0
+
+- name: Report Dell BIOS attribute changes and pending reboot status
+  vars:
+    _bios_res: "{{ _pve_bios_reconcile.stdout | from_json }}"
+  ansible.builtin.debug:
+    msg: >-
+      Dell BIOS ({{ inventory_hostname }}):
+      changed={{ _bios_res.changed }},
+      unchanged={{ _bios_res.unchanged_count }},
+      skipped={{ _bios_res.skipped }},
+      pending_reboot={{ _bios_res.pending_reboot }}
+  when:
+    - _pve_bios_sysfs.stat.exists
+    - _pve_bios_reconcile is defined
+    - _pve_bios_reconcile.stdout is defined
+    - (_bios_res.changed | length > 0) or _bios_res.pending_reboot or (_bios_res.skipped | length > 0)

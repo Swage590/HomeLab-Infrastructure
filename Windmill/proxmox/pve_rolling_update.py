@@ -377,11 +377,16 @@ def _inspect_node_updates(ssh: VaultSSHClient, node: str, refresh_apt: bool) -> 
     cmd = (
         ("apt-get update -qq && " if refresh_apt else "")
         + "echo '===UPGRADABLE==='; apt list --upgradable 2>/dev/null | tail -n +2; "
-        + "echo '===REBOOT==='; test -f /var/run/reboot-required && echo YES || echo NO"
+        + "echo '===REBOOT==='; test -f /var/run/reboot-required && echo YES || echo NO; "
+        + "echo '===BIOS_REBOOT==='; "
+        + "test -r /sys/class/firmware-attributes/dell-wmi-sysman/attributes/pending_reboot "
+        + "&& grep -qx 1 /sys/class/firmware-attributes/dell-wmi-sysman/attributes/pending_reboot "
+        + "&& echo YES || echo NO"
     )
     out = ssh.run(node, cmd, timeout=120).stdout
     upgradable: list[dict[str, str]] = []
     reboot_required = False
+    bios_pending_reboot = False
     section = ""
     pat = re.compile(r"^([^/\s]+)/\S+\s+(\S+)\s+\S+\s+\[upgradable from:\s+([^\]]+)\]")
     for line in out.splitlines():
@@ -392,15 +397,20 @@ def _inspect_node_updates(ssh: VaultSSHClient, node: str, refresh_apt: bool) -> 
         if s == "===REBOOT===":
             section = "rb"
             continue
+        if s == "===BIOS_REBOOT===":
+            section = "bios_rb"
+            continue
         if section == "up" and s:
             m = pat.match(s)
             if m:
                 upgradable.append({"pkg": m.group(1), "new": m.group(2), "old": m.group(3)})
         elif section == "rb" and s == "YES":
             reboot_required = True
+        elif section == "bios_rb" and s == "YES":
+            bios_pending_reboot = True
 
     major_bumps: list[dict[str, str]] = []
-    triggers_reboot = reboot_required
+    triggers_reboot = reboot_required or bios_pending_reboot
     for u in upgradable:
         pkg = u["pkg"]
         if pkg in MAJOR_GUARD_PACKAGES:
@@ -415,6 +425,7 @@ def _inspect_node_updates(ssh: VaultSSHClient, node: str, refresh_apt: bool) -> 
         "upgradable_count": len(upgradable),
         "upgradable_sample": [f"{u['pkg']} {u['old']}->{u['new']}" for u in upgradable[:15]],
         "reboot_required_file": reboot_required,
+        "bios_pending_reboot": bios_pending_reboot,
         "will_reboot": triggers_reboot,
         "major_bumps": major_bumps,
     }
@@ -523,14 +534,19 @@ def _apply_firmware_updates(ssh: VaultSSHClient, node: str) -> dict[str, Any]:
 
 def _wait_ha_drained(ssh: VaultSSHClient, node: str, timeout_s: int = 300) -> None:
     deadline = time.time() + timeout_s
-    pat = re.compile(rf"^service\s+\S+\s+\({re.escape(node)},\s+started\)")
+    on_node_pat = re.compile(rf"^service\s+\S+\s+\({re.escape(node)},")
+    transitioning_pat = re.compile(r"^service\s+\S+\s+\([^,]+,\s*(?:migrate|relocate|starting|stopping|fence)\b")
     while time.time() < deadline:
         out = ssh.run(node, "ha-manager status", timeout=30).stdout
-        remaining = [line.strip() for line in out.splitlines() if pat.match(line.strip())]
+        remaining = [
+            line.strip()
+            for line in out.splitlines()
+            if on_node_pat.match(line.strip()) or transitioning_pat.match(line.strip())
+        ]
         if not remaining:
-            _log(f"{node}: all Proxmox HA services migrated off node")
+            _log(f"{node}: all Proxmox HA services migrated off node and started")
             return
-        _log(f"{node}: waiting for {len(remaining)} HA service(s) to migrate: {remaining}")
+        _log(f"{node}: waiting for {len(remaining)} HA service(s) to finish migrating: {remaining}")
         time.sleep(10)
     raise RuntimeError(f"{node}: HA services failed to migrate within {timeout_s}s")
 
@@ -687,7 +703,7 @@ def main(
                     raise RuntimeError(msg)
                 continue
 
-            has_apt_work = info["upgradable_count"] > 0 or info["reboot_required_file"]
+            has_apt_work = info["upgradable_count"] > 0 or info["reboot_required_file"] or info["bios_pending_reboot"]
             has_fw_work = include_firmware and (fw_info["update_count"] > 0 or fw_info["pending_reboot"])
 
             if not has_apt_work and not has_fw_work:
