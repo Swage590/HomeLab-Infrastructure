@@ -60,40 +60,99 @@
     - { key: 'DefaultTimeoutStopSec', value: '15s' }
     - { key: 'DefaultDeviceTimeoutSec', value: '10s' }
 
-- name: Create systemd mount unit for CephFS
+- name: Install direct kernel CephFS mount helper (supports aes256k independent of ceph-common version)
+  become: true
+  ansible.builtin.copy:
+    dest: "/usr/local/sbin/mount-cephfs-{{ cephfs_sharedrive_name }}"
+    owner: root
+    group: root
+    mode: '0755'
+    content: |
+      #!/usr/bin/env python3
+      """Mount CephFS directly via mount(2) syscall so aes256k keys work even when
+      distro mount.ceph (e.g. Ubuntu 26.04 ceph-common 20.2.0) lacks aes256k parsing."""
+      import configparser
+      import ctypes
+      import os
+      import subprocess
+      import sys
+      from pathlib import Path
+
+      SHARE = "{{ cephfs_sharedrive_name }}"
+      FS_NAME = "{{ cephfs_name }}"
+      TARGET = f"/mnt/{SHARE}"
+      SECRET_FILE = Path(f"/etc/ceph/ceph.client.{SHARE}.secret")
+      CEPH_CONF = Path("/etc/ceph/ceph.conf")
+
+      if subprocess.run(["mountpoint", "-q", TARGET]).returncode == 0:
+          sys.exit(0)
+
+      cfg = configparser.ConfigParser()
+      cfg.read(CEPH_CONF)
+      raw_mons = cfg.get("global", "mon_host")
+      mons = []
+      for item in raw_mons.replace(" ", ",").split(","):
+          item = item.strip()
+          if not item:
+              continue
+          if ":" not in item:
+              item = f"{item}:6789"
+          mons.append(item)
+      if not mons:
+          sys.exit("No mon_host entries found in /etc/ceph/ceph.conf")
+
+      secret = SECRET_FILE.read_text(encoding="utf-8").strip()
+      source = f"{','.join(mons)}:/{SHARE}".encode("utf-8")
+      target = TARGET.encode("utf-8")
+      opts = f"name={SHARE},secret={secret},mds_namespace={FS_NAME},abort_on_full".encode("utf-8")
+
+      libc = ctypes.CDLL("libc.so.6", use_errno=True)
+      rc = libc.mount(source, target, b"ceph", 0, opts)
+      if rc != 0:
+          err = ctypes.get_errno()
+          sys.stderr.write(f"mount(2) cephfs failed: {os.strerror(err)} (errno={err})\n")
+          sys.exit(1)
+
+- name: Remove legacy systemd .mount unit (replaced by aes256k-capable service)
+  become: true
+  ansible.builtin.file:
+    path: "/etc/systemd/system/mnt-{{ cephfs_sharedrive_name }}.mount"
+    state: absent
+  notify:
+    - Reload systemd and start mount
+
+- name: Create systemd service unit for CephFS mount
   become: true
   notify:
     - Reload systemd and start mount
   ansible.builtin.copy:
-    dest: /etc/systemd/system/mnt-{{ cephfs_sharedrive_name }}.mount
+    dest: "/etc/systemd/system/mnt-{{ cephfs_sharedrive_name }}-mount.service"
     owner: root
     group: root
     mode: '0644'
     content: |
       [Unit]
       Description=Mount CephFS {{ cephfs_sharedrive_name }} share
-      DefaultDependencies=no
-      Conflicts=umount.target
-      Before=umount.target remote-fs.target
-      After=network.target network-online.target systemd-networkd.service NetworkManager.service
+      After=network-online.target systemd-networkd.service NetworkManager.service
       Wants=network-online.target
+      Before=remote-fs.target mnt-{{ cephfs_sharedrive_name }}.mount
 
-      [Mount]
-      What={{ cephfs_sharedrive_name }}@.{{ cephfs_name }}=/{{ cephfs_sharedrive_name }}
-      Where=/mnt/{{ cephfs_sharedrive_name }}
-      Type=ceph
-      Options=secretfile=/etc/ceph/ceph.client.{{ cephfs_sharedrive_name }}.secret,_netdev,abort_on_full
-      TimeoutSec=15
-      TimeoutCleanSec=10
+      [Service]
+      Type=oneshot
+      RemainAfterExit=yes
+      ExecStart=/usr/local/sbin/mount-cephfs-{{ cephfs_sharedrive_name }}
+      ExecStop=/bin/umount /mnt/{{ cephfs_sharedrive_name }}
+      TimeoutStartSec=30
+      TimeoutStopSec=15
 
       [Install]
-      WantedBy=remote-fs.target multi-user.target
+      WantedBy=remote-fs.target
 
 - name: Flush handlers before ensuring CephFS mount is active
   ansible.builtin.meta: flush_handlers
 
-- name: Ensure CephFS mount unit is enabled and started
+- name: Ensure CephFS mount service is enabled and started
   ansible.builtin.systemd:
-    name: "mnt-{{ cephfs_sharedrive_name }}.mount"
+    name: "mnt-{{ cephfs_sharedrive_name }}-mount.service"
     state: started
     enabled: true
