@@ -13,8 +13,6 @@ groups:
     k3s_token: "op://Home Lab/K3s Node Token/password"
     k3s_tls_san: "op://Home Lab/k3s/url"
     discord_webhook_url: "op://Home Lab/SMTP_discord_webhook_url/password"
-    COUCHDB_USER: "op://Home Lab/CouchDB/username"
-    COUCHDB_USER_PASSWORD: "op://Home Lab/CouchDB/password"
     jumpbox_git_email: "op://Home Lab/Jumpbox-Git/email"
     jumpbox_git_name: "op://Home Lab/Jumpbox-Git/username"
     nordvpn_wg_private_key: "op://Home Lab/NordVPN_WG/wg_private_key"
