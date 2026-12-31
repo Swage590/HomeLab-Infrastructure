@@ -1,0 +1,10 @@
+-- Managed by Ansible (roles/omarchy-client). Do not edit manually.
+-- https://wiki.hypr.land/Configuring/Basics/Variables/#general
+
+hl.config({
+  general = {
+    gaps_in = {{ omarchy_client_gaps_in }},
+    gaps_out = {{ omarchy_client_gaps_out }},
+    border_size = {{ omarchy_client_border_size }},
+  },
+})

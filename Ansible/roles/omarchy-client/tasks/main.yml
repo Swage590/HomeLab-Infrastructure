@@ -1,0 +1,91 @@
+---
+# Uniform Omarchy desktop configuration for client workstations
+# (RTX-Greed and x1-carbon). Safe to run repeatedly; all tasks are idempotent
+# and headless-safe over SSH.
+
+- name: Assert target is Arch Linux (Omarchy)
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['os_family'] == 'Archlinux'
+    fail_msg: "roles/omarchy-client only supports Arch/Omarchy workstations."
+
+- name: Resolve target Omarchy user passwd entry
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ omarchy_client_user }}"
+  become: false
+
+- name: Set Omarchy user path facts
+  ansible.builtin.set_fact:
+    _omarchy_uid: "{{ ansible_facts.getent_passwd[omarchy_client_user][1] }}"
+    _omarchy_home: "{{ ansible_facts.getent_passwd[omarchy_client_user][4] }}"
+    _omarchy_env:
+      HOME: "{{ ansible_facts.getent_passwd[omarchy_client_user][4] }}"
+      XDG_CONFIG_HOME: "{{ ansible_facts.getent_passwd[omarchy_client_user][4] }}/.config"
+      XDG_STATE_HOME: "{{ ansible_facts.getent_passwd[omarchy_client_user][4] }}/.local/state"
+      XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.getent_passwd[omarchy_client_user][1] }}"
+      OMARCHY_PATH: "/usr/share/omarchy"
+      PATH: "/usr/share/omarchy/bin:/usr/local/bin:/usr/bin:/bin"
+
+- name: Install Omarchy client packages (pacman, Steam lib32, AUR)
+  ansible.builtin.include_tasks:
+    file: packages.yml
+    apply:
+      tags: [omarchy-client, omarchy-packages]
+  tags: [omarchy-client, omarchy-packages]
+
+- name: Configure Omarchy default apps and font
+  ansible.builtin.include_tasks:
+    file: defaults.yml
+    apply:
+      tags: [omarchy-client, omarchy-defaults]
+  tags: [omarchy-client, omarchy-defaults]
+
+- name: Configure Brave flags and 1Password browser extension
+  ansible.builtin.include_tasks:
+    file: browser.yml
+    apply:
+      tags: [omarchy-client, omarchy-browser]
+  tags: [omarchy-client, omarchy-browser]
+
+- name: Deploy custom Omarchy web apps and icons
+  ansible.builtin.include_tasks:
+    file: webapps.yml
+    apply:
+      tags: [omarchy-client, omarchy-webapps]
+  tags: [omarchy-client, omarchy-webapps]
+
+- name: Configure Hyprland (monitors, look'n'feel, input, bindings, toggles)
+  ansible.builtin.include_tasks:
+    file: hyprland.yml
+    apply:
+      tags: [omarchy-client, omarchy-hyprland]
+  tags: [omarchy-client, omarchy-hyprland]
+
+- name: Configure Omarchy theme, wallpaper, shell, and branding
+  ansible.builtin.include_tasks:
+    file: theme-and-shell.yml
+    apply:
+      tags: [omarchy-client, omarchy-theme]
+  tags: [omarchy-client, omarchy-theme]
+
+- name: Configure terminal (foot) and shell environment
+  ansible.builtin.include_tasks:
+    file: user-env.yml
+    apply:
+      tags: [omarchy-client, omarchy-env]
+  tags: [omarchy-client, omarchy-env]
+
+- name: Configure Reboot to Windows shortcut (auto-detected on UEFI dual-boot hosts)
+  ansible.builtin.include_tasks:
+    file: reboot-windows.yml
+    apply:
+      tags: [omarchy-client, omarchy-reboot-windows]
+  tags: [omarchy-client, omarchy-reboot-windows]
+
+- name: Prevent Howdy from firing on SSH/Ansible sudo calls (auto-detected)
+  ansible.builtin.include_tasks:
+    file: howdy-ssh-fix.yml
+    apply:
+      tags: [omarchy-client, omarchy-howdy]
+  tags: [omarchy-client, omarchy-howdy]

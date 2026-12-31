@@ -124,6 +124,15 @@
       become: "{{ not (is_termux | default(false) | bool) }}"
       tags: jumpbox
 
+# Uniform Omarchy desktop configuration for client workstations (RTX-Greed &
+# x1-carbon, excluding headless rtxserver). Runs after jumpbox, which already
+# manages antigravity-cli, 1password-cli, git, ssh, and kubeconfig.
+- hosts: omarchy_clients
+  roles:
+    - role: omarchy-client
+      become: true
+      tags: omarchy-client
+
 - hosts: rtxserver
   roles:
     - role: rtxserver

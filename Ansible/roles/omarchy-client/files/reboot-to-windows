@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Managed by Ansible (roles/omarchy-client). Do not edit manually.
+set -euo pipefail
+
+win_boot=$(
+  /usr/bin/efibootmgr | awk '/Windows Boot Manager/ {
+    sub(/^Boot/, "", $1)
+    sub(/\*$/, "", $1)
+    print $1
+    exit
+  }'
+)
+
+if [[ -z $win_boot ]]; then
+  echo "reboot-to-windows: Windows Boot Manager EFI entry not found" >&2
+  command -v omarchy-notification-send >/dev/null 2>&1 && \
+    omarchy-notification-send -u critical "Reboot to Windows failed" "Windows Boot Manager EFI entry not found."
+  exit 1
+fi
+
+sudo /usr/bin/efibootmgr -n "$win_boot" && systemctl reboot

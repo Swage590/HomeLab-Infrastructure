@@ -1,0 +1,11 @@
+-- Managed by Ansible (roles/omarchy-client). Do not edit manually.
+-- See current bindings: omarchy menu keybindings --print
+
+-- 1Password Quick Access
+o.bind("CTRL + SHIFT + SPACE", "1Password Quick Access", "1password --quick-access")
+
+-- Dictation keys (only active when a dictation backend is installed)
+if o.dictation_installed and o.dictation_installed() then
+  o.rebind("SUPER + CTRL + X", "Toggle dictation", "omarchy-dictation toggle")
+  o.bind_hold("F9", "Start dictation (push-to-talk)", "omarchy-dictation start", "Stop dictation (push-to-talk)", "omarchy-dictation stop")
+end

@@ -1,0 +1,150 @@
+---
+# Target user for Omarchy desktop configuration
+omarchy_client_user: "swage"
+
+# Official Arch + Omarchy repository packages (installed via pacman).
+# NOTE: antigravity-cli, 1password-cli, kubectl, k9s, terraform, ansible,
+# gcloud, and vault are already managed by roles/jumpbox.
+omarchy_client_pacman_packages:
+  - brave-bin
+  - signal-desktop
+  - 1password
+  - vlc
+  - vlc-plugins-all
+
+# AUR packages (installed via kewlfft.aur.aur / yay with short-lived sudoers).
+# Uses prebuilt `orca-slicer-bin` (Provides: orca-slicer) to avoid a 30+ min C++
+# source build on laptops; tasks/packages.yml checks `pacman -T` so hosts that
+# already have source-built `orca-slicer` installed are left untouched.
+omarchy_client_aur_packages:
+  - { name: antigravity-ide, provides: antigravity-ide }
+  - { name: orca-slicer-bin, provides: orca-slicer }
+
+# Steam is installed after `omarchy-install-gaming-gpu-lib32` so each host gets
+# its own GPU's 32-bit Vulkan driver (e.g. lib32-vulkan-intel on x1-carbon vs.
+# lib32-nvidia-utils on RTX-Greed) rather than pacman picking NVIDIA by default.
+omarchy_client_install_steam: true
+
+# Seed 1Password Chromium/Chrome external extension JSON (same as omarchy-install-service-1password).
+omarchy_client_1password_browser_extension: true
+omarchy_client_1password_extension_id: "aeblfdkhhhdcdjpifhhbdiojplfjncoa"
+
+# Omarchy default apps & typography
+omarchy_client_default_browser: "brave"
+omarchy_client_default_terminal: "foot"
+omarchy_client_default_editor: "nvim"
+omarchy_client_default_agent: "agy"
+omarchy_client_font: "JetBrainsMono Nerd Font"
+omarchy_client_font_base_size: 12
+
+# Extra standalone CLI flags appended to ~/.config/brave-flags.conf.
+# --enable-experimental-web-platform-features enables HDR canvas (e.g. Blur Busters TestUFO).
+omarchy_client_brave_extra_flags:
+  - "--enable-experimental-web-platform-features"
+
+# Enforce Brave hardware/graphics acceleration via /etc/brave/policies/managed/
+# (required for Wayland GPU HDR and float16 HDR canvas).
+omarchy_client_brave_hardware_acceleration: true
+
+# Theme & wallpaper (filename inside the theme's backgrounds/ dir, or an absolute path).
+omarchy_client_theme: "Jade Horse"
+omarchy_client_background: "02-ink-horse.webp"
+
+# Per-host ASCII screensaver banner generated via figurine (from roles/base/files/figurine).
+# Override omarchy_client_screensaver_text per host in host_vars if desired.
+omarchy_client_screensaver_text: "{{ inventory_hostname | upper }}"
+omarchy_client_screensaver_font: "3d.flf"
+
+# Permanent Hyprland toggles under ~/.local/state/omarchy/toggles/hypr/
+omarchy_client_hypr_toggles:
+  - dock-glassy
+  - window-opaque
+
+# Custom web apps (~/.local/share/applications/*.desktop)
+omarchy_client_webapps:
+  - name: "WhatsApp"
+    comment: "WhatsApp"
+    url: "https://web.whatsapp.com/"
+    wm_class: "chrome-web.whatsapp.com__-Default"
+    icon: "whatsapp"
+  - name: "Bookstack"
+    comment: "Bookstack"
+    url: "https://bookstack.swages.cloud/"
+    wm_class: "chrome-bookstack.swages.cloud__-Default"
+    icon: "bookstack"
+    icon_file: "icons/bookstack.png"
+  - name: "Home Assistant (HA)"
+    comment: "Home Assistant (HA)"
+    url: "https://ha.swages.net/"
+    wm_class: "chrome-ha.swages.net__-Default"
+    icon: "home-assistant-ha"
+    icon_file: "icons/home-assistant-ha.png"
+
+# Hyprland monitors (KVM-aware):
+# External desk monitors are matched by description (`desc:...`), so both
+# RTX-Greed and x1-carbon get identical HDR/VRR/layout rules on the KVM while
+# x1-carbon's built-in eDP-1 panel falls back to `auto` scaling.
+omarchy_client_gdk_scale: 1
+omarchy_client_default_monitor_scale: "auto"
+omarchy_client_monitors:
+  - output: "desc:LG Electronics LG ULTRAGEAR+ 0x01010101"
+    mode: "2560x1440@239.97"
+    position: "2560x0"
+    scale: 1
+    bitdepth: 10
+    cm: "hdr"
+    sdr_min_luminance: 0.005
+    sdr_max_luminance: 200
+    vrr: 2
+  - output: "desc:Microstep MSI MP275Q PC3M254300097"
+    mode: "2560x1440@99.95"
+    position: "0x0"
+    scale: 1
+
+omarchy_client_workspace_rules:
+  - workspace: "1"
+    monitor: "desc:LG Electronics LG ULTRAGEAR+ 0x01010101"
+    default: true
+
+# Hyprland look'n'feel overrides
+omarchy_client_gaps_in: 0
+omarchy_client_gaps_out: 1
+omarchy_client_border_size: 1
+
+# Hyprland input overrides
+omarchy_client_kb_options: ""
+omarchy_client_accel_profile: "flat"
+
+# Omarchy shell (bar / dock / idle)
+omarchy_client_bar_position: "top"
+omarchy_client_bar_transparent: true
+omarchy_client_clock_format: "dddd h:mm AP"
+omarchy_client_dock_position: "right"
+omarchy_client_dock_visibility: "hidden"
+omarchy_client_idle_screensaver: 150
+omarchy_client_idle_lock: 300
+omarchy_client_tray_pinned:
+  - "1Password_status_icon_1"
+omarchy_client_elsewhen_cities:
+  - { name: "New York", zone: "America/New_York" }
+  - { name: "London", zone: "Europe/London" }
+  - { name: "Dubai", zone: "Asia/Dubai" }
+  - { name: "Tokyo", zone: "Asia/Tokyo" }
+  - { name: "Los Angeles", zone: "America/Los_Angeles" }
+
+# Foot terminal overrides
+omarchy_client_foot_font_size: 9
+omarchy_client_foot_workers: 0
+
+# Shell environment
+omarchy_client_1password_ssh_agent: true
+
+# One-time "Reboot to Windows" desktop shortcut (~/.local/bin/reboot-to-windows).
+# "auto" installs it only on UEFI hosts where efibootmgr finds "Windows Boot Manager".
+# Set to true/false to force on/off per host.
+omarchy_client_reboot_windows: "auto"
+
+# Skip Howdy + NexiGo IR emitter on SSH/Ansible sudo calls while keeping local
+# terminal & lock-screen face unlock intact. "auto" applies only on hosts where
+# /etc/howdy/config.ini exists (leaves x1-carbon fingerprint setup untouched).
+omarchy_client_howdy_ssh_fix: "auto"

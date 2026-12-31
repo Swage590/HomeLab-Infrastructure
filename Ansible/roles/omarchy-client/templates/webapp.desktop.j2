@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Name={{ item.name }}
+Comment={{ item.comment | default(item.name) }}
+Exec=omarchy-launch-webapp "{{ item.url }}"
+StartupWMClass={{ item.wm_class }}
+Terminal=false
+Type=Application
+Icon={{ item.icon }}
+StartupNotify=true

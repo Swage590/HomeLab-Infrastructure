@@ -1,0 +1,82 @@
+---
+- name: Install official Arch and Omarchy repo packages
+  community.general.pacman:
+    name: "{{ omarchy_client_pacman_packages }}"
+    state: present
+  become: true
+
+- name: Ensure Steam and host-appropriate 32-bit Vulkan/GPU drivers are installed
+  when: omarchy_client_install_steam | bool
+  block:
+    - name: Check if Steam is already installed
+      ansible.builtin.command: pacman -Q steam
+      register: _omarchy_steam_check
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Install host-appropriate lib32 GPU/Vulkan drivers before Steam
+      ansible.builtin.command: /usr/share/omarchy/bin/omarchy-install-gaming-gpu-lib32
+      become: true
+      environment:
+        OMARCHY_PATH: "/usr/share/omarchy"
+        PATH: "/usr/share/omarchy/bin:/usr/local/bin:/usr/bin:/bin"
+      when: _omarchy_steam_check.rc != 0
+
+    - name: Install Steam package
+      community.general.pacman:
+        name: steam
+        state: present
+      become: true
+
+- name: Check which AUR packages are missing (honoring pacman Provides)
+  ansible.builtin.command:
+    argv:
+      - pacman
+      - -T
+      - "{{ item.provides | default(item.name) }}"
+  loop: "{{ omarchy_client_aur_packages }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: _omarchy_aur_checks
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Build list of missing AUR packages
+  ansible.builtin.set_fact:
+    _omarchy_missing_aur_packages: >-
+      {{ _omarchy_aur_checks.results | selectattr('rc', 'ne', 0) | map(attribute='item.name') | list }}
+
+- name: Install missing AUR packages via yay
+  when: _omarchy_missing_aur_packages | length > 0
+  block:
+    - name: Compute short-lived UTC expiry for temporary pacman sudoers drop-in
+      ansible.builtin.command: date -u -d '+30 minutes' +%Y%m%d%H%M%SZ
+      register: _omarchy_aur_sudo_deadline
+      changed_when: false
+      check_mode: false
+
+    - name: Temporarily allow pacman without password for AUR build
+      ansible.builtin.copy:
+        content: "{{ omarchy_client_user }} ALL=(root) NOTAFTER={{ _omarchy_aur_sudo_deadline.stdout }} NOPASSWD: /usr/bin/pacman\n"
+        dest: /etc/sudoers.d/50-ansible-omarchy-aur-pacman
+        owner: root
+        group: root
+        mode: "0440"
+        validate: /usr/sbin/visudo -cf %s
+      become: true
+
+    - name: Install missing AUR packages via yay
+      kewlfft.aur.aur:
+        use: yay
+        name: "{{ _omarchy_missing_aur_packages }}"
+        state: present
+      become: true
+      become_user: "{{ omarchy_client_user }}"
+  always:
+    - name: Remove temporary pacman sudoers drop-in
+      ansible.builtin.file:
+        path: /etc/sudoers.d/50-ansible-omarchy-aur-pacman
+        state: absent
+      become: true

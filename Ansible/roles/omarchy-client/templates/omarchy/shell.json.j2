@@ -1,0 +1,98 @@
+{
+  "bar": {
+    "layout": {
+      "center": [
+        {
+          "format": {{ omarchy_client_clock_format | to_json }},
+          "formatAlt": "d MMMM 'W'ww yyyy",
+          "id": "omarchy.clock",
+          "verticalFormat": "HH\n—\nmm"
+        }
+      ],
+      "centerBegin": [
+        {
+          "id": "omarchy.indicators"
+        }
+      ],
+      "centerEnd": [
+        {
+          "cities": [
+{% for city in omarchy_client_elsewhen_cities %}
+            {
+              "name": {{ city.name | to_json }},
+              "zone": {{ city.zone | to_json }}
+            }{{ "," if not loop.last else "" }}
+{% endfor %}
+          ],
+          "id": "omarchy.elsewhen"
+        },
+        {
+          "id": "omarchy.weather"
+        },
+        {
+          "id": "omarchy.system-update"
+        }
+      ],
+      "left": [
+        {
+          "id": "omarchy.menu"
+        },
+        {
+          "id": "omarchy.workspaces"
+        }
+      ],
+      "right": [
+        {
+          "hidden": [],
+          "id": "omarchy.tray",
+          "pinned": [
+{% for app in omarchy_client_tray_pinned %}
+            {{ app | to_json }}{{ "," if not loop.last else "" }}
+{% endfor %}
+          ]
+        },
+        {
+          "id": "omarchy.keyboard-layout"
+        },
+        {
+          "id": "omarchy.agents"
+        },
+        {
+          "id": "omarchy.bluetooth"
+        },
+        {
+          "id": "omarchy.network"
+        },
+        {
+          "id": "omarchy.mv7plus"
+        },
+        {
+          "id": "omarchy.audio"
+        },
+        {
+          "id": "omarchy.monitor"
+        },
+        {
+          "id": "omarchy.power"
+        }
+      ],
+      "tray": []
+    },
+    "position": {{ omarchy_client_bar_position | to_json }},
+    "transparent": {{ omarchy_client_bar_transparent | to_json }}
+  },
+  "dock": {
+    "position": {{ omarchy_client_dock_position | to_json }},
+    "visibility": {{ omarchy_client_dock_visibility | to_json }}
+  },
+  "idle": {
+    "lock": {{ omarchy_client_idle_lock }},
+    "screensaver": {{ omarchy_client_idle_screensaver }}
+  },
+  "plugins": {% if _omarchy_voxtype_plugin.stat.exists | default(false) %}[
+    {
+      "id": "io.voxtype.settings"
+    }
+  ]{% else %}[]{% endif %},
+  "version": 1
+}

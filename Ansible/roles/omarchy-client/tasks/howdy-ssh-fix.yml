@@ -1,0 +1,68 @@
+---
+# Prevent Howdy (and the NexiGo IR emitter) from firing on SSH/Ansible sudo
+# calls while keeping local terminal & lock-screen facial unlock intact.
+# Auto-detects Howdy via /etc/howdy/config.ini so non-Howdy hosts (e.g.
+# x1-carbon with its built-in fingerprint reader) are completely untouched.
+
+- name: Check whether Howdy is installed on this host
+  ansible.builtin.stat:
+    path: /etc/howdy/config.ini
+  register: _omarchy_howdy_config
+  become: true
+  check_mode: false
+
+- name: Configure Howdy SSH/Ansible skip guard on hosts with Howdy
+  when:
+    - (omarchy_client_howdy_ssh_fix is sameas true) or (omarchy_client_howdy_ssh_fix == "auto" and _omarchy_howdy_config.stat.exists)
+    - _omarchy_howdy_config.stat.exists
+  block:
+    - name: Install PAM helper script to skip Howdy on SSH/non-TTY sudo
+      ansible.builtin.copy:
+        src: howdy-skip-ssh
+        dest: /usr/local/bin/howdy-skip-ssh
+        owner: root
+        group: root
+        mode: "0755"
+      become: true
+
+    - name: Preserve SSH_* env vars across sudo for Howdy abort_if_ssh
+      ansible.builtin.copy:
+        content: "Defaults env_keep += \"SSH_CONNECTION SSH_CLIENT SSH_TTY\"\n"
+        dest: /etc/sudoers.d/40-howdy-ssh-env
+        owner: root
+        group: root
+        mode: "0440"
+        validate: /usr/sbin/visudo -cf %s
+      become: true
+
+    - name: Ensure abort_if_ssh = true in /etc/howdy/config.ini
+      ansible.builtin.lineinfile:
+        path: /etc/howdy/config.ini
+        regexp: '^\s*abort_if_ssh\s*='
+        line: "abort_if_ssh = true"
+        state: present
+      become: true
+
+    - name: Check whether /etc/pam.d/sudo invokes pam_howdy.so and nexigo-ir-enable
+      ansible.builtin.slurp:
+        src: /etc/pam.d/sudo
+      register: _omarchy_pam_sudo_raw
+      become: true
+      check_mode: false
+
+    - name: Compute PAM skip count and insertion target for /etc/pam.d/sudo
+      ansible.builtin.set_fact:
+        _omarchy_pam_sudo_text: "{{ _omarchy_pam_sudo_raw.content | b64decode }}"
+        _omarchy_pam_has_howdy: "{{ 'pam_howdy.so' in (_omarchy_pam_sudo_raw.content | b64decode) }}"
+        _omarchy_pam_has_nexigo: "{{ 'nexigo-ir-enable' in (_omarchy_pam_sudo_raw.content | b64decode) }}"
+
+    - name: Skip Howdy (and NexiGo IR emitter) in /etc/pam.d/sudo for SSH/non-TTY calls
+      ansible.builtin.lineinfile:
+        path: /etc/pam.d/sudo
+        regexp: '^\s*auth\s+.*howdy-skip-ssh'
+        line: "auth\t\t[success={{ 2 if _omarchy_pam_has_nexigo else 1 }} default=ignore]\tpam_exec.so quiet /usr/local/bin/howdy-skip-ssh"
+        insertbefore: "{{ 'nexigo-ir-enable' if _omarchy_pam_has_nexigo else 'pam_howdy\\.so' }}"
+        backup: true
+        state: present
+      become: true
+      when: _omarchy_pam_has_howdy | bool

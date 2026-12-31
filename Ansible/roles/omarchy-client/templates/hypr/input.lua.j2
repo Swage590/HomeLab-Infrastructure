@@ -1,0 +1,9 @@
+-- Managed by Ansible (roles/omarchy-client). Do not edit manually.
+-- https://wiki.hypr.land/Configuring/Basics/Variables/#input
+
+hl.config({
+  input = {
+    kb_options = "{{ omarchy_client_kb_options }}",
+    accel_profile = "{{ omarchy_client_accel_profile }}",
+  },
+})

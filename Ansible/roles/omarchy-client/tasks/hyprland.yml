@@ -1,0 +1,51 @@
+---
+- name: Ensure Hyprland config and toggle state directories exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ omarchy_client_user }}"
+    group: "{{ omarchy_client_user }}"
+    mode: "0755"
+  loop:
+    - "{{ _omarchy_home }}/.config/hypr"
+    - "{{ _omarchy_home }}/.local/state/omarchy/toggles/hypr"
+  become: true
+
+- name: Deploy Hyprland Lua configuration files
+  ansible.builtin.template:
+    src: "hypr/{{ item }}.j2"
+    dest: "{{ _omarchy_home }}/.config/hypr/{{ item }}"
+    owner: "{{ omarchy_client_user }}"
+    group: "{{ omarchy_client_user }}"
+    mode: "0644"
+    backup: true
+  loop:
+    - hyprland.lua
+    - monitors.lua
+    - looknfeel.lua
+    - input.lua
+    - bindings.lua
+  become: true
+  notify: Reload Hyprland
+
+- name: Ensure Omarchy base toggle sentinel (flags.lua) exists
+  ansible.builtin.copy:
+    src: /usr/share/omarchy/default/hypr/toggles/flags.lua
+    dest: "{{ _omarchy_home }}/.local/state/omarchy/toggles/hypr/flags.lua"
+    remote_src: true
+    owner: "{{ omarchy_client_user }}"
+    group: "{{ omarchy_client_user }}"
+    mode: "0644"
+  become: true
+
+- name: Enable permanent Hyprland toggles
+  ansible.builtin.copy:
+    src: "/usr/share/omarchy/default/hypr/toggles/{{ item }}.lua"
+    dest: "{{ _omarchy_home }}/.local/state/omarchy/toggles/hypr/{{ item }}.lua"
+    remote_src: true
+    owner: "{{ omarchy_client_user }}"
+    group: "{{ omarchy_client_user }}"
+    mode: "0644"
+  loop: "{{ omarchy_client_hypr_toggles }}"
+  become: true
+  notify: Reload Hyprland

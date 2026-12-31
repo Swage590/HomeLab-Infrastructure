@@ -1,0 +1,24 @@
+---
+- name: Reload Hyprland
+  ansible.builtin.command: /usr/share/omarchy/bin/omarchy-restart-hyprctl
+  become: true
+  become_user: "{{ omarchy_client_user }}"
+  environment:
+    HOME: "{{ _omarchy_home }}"
+    XDG_RUNTIME_DIR: "/run/user/{{ _omarchy_uid }}"
+    OMARCHY_PATH: "/usr/share/omarchy"
+    PATH: "/usr/share/omarchy/bin:/usr/local/bin:/usr/bin"
+  changed_when: false
+  failed_when: false
+
+- name: Update icon cache
+  ansible.builtin.command:
+    argv:
+      - gtk-update-icon-cache
+      - -f
+      - -t
+      - "{{ _omarchy_home }}/.local/share/icons/hicolor"
+  become: true
+  become_user: "{{ omarchy_client_user }}"
+  changed_when: false
+  failed_when: false

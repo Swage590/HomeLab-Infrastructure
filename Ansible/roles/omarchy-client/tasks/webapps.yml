@@ -1,0 +1,37 @@
+---
+- name: Ensure user desktop applications and icon directories exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ omarchy_client_user }}"
+    group: "{{ omarchy_client_user }}"
+    mode: "0755"
+  loop:
+    - "{{ _omarchy_home }}/.local/share/applications"
+    - "{{ _omarchy_home }}/.local/share/icons/hicolor/256x256/apps"
+  become: true
+
+- name: Install custom web app icons
+  ansible.builtin.copy:
+    src: "{{ item.icon_file }}"
+    dest: "{{ _omarchy_home }}/.local/share/icons/hicolor/256x256/apps/{{ item.icon }}.png"
+    owner: "{{ omarchy_client_user }}"
+    group: "{{ omarchy_client_user }}"
+    mode: "0644"
+  loop: "{{ omarchy_client_webapps | selectattr('icon_file', 'defined') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+  become: true
+  notify: Update icon cache
+
+- name: Deploy custom Omarchy web app .desktop entries
+  ansible.builtin.template:
+    src: webapp.desktop.j2
+    dest: "{{ _omarchy_home }}/.local/share/applications/{{ item.name }}.desktop"
+    owner: "{{ omarchy_client_user }}"
+    group: "{{ omarchy_client_user }}"
+    mode: "0644"
+  loop: "{{ omarchy_client_webapps }}"
+  loop_control:
+    label: "{{ item.name }}"
+  become: true

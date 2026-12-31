@@ -1,0 +1,81 @@
+---
+- name: Seed 1Password external browser extension JSON (Chromium & Chrome)
+  when: omarchy_client_1password_browser_extension | bool
+  block:
+    - name: Ensure Chromium/Chrome external extensions directories exist
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - /usr/share/chromium/extensions
+        - /usr/share/google-chrome/extensions
+      become: true
+
+    - name: Write 1Password external extension manifest
+      ansible.builtin.copy:
+        content: |
+          { "external_update_url": "https://clients2.google.com/service/update2/crx" }
+        dest: "{{ item }}/{{ omarchy_client_1password_extension_id }}.json"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - /usr/share/chromium/extensions
+        - /usr/share/google-chrome/extensions
+      become: true
+
+- name: Check whether ~/.config/brave-flags.conf exists
+  ansible.builtin.stat:
+    path: "{{ _omarchy_home }}/.config/brave-flags.conf"
+  register: _omarchy_brave_flags_stat
+  check_mode: false
+
+- name: Seed ~/.config/brave-flags.conf from Omarchy Chromium template if missing
+  ansible.builtin.copy:
+    src: /usr/share/omarchy/config/chromium-flags.conf
+    dest: "{{ _omarchy_home }}/.config/brave-flags.conf"
+    remote_src: true
+    owner: "{{ omarchy_client_user }}"
+    group: "{{ omarchy_client_user }}"
+    mode: "0644"
+  become: true
+  when: not _omarchy_brave_flags_stat.stat.exists
+
+- name: Ensure extra standalone flags (e.g. HDR canvas) are present in brave-flags.conf
+  ansible.builtin.lineinfile:
+    path: "{{ _omarchy_home }}/.config/brave-flags.conf"
+    line: "{{ item }}"
+    create: true
+    owner: "{{ omarchy_client_user }}"
+    group: "{{ omarchy_client_user }}"
+    mode: "0644"
+    state: present
+  loop: "{{ omarchy_client_brave_extra_flags }}"
+  become: true
+
+- name: Enforce Brave hardware acceleration via managed policy
+  when: omarchy_client_brave_hardware_acceleration | bool
+  block:
+    - name: Ensure /etc/brave/policies/managed directory exists
+      ansible.builtin.file:
+        path: /etc/brave/policies/managed
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      become: true
+
+    - name: Write Brave hardware acceleration managed policy drop-in
+      ansible.builtin.copy:
+        content: |
+          {
+            "HardwareAccelerationModeEnabled": true
+          }
+        dest: /etc/brave/policies/managed/omarchy-client-hw-accel.json
+        owner: root
+        group: root
+        mode: "0644"
+      become: true

@@ -1,0 +1,98 @@
+---
+- name: Check current Omarchy default browser
+  ansible.builtin.command: /usr/share/omarchy/bin/omarchy-default-browser
+  register: _omarchy_cur_browser
+  become: true
+  become_user: "{{ omarchy_client_user }}"
+  environment: "{{ _omarchy_env }}"
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Set Omarchy default browser
+  ansible.builtin.command:
+    argv:
+      - /usr/share/omarchy/bin/omarchy-default-browser
+      - "{{ omarchy_client_default_browser }}"
+  become: true
+  become_user: "{{ omarchy_client_user }}"
+  environment: "{{ _omarchy_env }}"
+  when: (_omarchy_cur_browser.stdout | trim) != omarchy_client_default_browser
+
+- name: Check current Omarchy default terminal
+  ansible.builtin.command: /usr/share/omarchy/bin/omarchy-default-terminal
+  register: _omarchy_cur_terminal
+  become: true
+  become_user: "{{ omarchy_client_user }}"
+  environment: "{{ _omarchy_env }}"
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Set Omarchy default terminal
+  ansible.builtin.command:
+    argv:
+      - /usr/share/omarchy/bin/omarchy-default-terminal
+      - "{{ omarchy_client_default_terminal }}"
+  become: true
+  become_user: "{{ omarchy_client_user }}"
+  environment: "{{ _omarchy_env }}"
+  when: (_omarchy_cur_terminal.stdout | trim) != omarchy_client_default_terminal
+
+- name: Check current Omarchy default editor
+  ansible.builtin.command: /usr/share/omarchy/bin/omarchy-default-editor
+  register: _omarchy_cur_editor
+  become: true
+  become_user: "{{ omarchy_client_user }}"
+  environment: "{{ _omarchy_env }}"
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Set Omarchy default editor
+  ansible.builtin.command:
+    argv:
+      - /usr/share/omarchy/bin/omarchy-default-editor
+      - "{{ omarchy_client_default_editor }}"
+  become: true
+  become_user: "{{ omarchy_client_user }}"
+  environment: "{{ _omarchy_env }}"
+  when: (_omarchy_cur_editor.stdout | trim) != omarchy_client_default_editor
+
+- name: Ensure Omarchy defaults directory exists
+  ansible.builtin.file:
+    path: "{{ _omarchy_home }}/.config/omarchy/defaults"
+    state: directory
+    owner: "{{ omarchy_client_user }}"
+    group: "{{ omarchy_client_user }}"
+    mode: "0755"
+  become: true
+
+- name: Set default Omarchy coding agent
+  ansible.builtin.copy:
+    content: "{{ omarchy_client_default_agent }}\n"
+    dest: "{{ _omarchy_home }}/.config/omarchy/defaults/agent"
+    owner: "{{ omarchy_client_user }}"
+    group: "{{ omarchy_client_user }}"
+    mode: "0644"
+  become: true
+
+- name: Check current Omarchy monospace font
+  ansible.builtin.command: /usr/share/omarchy/bin/omarchy-font-current
+  register: _omarchy_cur_font
+  become: true
+  become_user: "{{ omarchy_client_user }}"
+  environment: "{{ _omarchy_env }}"
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Set Omarchy monospace font
+  ansible.builtin.command:
+    argv:
+      - /usr/share/omarchy/bin/omarchy-font-set
+      - "{{ omarchy_client_font }}"
+  become: true
+  become_user: "{{ omarchy_client_user }}"
+  environment: "{{ _omarchy_env }}"
+  when: (_omarchy_cur_font.stdout | trim) != omarchy_client_font

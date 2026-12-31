@@ -1,0 +1,32 @@
+---
+- name: Ensure foot config directory exists
+  ansible.builtin.file:
+    path: "{{ _omarchy_home }}/.config/foot"
+    state: directory
+    owner: "{{ omarchy_client_user }}"
+    group: "{{ omarchy_client_user }}"
+    mode: "0755"
+  become: true
+
+- name: Deploy foot terminal configuration
+  ansible.builtin.template:
+    src: foot.ini.j2
+    dest: "{{ _omarchy_home }}/.config/foot/foot.ini"
+    owner: "{{ omarchy_client_user }}"
+    group: "{{ omarchy_client_user }}"
+    mode: "0644"
+  become: true
+
+- name: Configure 1Password SSH agent socket in ~/.bashrc
+  ansible.builtin.lineinfile:
+    path: "{{ _omarchy_home }}/.bashrc"
+    regexp: '^export SSH_AUTH_SOCK='
+    line: 'export SSH_AUTH_SOCK="$HOME/.1password/agent.sock"'
+    insertafter: 'env-bootstrap'
+    create: true
+    owner: "{{ omarchy_client_user }}"
+    group: "{{ omarchy_client_user }}"
+    mode: "0644"
+    state: present
+  become: true
+  when: omarchy_client_1password_ssh_agent | bool

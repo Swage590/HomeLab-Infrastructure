@@ -1,0 +1,125 @@
+---
+- name: Ensure Omarchy config and branding directories exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ omarchy_client_user }}"
+    group: "{{ omarchy_client_user }}"
+    mode: "0755"
+  loop:
+    - "{{ _omarchy_home }}/.config/omarchy"
+    - "{{ _omarchy_home }}/.config/omarchy/branding"
+  become: true
+
+- name: Check whether Voxtype Omarchy shell plugin is installed on this host
+  ansible.builtin.stat:
+    path: /usr/share/voxtype/omarchy-plugin/io.voxtype.settings
+  register: _omarchy_voxtype_plugin
+  check_mode: false
+
+- name: Deploy Omarchy shell layout (bar, dock, idle)
+  ansible.builtin.template:
+    src: omarchy/shell.json.j2
+    dest: "{{ _omarchy_home }}/.config/omarchy/shell.json"
+    owner: "{{ omarchy_client_user }}"
+    group: "{{ omarchy_client_user }}"
+    mode: "0600"
+  become: true
+
+- name: Deploy Omarchy shell font sizing (shell.toml)
+  ansible.builtin.template:
+    src: omarchy/shell.toml.j2
+    dest: "{{ _omarchy_home }}/.config/omarchy/shell.toml"
+    owner: "{{ omarchy_client_user }}"
+    group: "{{ omarchy_client_user }}"
+    mode: "0600"
+  become: true
+
+- name: Deploy custom Omarchy About ASCII branding (about.txt)
+  ansible.builtin.copy:
+    src: branding/about.txt
+    dest: "{{ _omarchy_home }}/.config/omarchy/branding/about.txt"
+    owner: "{{ omarchy_client_user }}"
+    group: "{{ omarchy_client_user }}"
+    mode: "0644"
+  become: true
+
+- name: Generate per-host ASCII screensaver banner via figurine
+  ansible.builtin.command:
+    argv:
+      - "{{ playbook_dir }}/roles/base/files/figurine"
+      - -f
+      - "{{ omarchy_client_screensaver_font }}"
+      - "{{ omarchy_client_screensaver_text }}"
+  delegate_to: localhost
+  become: false
+  register: _omarchy_screensaver_raw
+  changed_when: false
+  check_mode: false
+
+- name: Deploy generated per-host screensaver banner (ANSI stripped for Omarchy theme tinting)
+  ansible.builtin.copy:
+    content: "{{ (_omarchy_screensaver_raw.stdout | regex_replace('\\x1b\\[[0-9;]*m', '')) }}\n"
+    dest: "{{ _omarchy_home }}/.config/omarchy/branding/screensaver.txt"
+    owner: "{{ omarchy_client_user }}"
+    group: "{{ omarchy_client_user }}"
+    mode: "0644"
+  become: true
+
+- name: Check current Omarchy theme
+  ansible.builtin.command: /usr/share/omarchy/bin/omarchy-theme-current
+  register: _omarchy_cur_theme
+  become: true
+  become_user: "{{ omarchy_client_user }}"
+  environment: "{{ _omarchy_env }}"
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Apply Omarchy theme
+  ansible.builtin.command:
+    argv:
+      - /usr/share/omarchy/bin/omarchy-theme-set
+      - "{{ omarchy_client_theme }}"
+  become: true
+  become_user: "{{ omarchy_client_user }}"
+  environment: "{{ _omarchy_env | combine({'OMARCHY_THEME_WAIT': '1'}) }}"
+  when: (_omarchy_cur_theme.stdout | trim | lower) != (omarchy_client_theme | lower)
+
+- name: Compute target wallpaper path
+  ansible.builtin.set_fact:
+    _omarchy_bg_target: >-
+      {{ omarchy_client_background
+         if omarchy_client_background.startswith('/')
+         else (_omarchy_home ~ '/.local/state/omarchy/current/theme/backgrounds/' ~ omarchy_client_background) }}
+
+- name: Check current Omarchy wallpaper symlink
+  ansible.builtin.command:
+    argv:
+      - readlink
+      - -f
+      - "{{ _omarchy_home }}/.local/state/omarchy/current/background"
+  register: _omarchy_cur_bg
+  become: true
+  become_user: "{{ omarchy_client_user }}"
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Check that target wallpaper file exists
+  ansible.builtin.stat:
+    path: "{{ _omarchy_bg_target }}"
+  register: _omarchy_bg_stat
+  check_mode: false
+
+- name: Apply Omarchy wallpaper
+  ansible.builtin.command:
+    argv:
+      - /usr/share/omarchy/bin/omarchy-theme-bg-set
+      - "{{ _omarchy_bg_target }}"
+  become: true
+  become_user: "{{ omarchy_client_user }}"
+  environment: "{{ _omarchy_env }}"
+  when:
+    - _omarchy_bg_stat.stat.exists
+    - (_omarchy_cur_bg.stdout | trim) != _omarchy_bg_target

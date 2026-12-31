@@ -1,0 +1,65 @@
+---
+- name: Detect Windows Boot Manager EFI entry via efibootmgr
+  ansible.builtin.command: /usr/bin/efibootmgr
+  register: _omarchy_efibootmgr
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: omarchy_client_reboot_windows == "auto"
+
+- name: Determine whether to configure Reboot to Windows on this host
+  ansible.builtin.set_fact:
+    _omarchy_enable_reboot_windows: >-
+      {{ (omarchy_client_reboot_windows is sameas true)
+         or (omarchy_client_reboot_windows == "auto"
+             and (_omarchy_efibootmgr.rc | default(1)) == 0
+             and ('Windows Boot Manager' in (_omarchy_efibootmgr.stdout | default('')))) }}
+
+- name: Install Reboot to Windows script, desktop entry, and scoped sudoers rule
+  when: _omarchy_enable_reboot_windows | bool
+  block:
+    - name: Ensure efibootmgr is installed
+      community.general.pacman:
+        name: efibootmgr
+        state: present
+      become: true
+
+    - name: Ensure ~/.local/bin and ~/.local/share/applications exist
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: "{{ omarchy_client_user }}"
+        group: "{{ omarchy_client_user }}"
+        mode: "0755"
+      loop:
+        - "{{ _omarchy_home }}/.local/bin"
+        - "{{ _omarchy_home }}/.local/share/applications"
+      become: true
+
+    - name: Deploy dynamic reboot-to-windows script
+      ansible.builtin.copy:
+        src: reboot-to-windows
+        dest: "{{ _omarchy_home }}/.local/bin/reboot-to-windows"
+        owner: "{{ omarchy_client_user }}"
+        group: "{{ omarchy_client_user }}"
+        mode: "0755"
+      become: true
+
+    - name: Deploy Reboot to Windows desktop launcher
+      ansible.builtin.template:
+        src: reboot-windows.desktop.j2
+        dest: "{{ _omarchy_home }}/.local/share/applications/reboot-windows.desktop"
+        owner: "{{ omarchy_client_user }}"
+        group: "{{ omarchy_client_user }}"
+        mode: "0644"
+      become: true
+
+    - name: Allow passwordless efibootmgr BootNext only for Reboot to Windows
+      ansible.builtin.copy:
+        content: "{{ omarchy_client_user }} ALL=(root) NOPASSWD: /usr/bin/efibootmgr -n [0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]\n"
+        dest: /etc/sudoers.d/50-omarchy-reboot-windows
+        owner: root
+        group: root
+        mode: "0440"
+        validate: /usr/sbin/visudo -cf %s
+      become: true

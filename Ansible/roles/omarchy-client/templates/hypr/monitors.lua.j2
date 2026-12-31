@@ -1,0 +1,61 @@
+-- Managed by Ansible (roles/omarchy-client). Do not edit manually.
+--
+-- Scale, resolution and arrangement can also be set from the monitor panel
+-- (~/.local/state/omarchy/monitors/settings), which wins over this file unless
+-- `omarchy_monitor_panel_settings = false` is set.
+-- List connected monitors and supported modes with: hyprctl monitors all
+
+hl.env("GDK_SCALE", "{{ omarchy_client_gdk_scale }}")
+
+-- Fallback for monitors without an explicit rule (e.g. x1-carbon built-in eDP-1).
+hl.monitor({
+  output = "",
+  mode = "preferred",
+  position = "auto",
+  scale = {% if omarchy_client_default_monitor_scale is string %}"{{ omarchy_client_default_monitor_scale }}"{% else %}{{ omarchy_client_default_monitor_scale }}{% endif %},
+})
+
+-- Specific monitors matched by description (stable across GPU probe order and KVM switching).
+{% for mon in omarchy_client_monitors %}
+hl.monitor({
+  output = "{{ mon.output }}",
+  mode = "{{ mon.mode }}",
+  position = "{{ mon.position }}",
+  scale = {% if mon.scale is string %}"{{ mon.scale }}"{% else %}{{ mon.scale }}{% endif %},
+{% if mon.bitdepth is defined %}
+  bitdepth = {{ mon.bitdepth }},
+{% endif %}
+{% if mon.cm is defined %}
+  cm = "{{ mon.cm }}",
+{% endif %}
+{% if mon.sdr_min_luminance is defined %}
+  sdr_min_luminance = {{ mon.sdr_min_luminance }},
+{% endif %}
+{% if mon.sdr_max_luminance is defined %}
+  sdr_max_luminance = {{ mon.sdr_max_luminance }},
+{% endif %}
+{% if mon.sdrbrightness is defined %}
+  sdrbrightness = {{ mon.sdrbrightness }},
+{% endif %}
+{% if mon.sdrsaturation is defined %}
+  sdrsaturation = {{ mon.sdrsaturation }},
+{% endif %}
+{% if mon.vrr is defined %}
+  vrr = {{ mon.vrr }},
+{% endif %}
+{% if mon.transform is defined %}
+  transform = {{ mon.transform }},
+{% endif %}
+{% if mon.disabled is defined %}
+  disabled = {{ mon.disabled | lower }},
+{% endif %}
+})
+{% endfor %}
+
+{% for rule in omarchy_client_workspace_rules %}
+hl.workspace_rule({
+  workspace = "{{ rule.workspace }}",
+  monitor = "{{ rule.monitor }}",
+  default = {{ rule.default | default(false) | lower }},
+})
+{% endfor %}
