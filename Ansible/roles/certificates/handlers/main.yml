@@ -18,7 +18,7 @@
 
 # Termux has no systemd/service manager: validate config first (never kill
 # sshd on a bad config), then restart via runit if sshd is supervised, else
-# fall back to the standalone listener (runsv sshd is `want up` on phone, so
+# fall back to the standalone listener (runsv sshd is `want up` on wrath, so
 # handing :8022 back to runsv is safe and does not drop active sessions).
 - name: reload termux sshd
   ansible.builtin.shell:

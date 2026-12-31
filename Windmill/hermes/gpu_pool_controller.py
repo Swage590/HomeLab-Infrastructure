@@ -4,7 +4,7 @@
 
 Schedule: every 30s (e.g. `*/30 * * * * *`).
 
-Probes BOTH local llama.cpp GPU inference workers (`rtxserver` + `RTX-Greed`)
+Probes BOTH local llama.cpp GPU inference workers (`lust` + `greed`)
 with a 2-tick debounce and updates Hermes's live Kanban config via
 `PUT http://hermes.swage:9120/api/config` (zero gateway restart):
 
@@ -32,12 +32,12 @@ except ImportError:
     wmill = None  # Local dry-run fallback
 
 DEFAULT_GPU_WORKERS = {
-    "rtxserver": "http://rtxserver.swage:11435/health",
-    "rtx-greed": "http://rtx-greed.swage:11435/health",
+    "lust": "http://lust.swage:11435/health",
+    "greed": "http://greed.swage:11435/health",
 }
 DEFAULT_GPU_IPS = {
-    "rtxserver": "10.59.20.30",
-    "rtx-greed": "10.59.20.31",
+    "lust": "10.59.20.30",
+    "greed": "10.59.20.31",
 }
 LLM_POOL_NAMESPACE = "default"
 LLM_POOL_ENDPOINTS_NAME = "llm-pool-svc"

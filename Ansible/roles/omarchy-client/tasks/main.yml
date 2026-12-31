@@ -1,6 +1,6 @@
 ---
 # Uniform Omarchy desktop configuration for client workstations
-# (RTX-Greed and x1-carbon). Safe to run repeatedly; all tasks are idempotent
+# (greed and envy). Safe to run repeatedly; all tasks are idempotent
 # and headless-safe over SSH.
 
 - name: Assert target is Arch Linux (Omarchy)

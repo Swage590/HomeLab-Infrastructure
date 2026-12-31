@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Manual pause/resume/status toggle for RTX-Greed llama-server worker.
+# Manual pause/resume/status toggle for greed llama-server worker.
 # Bind to an Omarchy/Hyprland keybind or run directly from terminal.
 set -euo pipefail
 
@@ -14,12 +14,12 @@ case "$cmd" in
     touch "$PAUSE_FILE"
     rm -f "$FREE_SINCE_FILE"
     systemctl --user stop "$SERVICE" || true
-    echo "llama-worker: PAUSED (RTX-Greed removed from llm.swage pool)"
+    echo "llama-worker: PAUSED (greed removed from llm.swage pool)"
     ;;
   resume)
     rm -f "$PAUSE_FILE"
     systemctl --user start "$SERVICE"
-    echo "llama-worker: RESUMED (RTX-Greed rejoining llm.swage pool)"
+    echo "llama-worker: RESUMED (greed rejoining llm.swage pool)"
     ;;
   toggle)
     if [ -f "$PAUSE_FILE" ] || ! systemctl --user is-active --quiet "$SERVICE"; then

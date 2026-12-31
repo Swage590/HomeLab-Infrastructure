@@ -1,7 +1,7 @@
 - name: Extract short hostname from inventory_hostname
   ansible.builtin.set_fact:
-    short_hostname: "{{ inventory_hostname.split('.')[0] }}"
-    fqdn_hostname: "{{ inventory_hostname.split('.')[0] }}.{{ tld_domain }}"
+    short_hostname: "{{ inventory_hostname.split('.')[0] | lower }}"
+    fqdn_hostname: "{{ inventory_hostname.split('.')[0] | lower }}.{{ tld_domain | lower }}"
 
 - name: Change hostname if needed
   ansible.builtin.hostname:
@@ -15,13 +15,12 @@
     line: "{{ ansible_facts['default_ipv4']['address'] }} {{ fqdn_hostname }} {{ short_hostname }}"
     state: present
   when:
-    - ansible_facts["fqdn"] != fqdn_hostname
     - ansible_facts['default_ipv4']['address'] is defined
 
 - name: Assure kernel domain name
-  ansible.builtin.command: domainname {{ tld_domain }}
+  ansible.builtin.command: domainname {{ tld_domain | lower }}
   register: domainname_result
   changed_when: domainname_result.rc == 0
   when:
     - ansible_facts["os_family"] == "Debian"
-    - ansible_facts["domain"] != tld_domain
+    - ansible_facts["domain"] != (tld_domain | lower)

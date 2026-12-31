@@ -1,9 +1,9 @@
 ---
-# Configure the Hermes Management Plane on the dedicated `Hermes` Proxmox HA VM
+# Configure the Hermes Management Plane on the dedicated `hermes` Proxmox HA VM
 # (10.59.20.14):
 #   - `hermes-gateway` + Webapp (`:9120` behind Traefik `hermes.swages.net`)
 #   - `kanban-orchestrator` profile (Gemini 4 Neon + Gemini 3.8 Flash aux — 0-GPU independent)
-#   - `local-pool` profile (pooled `http://llm.swage/v1` across RTX-Greed & rtxserver)
+#   - `local-pool` profile (pooled `http://llm.swage/v1` across greed & lust)
 #   - Shared `/mnt/obsidian` symlink -> CephFS `/mnt/sharedrive/Lab/obsidian`
 #   - Standard `~/bin/` homelab wrappers (`op-hermes`, `vault-ssh`, `homelab-ansible`, `ak-api`, `gh-op`)
 #   - Vault CA (`~/.vault-ca.crt`), SSH client keypair (`~/.ssh/id_ed25519`), Obsidian skills sync
@@ -198,7 +198,7 @@
     group: "{{ hermes_owner }}"
     mode: "0600"
     regexp: '^@cert-authority \*\.(swage|Swage)'
-    line: "@cert-authority *.swage,*.Swage,*.swages.net,*.Swages.net {{ _vault_ssh_host_ca.content | trim }}"
+    line: "@cert-authority *.swage,*.swages.net {{ _vault_ssh_host_ca.content | trim }}"
   when: _vault_ssh_host_ca.status | default(0) == 200 and (_vault_ssh_host_ca.content | default('') | trim) != ''
   tags: vault-host-ca-trust
 

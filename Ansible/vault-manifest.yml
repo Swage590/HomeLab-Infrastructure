@@ -28,7 +28,7 @@ groups:
     smb_share_name: "op://Home Lab/Samba Server/name"
     smb_share_comment: "op://Home Lab/Samba Server/comment"
 
-  # Scoped to the 3-node HashiCorp Vault Raft cluster (Vault-1, Vault-2, Vault-3)
+  # Scoped to the 3-node HashiCorp Vault Raft cluster (vault-1, vault-2, vault-3)
   vault:
     vault_gcp_kms_project: "op://Hermes/Vault GCP KMS/project"
     vault_gcp_kms_region: "op://Hermes/Vault GCP KMS/region"
@@ -41,7 +41,7 @@ groups:
   onepassword_connect:
     op_connect_credentials_json: "op://Hermes/Homelab Credentials File/1password-credentials.json"
 
-  # Scoped to jumpbox hosts (rtxserver, RTX-Greed, x1-carbon, overflow)
+  # Scoped to jumpbox hosts (hermes, lust, greed, envy, wrath)
   jumpbox:
     jumpbox_kubeconfig: "op-doc://Home Lab/Kubeconfig: Swage"
 

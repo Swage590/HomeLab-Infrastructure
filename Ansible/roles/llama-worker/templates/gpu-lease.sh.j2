@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cooperative GPU lease manager for RTX-Greed.
+# Cooperative GPU lease manager for greed.
 # Coordinates local batch jobs (e.g., stable-diffusion.cpp theme generation) with
 # llama-server.service (Hermes) and interactive gaming/desktop processes.
 # Managed by Ansible (HomeLab-Infrastructure/Ansible/roles/llama-worker).
@@ -81,13 +81,13 @@ case "$cmd" in
       fi
     fi
 
-    # Determine quiet window: 0s if rtxserver failover is UP; QUIET_SECS if RTX-Greed is solo LLM host
+    # Determine quiet window: 0s if lust failover is UP; QUIET_SECS if greed is solo LLM host
     EFFECTIVE_QUIET="$QUIET_SECS"
     if failover_healthy; then
       EFFECTIVE_QUIET=0
-      echo "gpu-lease: failover rtxserver is UP — draining active slot only (quiet=0s)"
+      echo "gpu-lease: failover lust is UP — draining active slot only (quiet=0s)"
     else
-      echo "gpu-lease: RTX-Greed is solo LLM host — waiting for ${EFFECTIVE_QUIET}s continuous idle on /slots"
+      echo "gpu-lease: greed is solo LLM host — waiting for ${EFFECTIVE_QUIET}s continuous idle on /slots"
     fi
 
     START_TS="$(date +%s)"
@@ -187,7 +187,7 @@ case "$cmd" in
     else
       echo "llama slots  : idle"
     fi
-    echo "rtxserver    : $(failover_healthy && echo UP || echo offline)"
+    echo "lust         : $(failover_healthy && echo UP || echo offline)"
     if command -v nvidia-smi >/dev/null 2>&1; then
       echo "gpu vram     : $(nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader 2>/dev/null | head -n1)"
     fi

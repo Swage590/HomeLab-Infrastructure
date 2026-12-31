@@ -17,24 +17,24 @@ This rule is deployed by Ansible (`roles/jumpbox`) on host `{{ inventory_hostnam
 ## Core Topology Snapshot
 
 - **Proxmox + Ceph (`Expedition`):** `knight` (`.21`), `warrior` (`.22`), `paladin` (`.23`), `barbarian` (`.24`). Shared CephFS at `/mnt/sharedrive`.
-- **Kubernetes (`k3s` + Flux CD):** Control plane `Shadow-Knight/Warrior/Paladin` (`.221–.223`), worker `Shadow-Barbarian` (`.224`) behind `k3s-lb.swage:6443` (`.10`); MetalLB Traefik VIP `10.59.20.70` (`*.swages.net` public, `*.swage` internal).
-- **Secrets & PKI:** 3-node HashiCorp Vault 2.2.2 Raft HA (`Vault-1/2/3` `.231–.233`, VIP `10.59.20.230` / `vault.swage:8200`, GCP KMS auto-unseal); 1Password Connect on `op-connect.swage` / `connect.swage:8080` (`.7`).
-- **Identity:** Authentik SSO (`auth.swages.net`) + FreeIPA HA (`id.swages.net`, Rocky 10 `IPA-1` `.241` / `IPA-2` `.242`).
-- **Core HA LXCs & Services:** `storehouse` (`.20`, SMB/CephFS), `k3s-lb` (`.10`), `postgres` (`.11`, PG 17), `obsidian-sync` (`.12`), `mariadb` (`.13`), `smtp` (`.15`, `smtp2webhook`), `Hermes` (`.14`, Hermes gateway + Kanban webapp `:9120`), `rtxserver` (`.30`, Servarr/Emby + GPU `llama-worker`), Windmill (`windmill.swages.net`, workspace `homelab`).
-- **Workstations / Jumpboxes:** `RTX-Greed` and `x1-carbon` (Arch/Omarchy; out of server-fleet scope), `phone` (Termux `phone.swage:8022`). Ignore decommissioned `overflow` and `prince`.
+- **Kubernetes (`k3s` + Flux CD):** Control plane `shadow-knight/warrior/paladin` (`.221–.223`), worker `shadow-barbarian` (`.224`) behind `k3s-lb.swage:6443` (`.10`); MetalLB Traefik VIP `10.59.20.70` (`*.swages.net` public, `*.swage` internal).
+- **Secrets & PKI:** 3-node HashiCorp Vault 2.2.2 Raft HA (`vault-1/2/3` `.231–.233`, VIP `10.59.20.230` / `vault.swage:8200`, GCP KMS auto-unseal); 1Password Connect on `op-connect.swage` / `connect.swage:8080` (`.7`).
+- **Identity:** Authentik SSO (`auth.swages.net`) + FreeIPA HA (`id.swages.net`, Rocky 10 `ipa-1` `.241` / `ipa-2` `.242`).
+- **Core HA LXCs & Services:** `storehouse` (`.20`, SMB/CephFS), `k3s-lb` (`.10`), `postgres` (`.11`, PG 17), `obsidian-sync` (`.12`), `mariadb` (`.13`), `smtp` (`.15`, `smtp2webhook`), `hermes` (`.14`, Hermes gateway + Kanban webapp `:9120`), `lust` (`.30`, Servarr/Emby + GPU `llama-worker`), Windmill (`windmill.swages.net`, workspace `homelab`).
+- **Workstations / Jumpboxes:** `greed` (`.20.31`) and `envy` (`.21.5` over WireGuard) (Arch/Omarchy; Windows dual-boot `greed-w`/`envy-w`; out of server-fleet scope), `wrath` (Termux `wrath.swage:8022`). Ignore decommissioned `overflow` and `prince`.
 
 ## Interactive Jumpbox Override (Adapting `Hermes Skills`)
 
-The shared `homelab-*` skills under `Hermes Skills/` were authored for the autonomous `Hermes` agent on `Hermes` (`10.59.20.14`). When running **interactively as `{{ jumpbox_antigravity_user }}` on `{{ inventory_hostname }}`**:
+The shared `homelab-*` skills under `Hermes Skills/` were authored for the autonomous Hermes agent on `hermes` (`10.59.20.14`). When running **interactively as `{{ jumpbox_antigravity_user }}` on `{{ inventory_hostname }}`**:
 
-1. **Identity & Wrappers:** Use Swage's interactive jumpbox tooling instead of Hermes's service-account wrappers unless explicitly asked to test or operate as Hermes on the `Hermes` host:
+1. **Identity & Wrappers:** Use Swage's interactive jumpbox tooling instead of Hermes's service-account wrappers unless explicitly asked to test or operate as Hermes on the `hermes` host:
    - `op` (not `op-hermes`)
    - `git` and `gh` (not `git-op` / `gh-op`)
    - `~/HomeLab-Infrastructure/Ansible/run-ansible.sh` (not `homelab-ansible`)
    - `~/HomeLab-Infrastructure/Terraform/tf.sh` (interactive Vault auth, not `--approle`, unless requested)
    - `vault-ssh` / `~/HomeLab-Infrastructure/Ansible/scripts/vault/vault-ssh.sh` for Vault SSH certs
 2. **No Kanban Workflow:** Ignore Hermes-only Kanban instructions (`kanban_comment`, `kanban_block`, `kanban_request_review`, `local-pool` turn limits). Communicate directly with Swage in this session.
-3. **Fleet SSH:** Always SSH by hostname (`postgres`, `op-connect`, `Shadow-Knight`, etc.), never by raw IP — Vault SSH host certs match hostnames.
+3. **Fleet SSH:** Always SSH by lowercase hostname (`postgres`, `op-connect`, `shadow-knight`, etc.), never by raw IP — Vault SSH host certs match lowercase hostnames.
 
 ## Standing Safety & Hygiene Rules
 

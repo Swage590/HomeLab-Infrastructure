@@ -7,7 +7,7 @@
 #   - Host already has initial Vault-signed cert from playbooks/vault-host-certs.yml
 #
 # Usage:
-#   ansible-playbook playbooks/vault-agent-deploy.yml -l rtxserver
+#   ansible-playbook playbooks/vault-agent-deploy.yml -l lust
 #   ansible-playbook playbooks/vault-agent-deploy.yml -l all:!windows,!ios
 
 - name: Deploy Vault Agent to Linux hosts

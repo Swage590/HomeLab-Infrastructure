@@ -1,6 +1,6 @@
 # Managed by HomeLab-Infrastructure/Terraform (gatus.tf) — DO NOT EDIT MANUALLY.
 # Mounted read-only into Gatus at /config/infra/infra-hosts.yaml via CephFS.
-# Client devices (phone, RTX-Greed, x1-carbon) are intentionally excluded.
+# Client devices (wrath, greed, envy) are intentionally excluded.
 endpoints:
 %{ for vm in vms ~}
   - name: "${vm.name}"

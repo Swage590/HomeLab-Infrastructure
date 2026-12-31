@@ -105,8 +105,8 @@
 
 - name: Compute exact and normalized lowercase host banner keys
   ansible.builtin.set_fact:
-    _banner_exact: "{{ ansible_facts['hostname'] | lower }}"
-    _banner_base: "{{ ansible_facts['hostname'] | lower | regex_replace('[-0-9]+$', '') }}"
+    _banner_exact: "{{ inventory_hostname.split('.')[0] | lower }}"
+    _banner_base: "{{ inventory_hostname.split('.')[0] | lower | regex_replace('[-0-9]+$', '') }}"
 
 - name: Check if exact-replica CephFS theme banner exists on controller (e.g. vault-1.png)
   ansible.builtin.stat:

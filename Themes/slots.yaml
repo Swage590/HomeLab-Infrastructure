@@ -65,7 +65,7 @@ slots:
     - { file: app-radarr.png, composition: icon, entity: "Radarr (radarr.swages.net movie collection manager)" }
     - { file: app-sonarr.png, composition: icon, entity: "Sonarr (sonarr.swages.net TV series collection manager)" }
     - { file: app-prowlarr.png, composition: icon, entity: "Prowlarr (prowlarr.swages.net indexer hunter & aggregator)" }
-    - { file: app-qbittorrent.png, composition: icon, entity: "qBittorrent (download client on rtxserver)" }
+    - { file: app-qbittorrent.png, composition: icon, entity: "qBittorrent (download client on lust)" }
     - { file: app-cleanuparr.png, composition: icon, entity: "Cleanuparr (automated media queue & housekeeping cleaner)" }
     - { file: app-llm-pool.png, composition: icon, entity: "LLM Pool (llm.swage pooled local llama.cpp AI inference)" }
     # 1B. Platform & Backend (6)
@@ -85,37 +85,37 @@ slots:
     - { file: hw-switch-mini.png, composition: icon, entity: "Ubiquiti Switch Flex Mini 2.5G (airgapped Ceph storage fabric switch)" }
     - { file: hw-switch-16.png, composition: icon, entity: "Ubiquiti 16 Port Switch (house Ethernet & PoE backbone switch)" }
     # 1D. VMs, LXCs & Workstations (18)
-    - { file: host-shadow-knight.png, composition: icon, entity: "Shadow-Knight (k3s master VM — shadow-realm echo of Knight)" }
-    - { file: host-shadow-warrior.png, composition: icon, entity: "Shadow-Warrior (k3s master VM — shadow-realm echo of Warrior)" }
-    - { file: host-shadow-paladin.png, composition: icon, entity: "Shadow-Paladin (k3s master VM — shadow-realm echo of Paladin)" }
-    - { file: host-shadow-barbarian.png, composition: icon, entity: "Shadow-Barbarian (k3s worker VM — shadow-realm echo of Barbarian)" }
-    - { file: host-vault.png, composition: icon, entity: "Vault-1/2/3 (HashiCorp Vault Raft HA secrets & PKI cluster)" }
-    - { file: host-hermes.png, composition: icon, entity: "Hermes (AI management plane & Kanban webapp VM)" }
+    - { file: host-shadow-knight.png, composition: icon, entity: "shadow-knight (k3s master VM — shadow-realm echo of knight)" }
+    - { file: host-shadow-warrior.png, composition: icon, entity: "shadow-warrior (k3s master VM — shadow-realm echo of warrior)" }
+    - { file: host-shadow-paladin.png, composition: icon, entity: "shadow-paladin (k3s master VM — shadow-realm echo of paladin)" }
+    - { file: host-shadow-barbarian.png, composition: icon, entity: "shadow-barbarian (k3s worker VM — shadow-realm echo of barbarian)" }
+    - { file: host-vault.png, composition: icon, entity: "vault-1/2/3 (HashiCorp Vault Raft HA secrets & PKI cluster)" }
+    - { file: host-hermes.png, composition: icon, entity: "hermes (AI management plane & Kanban webapp VM)" }
     - { file: host-op-connect.png, composition: icon, entity: "op-connect (1Password Connect secrets bridge HA VM)" }
-    - { file: host-ipa.png, composition: icon, entity: "IPA-1/2 (FreeIPA HA identity & directory servers)" }
+    - { file: host-ipa.png, composition: icon, entity: "ipa-1/2 (FreeIPA HA identity & directory servers)" }
     - { file: host-k3s-lb.png, composition: icon, entity: "k3s-lb (nginx TCP load balancer LXC for k3s control plane)" }
-    - { file: host-postgres.png, composition: icon, entity: "postgres (PostgreSQL 17 LXC backing Authentik & Windmill)" }
-    - { file: host-mariadb.png, composition: icon, entity: "mariadb (MariaDB 11.8 LXC backing k3s, BookStack, PhotoPrism, Uptime Kuma)" }
+    - { file: host-postgres.png, composition: icon, entity: "postgres (PostgreSQL 17 LXC backing Authentik, Windmill & Gatus)" }
+    - { file: host-mariadb.png, composition: icon, entity: "mariadb (MariaDB 11.8 LXC backing k3s, BookStack, PhotoPrism)" }
     - { file: host-obsidian-sync.png, composition: icon, entity: "obsidian-sync (headless Obsidian vault sync LXC)" }
     - { file: host-smtp.png, composition: icon, entity: "smtp (SMTP-to-Discord webhook relay LXC)" }
-    - { file: host-storehouse.png, composition: icon, entity: "Storehouse (Samba SMB file server LXC over CephFS)" }
-    - { file: host-rtxserver.png, composition: icon, entity: "rtxserver (media/servarr host & RTX 3060 AI worker)" }
-    - { file: host-rtx-greed.png, composition: icon, entity: "RTX-Greed (primary gaming/dev desktop & RTX 5070 Ti AI powerhouse)" }
-    - { file: host-x1-carbon.png, composition: icon, entity: "x1-carbon (ThinkPad X1 Carbon portable workstation)" }
-    - { file: host-phone.png, composition: icon, entity: "phone (Android Termux mobile jumpbox)" }
+    - { file: host-storehouse.png, composition: icon, entity: "storehouse (Samba SMB file server LXC over CephFS)" }
+    - { file: host-lust.png, composition: icon, entity: "lust (media/servarr host & RTX 3060 AI worker)" }
+    - { file: host-greed.png, composition: icon, entity: "greed (primary gaming/dev desktop & RTX 5070 Ti AI powerhouse)" }
+    - { file: host-envy.png, composition: icon, entity: "envy (ThinkPad X1 Carbon portable workstation)" }
+    - { file: host-wrath.png, composition: icon, entity: "wrath (Android Termux mobile jumpbox)" }
 
   ssh-banners:
-    - { file: knight.png, composition: banner, entity: "Knight Proxmox node SSH banner" }
-    - { file: warrior.png, composition: banner, entity: "Warrior Proxmox node SSH banner" }
-    - { file: paladin.png, composition: banner, entity: "Paladin Proxmox node SSH banner" }
-    - { file: barbarian.png, composition: banner, entity: "Barbarian Proxmox node SSH banner" }
-    - { file: Shadow-Knight.png, composition: banner, entity: "Shadow-Knight k3s master SSH banner (shadow mirror of Knight)" }
-    - { file: Shadow-Warrior.png, composition: banner, entity: "Shadow-Warrior k3s master SSH banner (shadow mirror of Warrior)" }
-    - { file: Shadow-Paladin.png, composition: banner, entity: "Shadow-Paladin k3s master SSH banner (shadow mirror of Paladin)" }
-    - { file: Shadow-Barbarian.png, composition: banner, entity: "Shadow-Barbarian k3s worker SSH banner (shadow mirror of Barbarian)" }
-    - { file: Vault.png, composition: banner, entity: "Vault-1/2/3 HA secrets cluster SSH banner" }
-    - { file: IPA.png, composition: banner, entity: "IPA-1/2 FreeIPA identity servers SSH banner" }
-    - { file: Hermes.png, composition: banner, entity: "Hermes AI management plane SSH banner" }
+    - { file: knight.png, composition: banner, entity: "knight Proxmox node SSH banner" }
+    - { file: warrior.png, composition: banner, entity: "warrior Proxmox node SSH banner" }
+    - { file: paladin.png, composition: banner, entity: "paladin Proxmox node SSH banner" }
+    - { file: barbarian.png, composition: banner, entity: "barbarian Proxmox node SSH banner" }
+    - { file: shadow-knight.png, composition: banner, entity: "shadow-knight k3s master SSH banner (shadow mirror of knight)" }
+    - { file: shadow-warrior.png, composition: banner, entity: "shadow-warrior k3s master SSH banner (shadow mirror of warrior)" }
+    - { file: shadow-paladin.png, composition: banner, entity: "shadow-paladin k3s master SSH banner (shadow mirror of paladin)" }
+    - { file: shadow-barbarian.png, composition: banner, entity: "shadow-barbarian k3s worker SSH banner (shadow mirror of barbarian)" }
+    - { file: vault.png, composition: banner, entity: "vault-1/2/3 HA secrets cluster SSH banner" }
+    - { file: ipa.png, composition: banner, entity: "ipa-1/2 FreeIPA identity servers SSH banner" }
+    - { file: hermes.png, composition: banner, entity: "hermes AI management plane SSH banner" }
     - { file: op-connect.png, composition: banner, entity: "op-connect 1Password Connect VM SSH banner" }
     - { file: k3s-lb.png, composition: banner, entity: "k3s-lb control plane load balancer LXC SSH banner" }
     - { file: postgres.png, composition: banner, entity: "postgres PostgreSQL 17 LXC SSH banner" }
@@ -123,10 +123,10 @@ slots:
     - { file: obsidian-sync.png, composition: banner, entity: "obsidian-sync Obsidian vault sync LXC SSH banner" }
     - { file: smtp.png, composition: banner, entity: "smtp mail-to-Discord relay LXC SSH banner" }
     - { file: storehouse.png, composition: banner, entity: "storehouse CephFS SMB server LXC SSH banner" }
-    - { file: rtxserver.png, composition: banner, entity: "rtxserver media & RTX 3060 AI worker SSH banner" }
-    - { file: RTX-Greed.png, composition: banner, entity: "RTX-Greed primary RTX 5070 Ti desktop SSH banner" }
-    - { file: x1-carbon.png, composition: banner, entity: "x1-carbon ThinkPad laptop SSH banner" }
-    - { file: phone.png, composition: banner, entity: "phone Android Termux jumpbox SSH banner" }
+    - { file: lust.png, composition: banner, entity: "lust media & RTX 3060 AI worker SSH banner" }
+    - { file: greed.png, composition: banner, entity: "greed primary RTX 5070 Ti desktop SSH banner" }
+    - { file: envy.png, composition: banner, entity: "envy ThinkPad laptop SSH banner" }
+    - { file: wrath.png, composition: banner, entity: "wrath Android Termux jumpbox SSH banner" }
 
   backdrops:
     - { file: homepage-bg.png, composition: backdrop, entity: "Homepage dashboard full-bleed background (calm upper two-thirds for cards)" }
@@ -153,12 +153,12 @@ slots:
     - { file: 504-gateway-timeout.png, composition: vignette, entity: "HTTP 504 Gateway Timeout vignette (spent hourglass & sleepy owl, zero text/numbers)" }
 
   devices:
-    - { file: rtx-greed-wallpaper.png, composition: wallpaper_16x9, entity: "RTX-Greed 16:9 desktop wallpaper" }
-    - { file: rtx-greed-lockscreen.png, composition: wallpaper_16x9, entity: "RTX-Greed 16:9 Hyprlock lockscreen (calm center for clock & prompt)" }
-    - { file: x1-carbon-wallpaper.png, composition: wallpaper_16x10, entity: "x1-carbon 16:10 laptop desktop wallpaper" }
-    - { file: x1-carbon-lockscreen.png, composition: wallpaper_16x10, entity: "x1-carbon 16:10 laptop lockscreen (calm center-right for clock & prompt)" }
-    - { file: phone-wallpaper.png, composition: wallpaper_9x16, entity: "Android phone 9:16 vertical home screen wallpaper (calm upper half for icons)" }
-    - { file: phone-lockscreen.png, composition: wallpaper_9x16, entity: "Android phone 9:16 vertical lock screen wallpaper (calm upper half for clock)" }
+    - { file: greed-wallpaper.png, composition: wallpaper_16x9, entity: "greed 16:9 desktop wallpaper" }
+    - { file: greed-lockscreen.png, composition: wallpaper_16x9, entity: "greed 16:9 Hyprlock lockscreen (calm center for clock & prompt)" }
+    - { file: envy-wallpaper.png, composition: wallpaper_16x10, entity: "envy 16:10 laptop desktop wallpaper" }
+    - { file: envy-lockscreen.png, composition: wallpaper_16x10, entity: "envy 16:10 laptop lockscreen (calm center-right for clock & prompt)" }
+    - { file: wrath-wallpaper.png, composition: wallpaper_9x16, entity: "wrath Android phone 9:16 vertical home screen wallpaper (calm upper half for icons)" }
+    - { file: wrath-lockscreen.png, composition: wallpaper_9x16, entity: "wrath Android phone 9:16 vertical lock screen wallpaper (calm upper half for clock)" }
 
   boot:
     - { file: grub-splash.png, composition: boot_bg, entity: "GRUB2 & Limine boot menu splash (detail ONLY in bottom 25%, clean dark upper 75% for menu text)" }
@@ -175,25 +175,25 @@ banner_stamps:
     - { out: paladin.png, title: "Paladin", subtitle: "EXPEDITION · PROXMOX VE" }
   barbarian.png:
     - { out: barbarian.png, title: "Barbarian", subtitle: "EXPEDITION · PROXMOX VE" }
-  Shadow-Knight.png:
-    - { out: Shadow-Knight.png, title: "Shadow-Knight", subtitle: "EXPEDITION · K3S MASTER" }
-  Shadow-Warrior.png:
-    - { out: Shadow-Warrior.png, title: "Shadow-Warrior", subtitle: "EXPEDITION · K3S MASTER" }
-  Shadow-Paladin.png:
-    - { out: Shadow-Paladin.png, title: "Shadow-Paladin", subtitle: "EXPEDITION · K3S MASTER" }
-  Shadow-Barbarian.png:
-    - { out: Shadow-Barbarian.png, title: "Shadow-Barbarian", subtitle: "EXPEDITION · K3S WORKER" }
-  Vault.png:
-    - { out: Vault.png, title: "Vault", subtitle: "EXPEDITION · SECRETS & PKI" }
-    - { out: Vault-1.png, title: "Vault-1", subtitle: "EXPEDITION · RAFT LEADER" }
-    - { out: Vault-2.png, title: "Vault-2", subtitle: "EXPEDITION · RAFT NODE" }
-    - { out: Vault-3.png, title: "Vault-3", subtitle: "EXPEDITION · RAFT NODE" }
-  IPA.png:
-    - { out: IPA.png, title: "FreeIPA", subtitle: "EXPEDITION · IDENTITY REALM" }
-    - { out: IPA-1.png, title: "IPA-1", subtitle: "EXPEDITION · IDENTITY PRIMARY" }
-    - { out: IPA-2.png, title: "IPA-2", subtitle: "EXPEDITION · IDENTITY REPLICA" }
-  Hermes.png:
-    - { out: Hermes.png, title: "Hermes", subtitle: "EXPEDITION · AI MGMT PLANE" }
+  shadow-knight.png:
+    - { out: shadow-knight.png, title: "Shadow-Knight", subtitle: "EXPEDITION · K3S MASTER" }
+  shadow-warrior.png:
+    - { out: shadow-warrior.png, title: "Shadow-Warrior", subtitle: "EXPEDITION · K3S MASTER" }
+  shadow-paladin.png:
+    - { out: shadow-paladin.png, title: "Shadow-Paladin", subtitle: "EXPEDITION · K3S MASTER" }
+  shadow-barbarian.png:
+    - { out: shadow-barbarian.png, title: "Shadow-Barbarian", subtitle: "EXPEDITION · K3S WORKER" }
+  vault.png:
+    - { out: vault.png, title: "Vault", subtitle: "EXPEDITION · SECRETS & PKI" }
+    - { out: vault-1.png, title: "Vault-1", subtitle: "EXPEDITION · RAFT LEADER" }
+    - { out: vault-2.png, title: "Vault-2", subtitle: "EXPEDITION · RAFT NODE" }
+    - { out: vault-3.png, title: "Vault-3", subtitle: "EXPEDITION · RAFT NODE" }
+  ipa.png:
+    - { out: ipa.png, title: "FreeIPA", subtitle: "EXPEDITION · IDENTITY REALM" }
+    - { out: ipa-1.png, title: "IPA-1", subtitle: "EXPEDITION · IDENTITY PRIMARY" }
+    - { out: ipa-2.png, title: "IPA-2", subtitle: "EXPEDITION · IDENTITY REPLICA" }
+  hermes.png:
+    - { out: hermes.png, title: "Hermes", subtitle: "EXPEDITION · AI MGMT PLANE" }
   op-connect.png:
     - { out: op-connect.png, title: "op-connect", subtitle: "EXPEDITION · 1PASSWORD BRIDGE" }
   k3s-lb.png:
@@ -208,11 +208,11 @@ banner_stamps:
     - { out: smtp.png, title: "smtp", subtitle: "EXPEDITION · MAIL RELAY" }
   storehouse.png:
     - { out: storehouse.png, title: "Storehouse", subtitle: "EXPEDITION · CEPHFS SMB" }
-  rtxserver.png:
-    - { out: rtxserver.png, title: "rtxserver", subtitle: "EXPEDITION · MEDIA & RTX 3060" }
-  RTX-Greed.png:
-    - { out: RTX-Greed.png, title: "RTX-Greed", subtitle: "EXPEDITION · RTX 5070 TI" }
-  x1-carbon.png:
-    - { out: x1-carbon.png, title: "x1-carbon", subtitle: "EXPEDITION · WORKSTATION" }
-  phone.png:
-    - { out: phone.png, title: "phone", subtitle: "EXPEDITION · MOBILE JUMPBOX" }
+  lust.png:
+    - { out: lust.png, title: "Lust", subtitle: "EXPEDITION · MEDIA & RTX 3060" }
+  greed.png:
+    - { out: greed.png, title: "Greed", subtitle: "EXPEDITION · RTX 5070 TI" }
+  envy.png:
+    - { out: envy.png, title: "Envy", subtitle: "EXPEDITION · WORKSTATION" }
+  wrath.png:
+    - { out: wrath.png, title: "Wrath", subtitle: "EXPEDITION · MOBILE JUMPBOX" }

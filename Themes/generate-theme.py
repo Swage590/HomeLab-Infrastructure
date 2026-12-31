@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Oneshot local theme-pack generator for RTX-Greed (stable-diffusion.cpp).
+"""Oneshot local theme-pack generator for greed (stable-diffusion.cpp).
 
 Plays nice with Hermes (`llama-server.service`) and interactive desktop gaming:
   1. Acquires a cooperative GPU lease via `~/.local/bin/gpu-lease`:
      - Waits for Hermes `/slots` to go idle (45s continuous quiet window when
-       RTX-Greed is the solo LLM host; 0s quiet wait when rtxserver failover is UP).
+       greed is the solo LLM host; 0s quiet wait when lust failover is UP).
   2. Runs `stable-diffusion.cpp` (`sd-cli`) across all missing slots in `prompts.yaml`,
      checking before every image whether a gaming/heavy desktop process started.
   3. Writes masters atomically to `/mnt/sharedrive/Lab/themes/<theme>/<category>/<file>`.
@@ -211,7 +211,7 @@ def main() -> int:
 
     # Verify sd-cli and model weights exist before touching llama-server!
     if not args.sd_bin.exists():
-        print(f"Error: sd-cli not found at {args.sd_bin}. Run Ansible --tags sd-worker on RTX-Greed.", file=sys.stderr)
+        print(f"Error: sd-cli not found at {args.sd_bin}. Run Ansible --tags sd-worker on greed.", file=sys.stderr)
         return 1
     model_paths = {k: args.models_dir / preset[k] for k in ("diffusion", "clip_l", "t5xxl", "vae")}
     missing_models = [str(p) for p in model_paths.values() if not p.exists()]
@@ -219,7 +219,7 @@ def main() -> int:
         print("Error: Missing model weight file(s):", file=sys.stderr)
         for m in missing_models:
             print(f"  - {m}", file=sys.stderr)
-        print(f"Run `sd-download-models {args.mode}` on RTX-Greed first.", file=sys.stderr)
+        print(f"Run `sd-download-models {args.mode}` on greed first.", file=sys.stderr)
         return 1
 
     lease_held = False

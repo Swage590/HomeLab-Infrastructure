@@ -78,11 +78,11 @@ locals {
   swage_ssh_key  = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHNVigjWD/3m7VN4DxPG8nadvsq6eBb/NBNH0iomRVih"
   hermes_ssh_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIGW9L0S/GrsTdTSWoC5z2//WdU+80ndmZj1bG8yvPET hermes@Hermes.Swage"
 
-  # Flag HA vs Local: explicit flag if defined, otherwise infer from "Shadow-" prefix
+  # Flag HA vs Local: explicit flag if defined, otherwise infer from "shadow-" prefix
   is_ha = {
     for k, vm in var.vms : k => coalesce(
       vm.ha,
-      !startswith(coalesce(vm.name, k), "Shadow-")
+      !startswith(lower(coalesce(vm.name, k)), "shadow-")
     )
   }
 

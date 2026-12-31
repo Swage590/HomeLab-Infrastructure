@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Phase 2 Vault bootstrap: swage-admin policy + Authentik OIDC auth method.
 #
-# Run from a jumpbox host (rtxserver / overflow) provisioned by the Ansible
+# Run from a jumpbox host (hermes / greed / lust) provisioned by the Ansible
 # `jumpbox` role, which installs the vault CLI and trusts the cluster's
 # bootstrap CA. Idempotent: safe to re-run.
 #

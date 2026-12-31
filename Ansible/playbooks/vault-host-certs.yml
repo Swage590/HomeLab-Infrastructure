@@ -3,7 +3,7 @@
 # Vault-signed SSH host certificates — control-node-driven issuance
 # ============================================================================
 # Hosts never hold Vault credentials. This playbook runs entirely from the
-# control node (rtxserver):
+# control node (hermes / greed):
 #   1. Probe each target host: current cert expiry + which CA signed it
 #      (marker file /etc/ssh/.vault-host-cert-ca, written on install)
 #   2. Re-sign ONLY hosts whose cert is missing, step-CA-signed (migration),

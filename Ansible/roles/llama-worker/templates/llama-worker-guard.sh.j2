@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# GPU / Gaming yield guard for RTX-Greed llama-server.service (Omarchy / Arch).
+# GPU / Gaming yield guard for greed llama-server.service (Omarchy / Arch).
 # Managed by Ansible (HomeLab-Infrastructure/Ansible/roles/llama-worker).
 #
 # - If manually paused (~/.cache/llama-worker.paused), any active lease exists in
 #   ~/.cache/llama-worker.paused.d/*.lock (stale PIDs auto-pruned), any gaming/GPU-heavy
 #   process is running, or non-llama-server GPU VRAM exceeds {{ llama_worker_gpu_busy_vram_mib }} MiB:
-#   immediately stop llama-server.service so Traefik evicts rtx-greed.swage within ~5-10s.
+#   immediately stop llama-server.service so Traefik evicts greed.swage within ~5-10s.
 # - Once GPU is free for {{ llama_worker_idle_resume_seconds }}s (and model weights exist):
-#   automatically start llama-server.service so RTX-Greed rejoins http://llm.swage/v1.
+#   automatically start llama-server.service so greed rejoins http://llm.swage/v1.
 set -euo pipefail
 
 SERVICE="llama-server.service"

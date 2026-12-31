@@ -383,21 +383,15 @@ for f in slot_files("icons"):
     base = Path(f).stem
     expected.update({f"icons/{base}.png", f"icons/{base}-128.png", f"icons/{base}.ico"})
 
-# ssh-banners (declared masters & their stamps + lowercase + legacy aliases)
+# ssh-banners (declared masters & their stamps)
 banner_masters = set(slot_files("ssh-banners"))
-stamped_outs: set[str] = set()
 for master, entries in stamps.items():
     if master not in banner_masters:
         continue
     for entry in entries or []:
         out = entry["out"]
-        stamped_outs.add(out)
         expected.add(f"ssh-banners/{out}")
         expected.add(f"ssh-banners/{out.lower()}")
-if "Vault.png" in stamped_outs:
-    expected.add("ssh-banners/Vault-.png")
-if "IPA.png" in stamped_outs:
-    expected.add("ssh-banners/IPA-.png")
 
 # backdrops (canonical + any emby-lib-*.png masters present in SRC_DIR)
 for f in slot_files("backdrops"):
@@ -537,9 +531,6 @@ while IFS=$'\t' read -r master out title subtitle; do
     cp "${dst}" "${ACTIVE_DIR}/ssh-banners/${lower_out}"
   fi
 done < "${STAMP_LIST}"
-
-[[ -f "${ACTIVE_DIR}/ssh-banners/Vault.png" ]] && needs_build "${ACTIVE_DIR}/ssh-banners/Vault.png" "${ACTIVE_DIR}/ssh-banners/Vault-.png" && cp "${ACTIVE_DIR}/ssh-banners/Vault.png" "${ACTIVE_DIR}/ssh-banners/Vault-.png" || true
-[[ -f "${ACTIVE_DIR}/ssh-banners/IPA.png" ]] && needs_build "${ACTIVE_DIR}/ssh-banners/IPA.png" "${ACTIVE_DIR}/ssh-banners/IPA-.png" && cp "${ACTIVE_DIR}/ssh-banners/IPA.png" "${ACTIVE_DIR}/ssh-banners/IPA-.png" || true
 
 # 4. Backdrops -> optimized WebP (+ JPG for FreeIPA, PNG for blog-og)
 while IFS= read -r fname; do

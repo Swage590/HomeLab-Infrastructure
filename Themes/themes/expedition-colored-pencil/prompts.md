@@ -87,10 +87,10 @@ Prepend the matching **Prefix** and append the **Negative Rules** to every promp
 41. **`icons/host-obsidian-sync.png`** — A floating faceted black obsidian crystal shard gently bound by delicate orbiting threads of glowing amethyst and emerald light.
 42. **`icons/host-smtp.png`** — A graceful fantasy barn owl mid-glide with soft warm-ivory and gold-dusted wings, clutching a wax-sealed parchment scroll tied with an emerald ribbon.
 43. **`icons/host-storehouse.png`** — An open warm lantern-lit wooden guild treasure chest overflowing gently with rolled maps, glowing emerald crystals, brass instruments, and gold coins.
-44. **`icons/host-rtxserver.png`** — An arcane alchemist's emerald-lit crystal forge and small bubbling brass cauldron glowing warmly with golden sparks.
-45. **`icons/host-rtx-greed.png`** — A regal emerald-eyed fantasy dragon head with burnished-gold horns coiled proudly atop a shimmering mound of golden coins and emerald gems.
-46. **`icons/host-x1-carbon.png`** — A sleek dark-charcoal leather traveler's field grimoire tied neatly with a glowing emerald ribbon and a tucked silver raven feather.
-47. **`icons/host-phone.png`** — A palm-sized ornate gilded pocket scrying mirror reflecting a tiny luminous emerald starry night sky.
+44. **`icons/host-lust.png`** — An arcane alchemist's emerald-lit crystal forge and small bubbling brass cauldron glowing warmly with golden sparks.
+45. **`icons/host-greed.png`** — A regal emerald-eyed fantasy dragon head with burnished-gold horns coiled proudly atop a shimmering mound of golden coins and emerald gems.
+46. **`icons/host-envy.png`** — A sleek dark-charcoal leather traveler's field grimoire tied neatly with a glowing emerald ribbon and a tucked silver raven feather.
+47. **`icons/host-wrath.png`** — A palm-sized ornate gilded pocket scrying mirror reflecting a tiny luminous emerald starry night sky.
 
 ---
 
@@ -102,13 +102,13 @@ Prepend the matching **Prefix** and append the **Negative Rules** to every promp
 2. **`ssh-banners/warrior.png`** — A seasoned fantasy Warrior resting by a warm glowing iron camp brazier beneath dark pine boughs, burnished-gold battleaxe leaning against a mossy boulder, soft emerald fireflies drifting in the shadows.
 3. **`ssh-banners/paladin.png`** — A radiant fantasy Paladin kneeling peacefully beneath ancient gothic stone arches as soft golden light and gentle emerald healing motes descend through the darkness.
 4. **`ssh-banners/barbarian.png`** — A mighty fantasy Barbarian standing atop jagged dark mountain peaks, leather cloak billowing in the wind beneath a soft ribbon of emerald and warm-gold aurora.
-5. **`ssh-banners/Shadow-Knight.png`** — Dark shadow-realm mirror of the Knight's rampart: an ethereal smoky-armored phantom Knight standing guard atop a misty astral battlement bathed in luminous mint-emerald and soft amethyst light.
-6. **`ssh-banners/Shadow-Warrior.png`** — Dark shadow-realm mirror of the Warrior's camp: a spectral hooded Warrior seated beside a cool emerald-flamed spirit brazier amid shadowy twilight pines.
-7. **`ssh-banners/Shadow-Paladin.png`** — Dark shadow-realm mirror of the Paladin's sanctuary: a shadowed winged Paladin beneath ruined twilight arches lit by a golden-emerald lunar eclipse.
-8. **`ssh-banners/Shadow-Barbarian.png`** — Dark shadow-realm mirror of the Barbarian's peak: a towering phantom Barbarian silhouette on obsidian crags surrounded by swirling amethyst mist and glowing emerald aurora sparks.
-9. **`ssh-banners/Vault.png`** — A grand panoramic subterranean dwarven treasure vault hall lined with towering carved obsidian pillars glowing with emerald inlay and rows of gilded iron coffers.
-10. **`ssh-banners/IPA.png`** — A majestic candlelit Hall of Guilds hung with long emerald-and-gold tapestries leading toward an illuminated marble dais holding an open royal registry book.
-11. **`ssh-banners/Hermes.png`** — A winged fantasy herald gliding gracefully above misty midnight castle spires, trailing ribbons of warm golden light and floating sealed scrolls.
+5. **`ssh-banners/shadow-knight.png`** — Dark shadow-realm mirror of the Knight's rampart: an ethereal smoky-armored phantom Knight standing guard atop a misty astral battlement bathed in luminous mint-emerald and soft amethyst light.
+6. **`ssh-banners/shadow-warrior.png`** — Dark shadow-realm mirror of the Warrior's camp: a spectral hooded Warrior seated beside a cool emerald-flamed spirit brazier amid shadowy twilight pines.
+7. **`ssh-banners/shadow-paladin.png`** — Dark shadow-realm mirror of the Paladin's sanctuary: a shadowed winged Paladin beneath ruined twilight arches lit by a golden-emerald lunar eclipse.
+8. **`ssh-banners/shadow-barbarian.png`** — Dark shadow-realm mirror of the Barbarian's peak: a towering phantom Barbarian silhouette on obsidian crags surrounded by swirling amethyst mist and glowing emerald aurora sparks.
+9. **`ssh-banners/vault.png`** — A grand panoramic subterranean dwarven treasure vault hall lined with towering carved obsidian pillars glowing with emerald inlay and rows of gilded iron coffers.
+10. **`ssh-banners/ipa.png`** — A majestic candlelit Hall of Guilds hung with long emerald-and-gold tapestries leading toward an illuminated marble dais holding an open royal registry book.
+11. **`ssh-banners/hermes.png`** — A winged fantasy herald gliding gracefully above misty midnight castle spires, trailing ribbons of warm golden light and floating sealed scrolls.
 12. **`ssh-banners/op-connect.png`** — A cozy, secret candlelit locksmith's study tucked behind a quiet tavern stone wall, rows of gleaming antique brass keys hanging above an ornate iron vault box.
 13. **`ssh-banners/k3s-lb.png`** — An ancient moss-draped stone viaduct arching across a dark misty valley as a luminous emerald river splits cleanly into three glowing channels beneath its arches.
 14. **`ssh-banners/postgres.png`** — A serene subterranean crystal archive chamber guarded by a monumental carved sapphire-and-gold fantasy elephant beneath hanging warm lanterns.
@@ -116,10 +116,10 @@ Prepend the matching **Prefix** and append the **Negative Rules** to every promp
 16. **`ssh-banners/obsidian-sync.png`** — A ring of slender faceted obsidian monoliths floating gently above a dark chasm, linked together by delicate shimmering threads of amethyst and emerald light.
 17. **`ssh-banners/smtp.png`** — A midnight stone owlery tower window opening onto a starry sky as two gentle barn owls take flight carrying tiny wax-sealed parchment scrolls.
 18. **`ssh-banners/storehouse.png`** — A warm, cozy timber-framed fantasy guild storehouse glowing with hanging brass lanterns, stacked wooden crates, barrels, rolled tapestries, and gleaming relics.
-19. **`ssh-banners/rtxserver.png`** — A warm arcane workshop blending a glowing emerald crystal-hearth forge on one side with wooden shelves of enchanted golden magic-lantern reels on the other.
-20. **`ssh-banners/RTX-Greed.png`** — A majestic emerald-eyed fantasy dragon resting comfortably atop a shimmering hoard of golden coins, jeweled chalices, and glowing emerald crystals inside a shadowed cavern.
-21. **`ssh-banners/x1-carbon.png`** — A wayfarer's quiet cliffside camp desk in twilight featuring an open leather grimoire, glowing brass compass, and tiny camp lantern overlooking a starry horizon.
-22. **`ssh-banners/phone.png`** — A serene close-up of a tiny ornate pocket lantern and glowing gilded scrying mirror resting gently upon dark mossy bark under falling golden stardust.
+19. **`ssh-banners/lust.png`** — A warm arcane workshop blending a glowing emerald crystal-hearth forge on one side with wooden shelves of enchanted golden magic-lantern reels on the other.
+20. **`ssh-banners/greed.png`** — A majestic emerald-eyed fantasy dragon resting comfortably atop a shimmering hoard of golden coins, jeweled chalices, and glowing emerald crystals inside a shadowed cavern.
+21. **`ssh-banners/envy.png`** — A wayfarer's quiet cliffside camp desk in twilight featuring an open leather grimoire, glowing brass compass, and tiny camp lantern overlooking a starry horizon.
+22. **`ssh-banners/wrath.png`** — A serene close-up of a tiny ornate pocket lantern and glowing gilded scrying mirror resting gently upon dark mossy bark under falling golden stardust.
 
 ---
 
@@ -162,12 +162,12 @@ Prepend the matching **Prefix** and append the **Negative Rules** to every promp
 
 *All use `[STYLE] ... [NEG]` with calm negative space in OS clock/icon areas.*
 
-1. **`devices/rtx-greed-wallpaper.png`** *(16:9, `3840×2160`)* — Sweeping dark-paper fantasy vista inside a majestic dragon's cavern sanctuary: towering emerald crystal formations glowing softly along the left and right walls, warm burnished-gold treasure glinting in the lower right alcove, and a serene shadowy dragon silhouette resting peacefully in the midground.
-2. **`devices/rtx-greed-lockscreen.png`** *(16:9, `3840×2160`)* — Quiet, dramatic close-up of a grand sealed runic obsidian dragon-hoard archway framed by subtle golden filigree along the edges, leaving the center calm dark charcoal slate paper for the Hyprlock clock and password prompt.
-3. **`devices/x1-carbon-wallpaper.png`** *(16:10, `3840×2400`)* — Moonlit high mountain ridge overlooking the distant softly glowing emerald spires of the Expedition citadel across a misty valley, framed by dark pine silhouettes on the right.
-4. **`devices/x1-carbon-lockscreen.png`** *(16:10, `3840×2400`)* — A single antique brass traveler's lantern hanging gracefully from a dark pine branch in the upper-left corner, casting warm golden and soft emerald light across calm textured charcoal night sky.
-5. **`devices/phone-wallpaper.png`** *(9:19.5 vertical, `1440×3120`)* — Vertical fantasy vista of a slender mossy stone watchtower rising gracefully from mist-filled pine woods in the lower half toward an expansive calm dark charcoal sky dusted with delicate emerald aurora and warm gold stars.
-6. **`devices/phone-lockscreen.png`** *(9:19.5 vertical, `1440×3120`)* — Vertical composition with a floating glowing enchanted key and small brass lantern suspended peacefully in the lower third amid dark forest mist, while the upper half remains uncluttered starry dark charcoal paper for the Android lock clock.
+1. **`devices/greed-wallpaper.png`** *(16:9, `3840×2160`)* — Sweeping dark-paper fantasy vista inside a majestic dragon's cavern sanctuary: towering emerald crystal formations glowing softly along the left and right walls, warm burnished-gold treasure glinting in the lower right alcove, and a serene shadowy dragon silhouette resting peacefully in the midground.
+2. **`devices/greed-lockscreen.png`** *(16:9, `3840×2160`)* — Quiet, dramatic close-up of a grand sealed runic obsidian dragon-hoard archway framed by subtle golden filigree along the edges, leaving the center calm dark charcoal slate paper for the Hyprlock clock and password prompt.
+3. **`devices/envy-wallpaper.png`** *(16:10, `3840×2400`)* — Moonlit high mountain ridge overlooking the distant softly glowing emerald spires of the Expedition citadel across a misty valley, framed by dark pine silhouettes on the right.
+4. **`devices/envy-lockscreen.png`** *(16:10, `3840×2400`)* — A single antique brass traveler's lantern hanging gracefully from a dark pine branch in the upper-left corner, casting warm golden and soft emerald light across calm textured charcoal night sky.
+5. **`devices/wrath-wallpaper.png`** *(9:19.5 vertical, `1440×3120`)* — Vertical fantasy vista of a slender mossy stone watchtower rising gracefully from mist-filled pine woods in the lower half toward an expansive calm dark charcoal sky dusted with delicate emerald aurora and warm gold stars.
+6. **`devices/wrath-lockscreen.png`** *(9:19.5 vertical, `1440×3120`)* — Vertical composition with a floating glowing enchanted key and small brass lantern suspended peacefully in the lower third amid dark forest mist, while the upper half remains uncluttered starry dark charcoal paper for the Android lock clock.
 
 ---
 

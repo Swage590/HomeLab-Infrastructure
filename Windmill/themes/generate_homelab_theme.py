@@ -1,13 +1,13 @@
 # requirements:
 # paramiko
 # requests
-"""Windmill on-demand / scheduled script: Local Homelab Theme Factory (RTX-Greed).
+"""Windmill on-demand / scheduled script: Local Homelab Theme Factory (greed).
 
-Orchestrates an end-to-end local theme pack generation run on RTX-Greed:
+Orchestrates an end-to-end local theme pack generation run on greed:
   1. Optional Phase A (LLM prompt expansion): if `prompts.yaml` is missing (or
-     `expand_prompts=True`), runs `Themes/expand-prompts.py` on RTX-Greed against
+     `expand_prompts=True`), runs `Themes/expand-prompts.py` on greed against
      `http://llm.swage/v1` while llama-server is still running.
-  2. Phase B (Local image generation): runs `Themes/generate-theme.py` on RTX-Greed,
+  2. Phase B (Local image generation): runs `Themes/generate-theme.py` on greed,
      which cooperatively acquires `gpu-lease` (waits for Hermes `/slots` idle with a
      45s quiet window if solo LLM host), generates all missing slots using
      `stable-diffusion.cpp` (FLUX.1-schnell draft or FLUX.1-dev final), builds/mattes/
@@ -33,7 +33,7 @@ def main(
     quiet_secs: int = 45,
     expand_prompts: bool = False,
     force_regenerate: bool = False,
-    rtx_greed_host: str = "10.59.20.31",
+    greed_host: str = "10.59.20.31",
     ssh_user: str = "swage",
     ssh_key_path: str = "/home/swage/.ssh/id_ed25519",
     repo_dir: str = "/home/swage/HomeLab-Infrastructure",
@@ -44,7 +44,7 @@ def main(
 
     client = paramiko.SSHClient()
     client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-    client.connect(hostname=rtx_greed_host, username=ssh_user, key_filename=ssh_key_path, timeout=15)
+    client.connect(hostname=greed_host, username=ssh_user, key_filename=ssh_key_path, timeout=15)
 
     def run_remote(cmd: str) -> tuple[int, str, str]:
         _, stdout, stderr = client.exec_command(cmd)
@@ -52,7 +52,7 @@ def main(
         return rc, stdout.read().decode("utf-8", errors="replace"), stderr.read().decode("utf-8", errors="replace")
 
     try:
-        # 1. Sync latest theme prompts & scripts on RTX-Greed
+        # 1. Sync latest theme prompts & scripts on greed
         rc, out, err = run_remote(f"cd {shlex.quote(repo_dir)} && git pull --ff-only || true")
 
         # 2. Optional Qwen4 prompt expansion while llama-server is still hot

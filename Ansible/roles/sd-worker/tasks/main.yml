@@ -1,6 +1,6 @@
 ---
 # Deploy stable-diffusion.cpp (sd-cli + sd-server) and model cache structure on
-# RTX-Greed. Uses Vulkan backend for zero CUDA toolkit churn on Arch/Omarchy.
+# greed. Uses Vulkan backend for zero CUDA toolkit churn on Arch/Omarchy.
 
 - name: Configure stable-diffusion.cpp image generation worker
   when: ansible_facts['os_family'] in ["Archlinux", "Debian"]

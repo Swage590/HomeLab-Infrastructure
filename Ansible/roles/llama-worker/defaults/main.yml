@@ -1,7 +1,7 @@
 ---
 # Stateless llama.cpp inference worker defaults.
-# Supports both Arch Linux (`RTX-Greed`, RTX 5070 Ti + 64 GB DDR5) and
-# Debian/Ubuntu (`rtxserver`, RTX 3060 12 GB — overridden in host_vars/rtxserver/llama_worker.yml).
+# Supports both Arch Linux (`greed`, RTX 5070 Ti + 64 GB DDR5) and
+# Debian/Ubuntu (`lust`, RTX 3060 12 GB — overridden in host_vars/lust/llama_worker.yml).
 #
 # Pooled behind Traefik http://llm.swage/v1 (External-Ingress/LLM-Pool.yaml).
 
@@ -17,7 +17,7 @@ llama_worker_description: "llama.cpp Worker - Qwen4-35B-A3B"
 llama_worker_host: "0.0.0.0"
 llama_worker_port: 11435
 
-# Tuned defaults (RTX 5070 Ti 16 GB + 64 GB DDR5 on RTX-Greed; overridden on rtxserver)
+# Tuned defaults (RTX 5070 Ti 16 GB + 64 GB DDR5 on greed; overridden on lust)
 llama_worker_ctx_size: 131072
 llama_worker_parallel: 1
 llama_worker_ncmoe: 24
@@ -25,7 +25,7 @@ llama_worker_moe_cache_mib: 2048
 llama_worker_lazy_mode: false
 llama_worker_autostart: false
 
-# Idle / GPU-usage guard (yields GPU on interactive desktop workstations like RTX-Greed)
+# Idle / GPU-usage guard (yields GPU on interactive desktop workstations like greed)
 llama_worker_guard_enabled: true
 llama_worker_guard_interval: "15s"
 llama_worker_gpu_busy_vram_mib: 1500
@@ -41,7 +41,7 @@ llama_worker_busy_processes:
   - blender
   - resolve
 
-# Legacy Hermes services to disable/retire when converting rtxserver to a pure worker
+# Legacy Hermes services to disable/retire when converting lust to a pure worker
 llama_worker_retire_legacy_hermes: false
 llama_worker_legacy_user_units:
   - hermes-gateway.service

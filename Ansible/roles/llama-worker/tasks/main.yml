@@ -1,7 +1,7 @@
 ---
 # Stateless llama.cpp inference worker role for pooled GPU nodes:
-#   - RTX-Greed (Arch Linux / Omarchy, RTX 5070 Ti + GPU yield guard)
-#   - rtxserver (Ubuntu, RTX 3060 12 GB, always-on baseline)
+#   - greed (Arch Linux / Omarchy, RTX 5070 Ti + GPU yield guard)
+#   - lust (Ubuntu, RTX 3060 12 GB, always-on baseline)
 # Skips Windows or unsupported OS families automatically.
 
 - name: Configure stateless llama.cpp worker (Linux GPU nodes)

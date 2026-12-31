@@ -1,8 +1,8 @@
 ---
-# Hermes Management Plane role — runs on the dedicated `Hermes` Proxmox HA VM
+# Hermes Management Plane role — runs on the dedicated `hermes` Proxmox HA VM
 # (10.59.20.14). Zero local GPU dependency: Gemini 4 Neon / 3.8 Flash handle
 # orchestration & auxiliary tasks, while `local-pool` delegates inference to
-# Traefik's pooled `http://llm.swage/v1` (RTX-Greed + rtxserver).
+# Traefik's pooled `http://llm.swage/v1` (greed + lust).
 
 hermes_owner: swage
 hermes_home: "/home/{{ hermes_owner }}/.hermes"
@@ -31,10 +31,10 @@ hermes_oidc_client_id: "hermes-webapp"
 # Reverse proxies allowed to supply X-Forwarded-Proto / X-Forwarded-For
 # (required so Authentik OIDC cookies get Secure/SameSite=None behind k3s Traefik)
 hermes_dashboard_trusted_proxies:
-  - "10.59.20.221"  # Shadow-Knight (k3s / Traefik)
-  - "10.59.20.222"  # Shadow-Warrior (k3s / Traefik)
-  - "10.59.20.223"  # Shadow-Paladin (k3s / Traefik)
-  - "10.59.20.224"  # Shadow-Barbarian (k3s / Traefik)
+  - "10.59.20.221"  # shadow-knight (k3s / Traefik)
+  - "10.59.20.222"  # shadow-warrior (k3s / Traefik)
+  - "10.59.20.223"  # shadow-paladin (k3s / Traefik)
+  - "10.59.20.224"  # shadow-barbarian (k3s / Traefik)
   - "10.42.0.0/16"  # k3s pod CIDR
 
 # Hermes catalog plugins ensured installed and enabled on the management plane
@@ -87,11 +87,11 @@ hermes_reviewer_toolsets:
   - skills
   - memory
 
-# Local GPU pool worker profile (pooled RTX-Greed + rtxserver via http://llm.swage/v1)
+# Local GPU pool worker profile (pooled greed + lust via http://llm.swage/v1)
 hermes_worker_profile: "local-pool"
 hermes_worker_description: >-
   Local Qwen4-35B-A3B execution and automated-review worker (pooled across
-  RTX-Greed and rtxserver): implements Ansible, Terraform, Flux/Kubernetes,
+  greed and lust): implements Ansible, Terraform, Flux/Kubernetes,
   scripts, and file edits, and runs automated sdlc-review + approved PR merges
   and live applies.
 hermes_worker_max_turns: 120

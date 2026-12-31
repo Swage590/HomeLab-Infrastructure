@@ -1,5 +1,5 @@
 ---
-# Local stable-diffusion.cpp image generation worker defaults (RTX-Greed).
+# Local stable-diffusion.cpp image generation worker defaults (greed).
 # Shares ~/llama-worker/ with llama.cpp and coordinates GPU access via `gpu-lease`.
 
 sd_worker_owner: swage

@@ -6,7 +6,7 @@
 # directory read-only into Gatus at /config/infra so new hosts appear
 # automatically on every `./tf.sh apply` with zero manual UI edits.
 #
-# Client devices (phone, RTX-Greed, x1-carbon) live outside Terraform and are
+# Client devices (wrath, greed, envy) live outside Terraform and are
 # intentionally excluded from the status portal.
 # ============================================================================
 
