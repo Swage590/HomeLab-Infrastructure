@@ -95,7 +95,7 @@ omarchy_client_monitors:
     cm: "hdr"
     sdr_min_luminance: 0.005
     sdr_max_luminance: 200
-    vrr: 2
+    vrr: 3
   - output: "desc:Microstep MSI MP275Q PC3M254300097"
     mode: "2560x1440@99.95"
     position: "0x0"
