@@ -53,7 +53,7 @@ omarchy_client_background: "02-ink-horse.webp"
 # Per-host ASCII screensaver banner generated via figurine (from roles/base/files/figurine).
 # Override omarchy_client_screensaver_text per host in host_vars if desired.
 omarchy_client_screensaver_text: "{{ inventory_hostname | upper }}"
-omarchy_client_screensaver_font: "3d.flf"
+omarchy_client_screensaver_font: "Doh.flf"
 
 # Permanent Hyprland toggles under ~/.local/state/omarchy/toggles/hypr/
 omarchy_client_hypr_toggles:
