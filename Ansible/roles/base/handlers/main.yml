@@ -15,6 +15,11 @@
 - name: Rebuild Plymouth theme
   ansible.builtin.shell: |
     if command -v plymouth-set-default-theme >/dev/null 2>&1; then
-      plymouth-set-default-theme -R expedition
+      if command -v limine-mkinitcpio >/dev/null 2>&1; then
+        plymouth-set-default-theme expedition
+        limine-mkinitcpio
+      else
+        plymouth-set-default-theme -R expedition
+      fi
     fi
   changed_when: true

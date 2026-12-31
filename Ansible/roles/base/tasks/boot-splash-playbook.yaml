@@ -81,6 +81,19 @@
             - { src: "plymouth-spinner.png", dest: "spinner.png" }
           notify: Rebuild Plymouth theme
 
+        - name: Copy Plymouth dialog UI images (lock, entry box, bullet)
+          ansible.builtin.copy:
+            src: "plymouth/{{ item }}"
+            dest: "/usr/share/plymouth/themes/expedition/{{ item }}"
+            owner: root
+            group: root
+            mode: "0644"
+          loop:
+            - entry.png
+            - bullet.png
+            - lock.png
+          notify: Rebuild Plymouth theme
+
         - name: Write expedition.plymouth descriptor
           ansible.builtin.copy:
             dest: /usr/share/plymouth/themes/expedition/expedition.plymouth
@@ -96,9 +109,11 @@
               [script]
               ImageDir=/usr/share/plymouth/themes/expedition
               ScriptFile=/usr/share/plymouth/themes/expedition/expedition.script
+              Font=Sans 12
+              MonospaceFont=monospace 12
           notify: Rebuild Plymouth theme
 
-        - name: Write expedition.script (static background + emblem + rotating rune spinner)
+        - name: Write expedition.script (background, emblem, spinner, LUKS password & message UI)
           ansible.builtin.copy:
             dest: /usr/share/plymouth/themes/expedition/expedition.script
             owner: root
@@ -109,26 +124,228 @@
               Window.SetBackgroundBottomColor(0.086, 0.098, 0.114);
 
               bg_image = Image("background.png");
-              scaled_bg = bg_image.Scale(Window.GetWidth(), Window.GetHeight());
-              bg_sprite = Sprite(scaled_bg);
+              bg_sprite = Sprite();
               bg_sprite.SetZ(-100);
 
               emblem_image = Image("emblem.png");
               emblem_sprite = Sprite(emblem_image);
-              emblem_sprite.SetX(Window.GetWidth() / 2 - emblem_image.GetWidth() / 2);
-              emblem_sprite.SetY(Window.GetHeight() / 2 - emblem_image.GetHeight() / 2 - 40);
               emblem_sprite.SetZ(10);
 
               spinner_image = Image("spinner.png");
               spinner_sprite = Sprite(spinner_image);
-              spinner_sprite.SetX(Window.GetWidth() / 2 - spinner_image.GetWidth() / 2);
-              spinner_sprite.SetY(Window.GetHeight() / 2 + emblem_image.GetHeight() / 2 + 10);
               spinner_sprite.SetZ(20);
 
-              angle = 0;
-              fun refresh_callback() {
-                angle += 0.08;
-                spinner_sprite.SetImage(spinner_image.Rotate(angle));
+              # Password / question dialog assets
+              entry_image = Image("entry.png");
+              entry_sprite = Sprite(entry_image);
+              entry_sprite.SetOpacity(0);
+
+              lock_raw = Image("lock.png");
+              lock_h = entry_image.GetHeight() * 0.78;
+              lock_w = lock_raw.GetWidth() * (lock_h / lock_raw.GetHeight());
+              lock_image = lock_raw.Scale(lock_w, lock_h);
+              lock_sprite = Sprite(lock_image);
+              lock_sprite.SetOpacity(0);
+
+              bullet_image = Image("bullet.png").Scale(10, 10);
+              bullet.sprites = [];
+
+              prompt_sprite = Sprite();
+              prompt_sprite.SetOpacity(0);
+
+              question_sprite = Sprite();
+              question_sprite.SetOpacity(0);
+
+              message_sprite = Sprite();
+              message_sprite.SetOpacity(0);
+
+              global.angle = 0;
+              global.dialog_active = 0;
+              global.layout_x = -1;
+              global.layout_y = -1;
+              global.layout_w = 0;
+              global.layout_h = 0;
+              global.entry_x = 0;
+              global.entry_y = 0;
+              global.emblem_bottom = 0;
+              global.prompt_img = 0;
+              global.message_img = 0;
+
+              fun position_bullet(index) {
+                bullet.sprites[index].SetPosition(
+                  global.entry_x + 20 + index * 16,
+                  global.entry_y + entry_image.GetHeight() / 2 - 5,
+                  10002
+                );
               }
+
+              fun position_prompt() {
+                if (global.prompt_img) {
+                  prompt_sprite.SetPosition(
+                    global.layout_x + global.layout_w / 2 - global.prompt_img.GetWidth() / 2,
+                    global.emblem_bottom + 18,
+                    10001
+                  );
+                }
+              }
+
+              fun position_message() {
+                if (global.message_img) {
+                  message_sprite.SetPosition(
+                    global.layout_x + global.layout_w / 2 - global.message_img.GetWidth() / 2,
+                    global.emblem_bottom + 165,
+                    10000
+                  );
+                }
+              }
+
+              fun layout() {
+                global.layout_x = Window.GetX();
+                global.layout_y = Window.GetY();
+                global.layout_w = Window.GetWidth();
+                global.layout_h = Window.GetHeight();
+
+                cx = global.layout_x + global.layout_w / 2;
+                cy = global.layout_y + global.layout_h / 2;
+
+                scaled_bg = bg_image.Scale(global.layout_w, global.layout_h);
+                bg_sprite.SetImage(scaled_bg);
+                bg_sprite.SetPosition(global.layout_x, global.layout_y, -100);
+
+                emblem_x = cx - emblem_image.GetWidth() / 2;
+                emblem_y = cy - emblem_image.GetHeight() / 2 - 40;
+                emblem_sprite.SetPosition(emblem_x, emblem_y, 10);
+                global.emblem_bottom = emblem_y + emblem_image.GetHeight();
+
+                spinner_sprite.SetPosition(
+                  cx - spinner_image.GetWidth() / 2,
+                  global.emblem_bottom + 18,
+                  20
+                );
+
+                global.entry_x = cx - entry_image.GetWidth() / 2;
+                global.entry_y = global.emblem_bottom + 52;
+                entry_sprite.SetPosition(global.entry_x, global.entry_y, 10001);
+
+                lock_sprite.SetPosition(
+                  global.entry_x - lock_w - 14,
+                  global.entry_y + entry_image.GetHeight() / 2 - lock_h / 2,
+                  10001
+                );
+
+                for (index = 0; bullet.sprites[index]; index++) {
+                  position_bullet(index);
+                }
+
+                position_prompt();
+                position_message();
+              }
+
+              layout();
+
+              fun hide_dialog() {
+                global.dialog_active = 0;
+                entry_sprite.SetOpacity(0);
+                lock_sprite.SetOpacity(0);
+                prompt_sprite.SetOpacity(0);
+                question_sprite.SetOpacity(0);
+                for (index = 0; bullet.sprites[index]; index++) {
+                  bullet.sprites[index].SetOpacity(0);
+                }
+                spinner_sprite.SetOpacity(1);
+              }
+
+              fun show_dialog(prompt_text) {
+                global.dialog_active = 1;
+                spinner_sprite.SetOpacity(0);
+                entry_sprite.SetOpacity(1);
+                lock_sprite.SetOpacity(1);
+
+                label = prompt_text;
+                if (!label || label == "") {
+                  label = "Enter passphrase";
+                }
+                global.prompt_img = Image.Text(label, 0.918, 0.902, 0.875);
+                prompt_sprite.SetImage(global.prompt_img);
+                position_prompt();
+                prompt_sprite.SetOpacity(1);
+              }
+
+              fun display_normal_callback() {
+                hide_dialog();
+              }
+
+              fun display_password_callback(prompt, bullets) {
+                show_dialog(prompt);
+                question_sprite.SetOpacity(0);
+
+                for (index = 0; bullet.sprites[index]; index++) {
+                  bullet.sprites[index].SetOpacity(0);
+                }
+
+                max_bullets = 20;
+                count = bullets;
+                if (count > max_bullets) {
+                  count = max_bullets;
+                }
+
+                for (index = 0; index < count; index++) {
+                  if (!bullet.sprites[index]) {
+                    bullet.sprites[index] = Sprite(bullet_image);
+                    position_bullet(index);
+                  }
+                  bullet.sprites[index].SetOpacity(1);
+                }
+              }
+
+              fun display_question_callback(prompt, entry_text) {
+                show_dialog(prompt);
+                for (index = 0; bullet.sprites[index]; index++) {
+                  bullet.sprites[index].SetOpacity(0);
+                }
+                if (entry_text && entry_text != "") {
+                  q_img = Image.Text(entry_text, 0.918, 0.902, 0.875);
+                  question_sprite.SetImage(q_img);
+                  question_sprite.SetPosition(
+                    global.entry_x + 16,
+                    global.entry_y + entry_image.GetHeight() / 2 - q_img.GetHeight() / 2,
+                    10002
+                  );
+                  question_sprite.SetOpacity(1);
+                } else {
+                  question_sprite.SetOpacity(0);
+                }
+              }
+
+              fun display_message_callback(text) {
+                if (text && text != "") {
+                  global.message_img = Image.Text(text, 0.918, 0.902, 0.875);
+                  message_sprite.SetImage(global.message_img);
+                  position_message();
+                  message_sprite.SetOpacity(1);
+                }
+              }
+
+              fun hide_message_callback(text) {
+                message_sprite.SetOpacity(0);
+              }
+
+              fun refresh_callback() {
+                if (Window.GetWidth() != global.layout_w || Window.GetHeight() != global.layout_h ||
+                    Window.GetX() != global.layout_x || Window.GetY() != global.layout_y) {
+                  layout();
+                }
+
+                if (global.dialog_active == 0) {
+                  global.angle += 0.08;
+                  spinner_sprite.SetImage(spinner_image.Rotate(global.angle));
+                }
+              }
+
               Plymouth.SetRefreshFunction(refresh_callback);
+              Plymouth.SetDisplayNormalFunction(display_normal_callback);
+              Plymouth.SetDisplayPasswordFunction(display_password_callback);
+              Plymouth.SetDisplayQuestionFunction(display_question_callback);
+              Plymouth.SetDisplayMessageFunction(display_message_callback);
+              Plymouth.SetHideMessageFunction(hide_message_callback);
           notify: Rebuild Plymouth theme
