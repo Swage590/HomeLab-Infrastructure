@@ -59,3 +59,31 @@
         scope: global
         value: "false"
       when: not (jumpbox_git_signing_enabled | default(true) | bool)
+
+    - name: Configure Git SSH transport for GitHub repos
+      when: jumpbox_git_ssh_enabled | default(true) | bool
+      block:
+        - name: Rewrite owned GitHub HTTPS URLs to SSH
+          community.general.git_config:
+            name: "url.git@github.com:{{ jumpbox_git_ssh_github_owner }}/.insteadOf"
+            scope: global
+            value: "https://github.com/{{ jumpbox_git_ssh_github_owner }}/"
+
+        - name: Check which managed homelab Git repos exist locally
+          ansible.builtin.stat:
+            path: "~/{{ item.dir }}/.git"
+          loop: "{{ jumpbox_git_ssh_repos }}"
+          loop_control:
+            label: "{{ item.dir }}"
+          register: _jumpbox_git_repo_stats
+
+        - name: Point managed homelab repo origin remotes to SSH
+          community.general.git_config:
+            name: remote.origin.url
+            scope: local
+            repo: "{{ item.stat.path | dirname }}"
+            value: "{{ item.item.url }}"
+          loop: "{{ _jumpbox_git_repo_stats.results }}"
+          loop_control:
+            label: "{{ item.item.dir }}"
+          when: item.stat.exists
