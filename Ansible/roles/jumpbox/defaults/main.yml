@@ -24,6 +24,18 @@ jumpbox_kubelogin_version: ""
 # Target user for kubeconfig installation (~/.kube/config)
 jumpbox_kubeconfig_user: "swage"
 
+# OIDC-only kubeconfig mode (Phase 5B): when true (and hermes_kubeconfig is not
+# defined), render ~/.kube/config using int128/kubelogin PKCE auth and a RAM-only
+# token cache under /run/user/<uid>/kubelogin (zero static client certs on disk;
+# break-glass admin kubeconfig remains in 1Password).
+jumpbox_kubeconfig_oidc_enabled: false
+jumpbox_kubeconfig_oidc_issuer_url: "https://auth.swages.net/application/o/k3s/"
+jumpbox_kubeconfig_oidc_client_id: "k3s-oidc"
+jumpbox_kubeconfig_oidc_scopes:
+  - profile
+  - email
+  - offline_access
+
 # Termux native packages installed via pkg(1) (never apt/python-apt on Termux).
 jumpbox_termux_packages:
   - git
