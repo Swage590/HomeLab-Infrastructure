@@ -80,11 +80,20 @@ deploy_script "f/homelab/flux_to_fluxer" \
   "Webhook bridge: format Flux CD generic events into Fluxer embeds" \
   "${SCRIPT_DIR}/flux_to_fluxer.py"
 
+deploy_script "f/homelab/sync_fluxer_avatars" \
+  "Sync user profile pictures from Fluxer (master) to assets.swages.net, Authentik, Homarr, BookStack, Emby, and Home Assistant" \
+  "${SCRIPT_DIR}/sync_fluxer_avatars.py"
+
 echo "=== [3/3] Creating/updating schedules ==="
 upsert_schedule "f/homelab/fluxer_wan_ip_watchdog_sched" \
   "f/homelab/fluxer_wan_ip_watchdog" \
   "0 */5 * * * *" \
   "Check outer public IPv4 every 5m and restart Fluxer StatefulSet on change"
+
+upsert_schedule "f/homelab/sync_fluxer_avatars_sched" \
+  "f/homelab/sync_fluxer_avatars" \
+  "0 */5 * * * *" \
+  "Sync user avatars from Fluxer (master) every 5m"
 
 echo ""
 echo "Done! Homelab scripts and schedules are live in Windmill workspace '${WINDMILL_WORKSPACE}'."
