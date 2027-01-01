@@ -5,5 +5,5 @@ certificates_ca_address_or_ip: "10.59.99.7"
 dns_servers:
   - "10.59.99.1"
 tld_domain: "dev-swage"
-email_domain: "dev-swages.cloud"
+email_domain: "dev-swage"
 emby_domain: "emby-dev.swages.net"

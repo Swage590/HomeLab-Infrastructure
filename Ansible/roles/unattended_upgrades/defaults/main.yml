@@ -3,7 +3,7 @@
 smtp_server: "smtp.swage"
 smtp_port: 25
 tld_domain: swage
-email_domain: swages.cloud
+email_domain: swage
 
 # Debian / Ubuntu (unattended-upgrades)
 unattended_config_src: "50unattended-upgrades.j2"

@@ -1,16 +1,21 @@
-- name: Ensure mailutils is uninstalled (Debian)
-  ansible.builtin.package:
-    name: mailutils
+- name: Purge local MTAs and legacy mailutils (Debian)
+  ansible.builtin.apt:
+    name:
+      - mailutils
+      - sendmail-base
+      - sendmail-bin
+      - postfix
+      - exim4
+      - exim4-base
+      - exim4-daemon-light
+      - exim4-daemon-heavy
+      - dma
+      - nullmailer
     state: absent
+    purge: true
   when: ansible_facts['os_family'] == "Debian"
 
-- name: Ensure sendmail is uninstalled (Debian)
-  ansible.builtin.package:
-    name: sendmail-base
-    state: absent
-  when: ansible_facts['os_family'] == "Debian"
-
-- name: Delete the sendmail file
+- name: Delete any leftover /usr/sbin/sendmail binary
   ansible.builtin.file:
     path: /usr/sbin/sendmail
     state: absent
@@ -21,7 +26,7 @@
     path: /usr/sbin/sendmail
 
 - name: Fail if sendmail is still present on host
-  when: sendmail.stat.exists
+  when: sendmail.stat.exists and not ansible_check_mode
   ansible.builtin.fail:
     msg: "This host still has sendmail installed!"
 
