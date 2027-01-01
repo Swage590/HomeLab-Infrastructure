@@ -32,9 +32,17 @@ FLUXER_STATEFULSET = "fluxer"
 VAULT_ADDR = os.environ.get("VAULT_ADDR", "https://vault.swage:8200")
 VAULT_K8S_ROLE = "windmill-worker"
 VAULT_NOTIFY_PATH = "homelab/windmill-workflows/notifications"
+VAULT_USER_STATUS_PATH = "homelab/windmill-workflows/user-status"
 
 
-def _notify_fluxer(title: str, description: str, color: int = 0xD8A657) -> None:
+def _notify_fluxer(
+    title: str,
+    description: str,
+    color: int = 0xD8A657,
+    vault_path: str = VAULT_NOTIFY_PATH,
+    username: str = "Windmill",
+    silent: bool = False,
+) -> None:
     """Best-effort Fluxer notification via Vault KV (silent on failure)."""
     try:
         jwt_path = Path("/var/run/secrets/kubernetes.io/serviceaccount/token")
@@ -57,7 +65,7 @@ def _notify_fluxer(title: str, description: str, color: int = 0xD8A657) -> None:
             return
         token = login.json()["auth"]["client_token"]
         kv = requests.get(
-            f"{VAULT_ADDR}/v1/kv/data/{VAULT_NOTIFY_PATH}",
+            f"{VAULT_ADDR}/v1/kv/data/{vault_path}",
             headers={"X-Vault-Token": token},
             verify=verify,
             timeout=8,
@@ -67,21 +75,22 @@ def _notify_fluxer(title: str, description: str, color: int = 0xD8A657) -> None:
         url = kv.json().get("data", {}).get("data", {}).get("webhook_url", "")
         if not url:
             return
-        requests.post(
-            url,
-            json={
-                "username": "Windmill",
-                "embeds": [
-                    {
-                        "title": title,
-                        "description": description,
-                        "color": color,
-                        "footer": {"text": "f/homelab/fluxer_wan_ip_watchdog"},
-                    }
-                ],
-            },
-            timeout=8,
-        )
+        body: dict[str, Any] = {
+            "username": username,
+            "allowed_mentions": {"parse": []},
+            "embeds": [
+                {
+                    "title": title,
+                    "description": description,
+                    "color": color,
+                    "footer": {"text": "ext-status.swages.net" if silent else "f/homelab/fluxer_wan_ip_watchdog"},
+                }
+            ],
+        }
+        if silent:
+            # MessageFlags.SUPPRESS_NOTIFICATIONS (1 << 12)
+            body["flags"] = 4096
+        requests.post(url, json=body, timeout=8)
     except Exception:
         pass
 
@@ -205,6 +214,16 @@ def main(dry_run: bool = False, force_restart: bool = False) -> dict[str, Any]:
             f"Outer public IPv4 changed from `{last_ip}` → `{current_ip}`.\n"
             f"Triggered rollout restart of `fluxer/statefulset/fluxer` so bundled LiveKit refreshes STUN.",
             color=0xD8A657,
+        )
+        # Silent user-facing notice in Expedition Chat `#status` (no IP addresses leaked)
+        _notify_fluxer(
+            "🌐 Network IP Updated — Brief Reconnect",
+            "Our ISP rotated the network address. Expedition Chat & Voice are briefly "
+            "reconnecting (~30s) so voice and video calls stay reachable.",
+            color=0xD8A657,
+            vault_path=VAULT_USER_STATUS_PATH,
+            username="Expedition Status",
+            silent=True,
         )
     return {
         "action": "restarted" if not dry_run else "would_restart",

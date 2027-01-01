@@ -13,6 +13,6 @@
     env:
       WATCHTOWER_NOTIFICATION_URL: "{{ watchtower_webhook_url | regex_replace('^https://', 'generic://') }}?template=json&titlekey=username&messagekey=content"
       DOCKER_API_VERSION: "1.52"
-      WATCHTOWER_SCHEDULE: "0 0 4 * * *"
+      WATCHTOWER_SCHEDULE: "0 0 8 * * *"
       TZ: "America/New_York"
       WATCHTOWER_CLEANUP: "true"

@@ -58,6 +58,8 @@ groups:
   # Scoped to GCP external outage monitor (`lookout.swage`)
   cloud_monitor:
     gatus_discord_webhook_url: "op://Home Lab/Lookout Gatus Secrets/webhook_url"
+    # 1Password item "Notification Webhook: User-Relevant" (UUID required because op:// rejects ':')
+    gatus_public_status_webhook_url: "op://Home Lab/ptwd6scjx77qakzpegepjkwoay/credential"
     gatus_heartbeat_token: "op://Home Lab/Lookout Gatus Secrets/heartbeat_token"
 
   # FreeIPA-enrolled hosts authenticate swage sudo against FreeIPA rather than

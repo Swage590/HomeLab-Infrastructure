@@ -10,21 +10,38 @@ external_gatus_public_endpoints:
   - name: "Homelab Status (Gatus)"
     url: "https://status.swages.net"
     alert: true
+    public_alert: false
+  - name: "Expedition Chat"
+    url: "https://chat.swages.net"
+    alert: false
+    public_alert: true
+    public_description: "Expedition Chat & Voice (chat.swages.net) availability check"
+  - name: "Expedition Login (SSO)"
+    url: "https://auth.swages.net/-/health/live/"
+    alert: false
+    public_alert: true
+    public_description: "Single sign-on service (auth.swages.net) required to log into Expedition Chat"
   - name: "Homepage"
     url: "https://swages.net"
     alert: false
+    public_alert: false
   - name: "Home Assistant"
     url: "https://ha.swages.net"
     alert: false
+    public_alert: false
   - name: "Emby"
     url: "https://emby.swages.net"
     alert: false
+    public_alert: false
   - name: "BookStack"
     url: "https://bookstack.swages.net"
     alert: false
+    public_alert: false
   - name: "PhotoPrism"
     url: "https://photoprism.swages.net"
     alert: false
+    public_alert: false
   - name: "Blog"
     url: "https://blog.swages.net"
     alert: false
+    public_alert: false

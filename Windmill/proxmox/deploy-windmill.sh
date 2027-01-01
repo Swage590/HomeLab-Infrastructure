@@ -140,7 +140,7 @@ else
   api POST "/flows/create" --data "$FLOW_PAYLOAD" >/dev/null
 fi
 
-echo "=== [4/4] Creating/updating weekly schedule (Sunday 03:30 America/New_York, disabled by default) ==="
+echo "=== [4/4] Creating/updating weekly schedule (Sunday 08:30 America/New_York, disabled by default) ==="
 SCHED_PATH="f/proxmox/pve_rolling_update_weekly"
 SCHED_EXISTS="$(api GET "/schedules/exists/${SCHED_PATH}" 2>/dev/null || echo "false")"
 if [[ "$SCHED_EXISTS" == "true" ]]; then
@@ -150,13 +150,13 @@ else
     --arg p "$SCHED_PATH" \
     '{
       path: $p,
-      schedule: "0 30 3 * * SUN",
+      schedule: "0 30 8 * * SUN",
       timezone: "America/New_York",
       script_path: "f/proxmox/pve_rolling_update_flow",
       is_flow: true,
       args: {dry_run: false, allow_major_upgrade: false, include_firmware: true, nodes: ["knight", "warrior", "paladin", "barbarian"]},
       enabled: false,
-      summary: "Weekly Proxmox VE rolling update & reboot (Sunday 03:30 ET) — enable after verifying dry-run"
+      summary: "Weekly Proxmox VE rolling update & reboot (Sunday 08:30 ET) — enable after verifying dry-run"
     }')"
   api POST "/schedules/create" --data "$SCHED_PAYLOAD" >/dev/null
 fi
@@ -165,4 +165,4 @@ echo ""
 echo "Done! Deployed to Windmill workspace '${WINDMILL_WORKSPACE}':"
 echo "  - Script:   f/proxmox/pve_rolling_update"
 echo "  - Flow:     f/proxmox/pve_rolling_update_flow"
-echo "  - Schedule: f/proxmox/pve_rolling_update_weekly (Sunday 03:30 ET, disabled until you enable it)"
+echo "  - Schedule: f/proxmox/pve_rolling_update_weekly (Sunday 08:30 ET, disabled until you enable it)"

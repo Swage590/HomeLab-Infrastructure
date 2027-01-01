@@ -16,6 +16,36 @@ alerting:
       failure-threshold: 3
       success-threshold: 2
       send-on-resolved: true
+  # Silent (`flags: 4096`, SUPPRESS_NOTIFICATIONS) user-facing status updates
+  # in Expedition Chat `#status` — strictly scoped to services other users use.
+  custom:
+    url: "${PUBLIC_STATUS_WEBHOOK_URL}"
+    method: "POST"
+    headers:
+      Content-Type: "application/json"
+    body: |
+      {
+        "username": "Expedition Status",
+        "flags": 4096,
+        "allowed_mentions": {"parse": []},
+        "embeds": [
+          {
+            "title": "[ALERT_TRIGGERED_OR_RESOLVED] — [ENDPOINT_NAME]",
+            "description": "[ALERT_DESCRIPTION]\n\nLive out-of-band status: https://{{ external_gatus_public_domain }}",
+            "color": 3909754,
+            "footer": {"text": "ext-status.swages.net • Automated Status Update"}
+          }
+        ]
+      }
+    placeholders:
+      ALERT_TRIGGERED_OR_RESOLVED:
+        TRIGGERED: "🔴 Service Disruption"
+        RESOLVED: "🟢 Service Restored"
+    default-alert:
+      enabled: false
+      failure-threshold: 3
+      success-threshold: 2
+      send-on-resolved: true
 
 ui:
   title: "Swage External Lookout"
@@ -54,14 +84,24 @@ endpoints:
     conditions:
       - "[STATUS] == 200"
       - "[CERTIFICATE_EXPIRATION] > 48h"
-{% if ep.alert | default(false) %}
+{% if ep.alert | default(false) or ep.public_alert | default(false) %}
     alerts:
+{% if ep.alert | default(false) %}
       - type: discord
         enabled: true
         failure-threshold: 3
         success-threshold: 2
         send-on-resolved: true
         description: "Homelab unreachable from GCP Lookout — triage at https://{{ external_gatus_public_domain }} (check K3s vs Hermes heartbeats)"
+{% endif %}
+{% if ep.public_alert | default(false) %}
+      - type: custom
+        enabled: true
+        failure-threshold: 3
+        success-threshold: 2
+        send-on-resolved: true
+        description: "{{ ep.public_description | default(ep.name ~ ' health check') }}"
+{% endif %}
 {% endif %}
 {% endfor %}
 
