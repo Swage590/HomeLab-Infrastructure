@@ -19,7 +19,7 @@ policyset.serverCertSet.1.constraint.params.pattern=CN=[^,]+,.+
 policyset.serverCertSet.1.constraint.params.accept=true
 policyset.serverCertSet.1.default.class_id=subjectNameDefaultImpl
 policyset.serverCertSet.1.default.name=Subject Name Default
-policyset.serverCertSet.1.default.params.name=CN=$$request.req_subject_name.cn$$, O={{ ipa_realm }}
+policyset.serverCertSet.1.default.params.name=CN=$request.req_subject_name.cn$, O={{ ipa_realm }}
 policyset.serverCertSet.2.constraint.class_id=validityConstraintImpl
 policyset.serverCertSet.2.constraint.name=Validity Constraint
 policyset.serverCertSet.2.constraint.params.range=1830

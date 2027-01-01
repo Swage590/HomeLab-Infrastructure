@@ -1081,7 +1081,6 @@
     owner: root
     group: root
     mode: "0600"
-  when: _sclogin_prof_show.rc != 0
   run_once: true
 
 - name: Import scLogin PKINIT user certificate profile into FreeIPA
@@ -1097,11 +1096,19 @@
   changed_when: "'Imported profile' in _sclogin_prof_add.stdout"
   run_once: true
 
+- name: Update scLogin PKINIT user certificate profile in FreeIPA if already present
+  ansible.builtin.command:
+    cmd: ipa certprofile-mod scLogin --file=/tmp/scLogin.cfg
+  when: _sclogin_prof_show.rc == 0
+  register: _sclogin_prof_mod
+  failed_when: _sclogin_prof_mod.rc != 0 and 'no modifications to be performed' not in (_sclogin_prof_mod.stderr | default(''))
+  changed_when: _sclogin_prof_mod.rc == 0
+  run_once: true
+
 - name: Remove temporary scLogin profile file
   ansible.builtin.file:
     path: /tmp/scLogin.cfg
     state: absent
-  when: _sclogin_prof_show.rc != 0
   run_once: true
 
 - name: Inspect scLogin_homelab_admins CA ACL
