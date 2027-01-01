@@ -171,17 +171,8 @@ EOF
     TOKEN_LABEL="${USER_NAME}-tpm2"
     KEY_LABEL="${USER_NAME}-pkinit"
 
-    KEY_ID="$(pkcs11-tool --module "$MODULE" --token-label "$TOKEN_LABEL" --list-objects --type pubkey \
-      | awk -v lbl="$KEY_LABEL" '
-          $0 ~ "label:[[:space:]]*" lbl "$" { found=1 }
-          found && /ID:/ { print $2; exit }
-        ')"
-    if [[ -z "$KEY_ID" ]]; then
-      echo "ERROR: Could not find key ID for '${KEY_LABEL}' in token '${TOKEN_LABEL}'." >&2
-      exit 1
-    fi
-    echo "Importing signed certificate into token '${TOKEN_LABEL}' (key-id=${KEY_ID})..."
-    tpm2_ptool addcert --path="$STORE" --label="$TOKEN_LABEL" --key-id="$KEY_ID" "$CERT_IN"
+    echo "Importing signed certificate into token '${TOKEN_LABEL}' (key-label=${KEY_LABEL})..."
+    tpm2_ptool addcert --path="$STORE" --label="$TOKEN_LABEL" --key-label="$KEY_LABEL" "$CERT_IN"
     fix_perms
     echo "✅ Certificate imported! Current token objects:"
     pkcs11-tool --module "$MODULE" --token-label "$TOKEN_LABEL" --list-objects --type cert

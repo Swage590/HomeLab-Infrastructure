@@ -15,101 +15,111 @@
     tpm2_cert_path: "/tmp/{{ tpm2_user }}-pkinit.crt"
     tpm2_ipa_profile: scLogin
   tasks:
+    - name: Check whether signed certificate is already staged on workstation
+      ansible.builtin.stat:
+        path: "{{ tpm2_cert_path }}"
+      register: _cert_staged_stat
+
     - name: Verify CSR exists on workstation
       ansible.builtin.stat:
         path: "{{ tpm2_csr_path }}"
       register: _csr_stat
+      when: not _cert_staged_stat.stat.exists
 
     - name: Assert CSR is present (run `sudo freeipa-tpm2-enroll init` first)
       ansible.builtin.assert:
         that:
           - _csr_stat.stat.exists
         fail_msg: "{{ tpm2_csr_path }} not found on {{ inventory_hostname }} — run `sudo freeipa-tpm2-enroll init {{ tpm2_user }}` first."
+      when: not _cert_staged_stat.stat.exists
 
-    - name: Read public CSR from workstation
-      ansible.builtin.slurp:
-        src: "{{ tpm2_csr_path }}"
-      register: _csr_b64
+    - name: Sign CSR on IPA-1 when certificate is not yet staged
+      when: not _cert_staged_stat.stat.exists
+      block:
+        - name: Read public CSR from workstation
+          ansible.builtin.slurp:
+            src: "{{ tpm2_csr_path }}"
+          register: _csr_b64
 
-    - name: Resolve 1Password CLI binary on control node
-      ansible.builtin.shell:
-        cmd: command -v op-hermes || command -v op
-      delegate_to: localhost
-      become: false
-      register: _sign_op_cli
-      changed_when: false
-      run_once: true
+        - name: Resolve 1Password CLI binary on control node
+          ansible.builtin.shell:
+            cmd: command -v op-hermes || command -v op
+          delegate_to: localhost
+          become: false
+          register: _sign_op_cli
+          changed_when: false
+          run_once: true
 
-    - name: Fetch FreeIPA admin password from 1Password (control node)
-      ansible.builtin.command:
-        cmd: >-
-          {{ _sign_op_cli.stdout | trim }} item get 'FreeIPA Admin'
-          --vault Hermes --fields password --reveal
-      delegate_to: localhost
-      become: false
-      register: _sign_admin_pw
-      changed_when: false
-      no_log: true
-      run_once: true
+        - name: Fetch FreeIPA admin password from 1Password (control node)
+          ansible.builtin.command:
+            cmd: >-
+              {{ _sign_op_cli.stdout | trim }} item get 'FreeIPA Admin'
+              --vault Hermes --fields password --reveal
+          delegate_to: localhost
+          become: false
+          register: _sign_admin_pw
+          changed_when: false
+          no_log: true
+          run_once: true
 
-    - name: kinit admin on IPA-1
-      ansible.builtin.shell:
-        cmd: |
-          set -euo pipefail
-          printf '%s\n' '{{ _sign_admin_pw.stdout }}' | kinit admin
-      args:
-        executable: /bin/bash
-      delegate_to: ipa-1
-      become: true
-      changed_when: false
-      no_log: true
-      run_once: true
+        - name: kinit admin on IPA-1
+          ansible.builtin.shell:
+            cmd: |
+              set -euo pipefail
+              printf '%s\n' '{{ _sign_admin_pw.stdout }}' | kinit admin
+          args:
+            executable: /bin/bash
+          delegate_to: ipa-1
+          become: true
+          changed_when: false
+          no_log: true
+          run_once: true
 
-    - name: Write CSR to IPA-1 for signing
-      ansible.builtin.copy:
-        content: "{{ _csr_b64.content | b64decode }}"
-        dest: "/tmp/{{ inventory_hostname }}-{{ tpm2_user }}-pkinit.csr"
-        owner: root
-        group: root
-        mode: "0600"
-      delegate_to: ipa-1
-      become: true
+        - name: Write CSR to IPA-1 for signing
+          ansible.builtin.copy:
+            content: "{{ _csr_b64.content | b64decode }}"
+            dest: "/tmp/{{ inventory_hostname }}-{{ tpm2_user }}-pkinit.csr"
+            owner: root
+            group: root
+            mode: "0600"
+          delegate_to: ipa-1
+          become: true
 
-    - name: Sign PKINIT CSR on IPA-1 via scLogin profile (attaches to FreeIPA user)
-      ansible.builtin.command:
-        cmd: >-
-          ipa cert-request "/tmp/{{ inventory_hostname }}-{{ tpm2_user }}-pkinit.csr"
-          --principal={{ tpm2_user }}
-          --profile-id={{ tpm2_ipa_profile }}
-          --certificate-out="/tmp/{{ inventory_hostname }}-{{ tpm2_user }}-pkinit.crt"
-      delegate_to: ipa-1
-      become: true
-      register: _cert_req
+        - name: Sign PKINIT CSR on IPA-1 via scLogin profile (attaches to FreeIPA user)
+          ansible.builtin.command:
+            cmd: >-
+              ipa cert-request "/tmp/{{ inventory_hostname }}-{{ tpm2_user }}-pkinit.csr"
+              --principal={{ tpm2_user }}
+              --profile-id={{ tpm2_ipa_profile }}
+              --certificate-out="/tmp/{{ inventory_hostname }}-{{ tpm2_user }}-pkinit.crt"
+          delegate_to: ipa-1
+          become: true
+          register: _cert_req
 
-    - name: Read signed public certificate from IPA-1
-      ansible.builtin.slurp:
-        src: "/tmp/{{ inventory_hostname }}-{{ tpm2_user }}-pkinit.crt"
-      delegate_to: ipa-1
-      become: true
-      register: _cert_b64
+        - name: Read signed public certificate from IPA-1
+          ansible.builtin.slurp:
+            src: "/tmp/{{ inventory_hostname }}-{{ tpm2_user }}-pkinit.crt"
+          delegate_to: ipa-1
+          become: true
+          register: _cert_b64
 
-    - name: Clean up temporary CSR and cert on IPA-1
-      ansible.builtin.file:
-        path: "{{ item }}"
-        state: absent
-      loop:
-        - "/tmp/{{ inventory_hostname }}-{{ tpm2_user }}-pkinit.csr"
-        - "/tmp/{{ inventory_hostname }}-{{ tpm2_user }}-pkinit.crt"
-      delegate_to: ipa-1
-      become: true
+        - name: Clean up temporary CSR and cert on IPA-1
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: absent
+          loop:
+            - "/tmp/{{ inventory_hostname }}-{{ tpm2_user }}-pkinit.csr"
+            - "/tmp/{{ inventory_hostname }}-{{ tpm2_user }}-pkinit.crt"
+          delegate_to: ipa-1
+          become: true
 
-    - name: Copy signed certificate to workstation
-      ansible.builtin.copy:
-        content: "{{ _cert_b64.content | b64decode }}"
-        dest: "{{ tpm2_cert_path }}"
-        owner: root
-        group: root
-        mode: "0644"
+        - name: Copy signed certificate to workstation
+          ansible.builtin.copy:
+            content: "{{ _cert_b64.content | b64decode }}"
+            dest: "{{ tpm2_cert_path }}"
+            owner: root
+            group: root
+            mode: "0644"
 
     - name: Import signed certificate into workstation TPM2 PKCS#11 token
       ansible.builtin.command:
@@ -136,3 +146,4 @@
     - name: Display signed certificate summary
       ansible.builtin.debug:
         msg: "{{ _cert_req.stdout_lines }}"
+      when: _cert_req is defined and _cert_req.stdout_lines is defined
