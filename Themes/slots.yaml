@@ -52,15 +52,18 @@ slots:
     - { file: avatar-default.png, composition: portrait, entity: "Default Guest User Avatar (Authentik, Emby, BookStack fallback)" }
 
   icons:
-    # 1A. User-Facing Web Apps (15)
+    # 1A. User-Facing Web Apps (18)
     - { file: app-homepage.png, composition: icon, entity: "Homepage (swages.net central homelab dashboard & wayfinder)" }
     - { file: app-authentik.png, composition: icon, entity: "Authentik (auth.swages.net SSO identity provider & gatekeeper)" }
     - { file: app-blog.png, composition: icon, entity: "Swage's Blog (blog.swages.net personal writing & journal)" }
     - { file: app-bookstack.png, composition: icon, entity: "BookStack (bookstack.swages.net documentation wiki & library)" }
     - { file: app-windmill.png, composition: icon, entity: "Windmill (windmill.swages.net workflow & script automation engine)" }
+    - { file: app-fluxer.png, composition: icon, entity: "Fluxer (chat.swages.net self-hosted chat, voice & video platform)" }
     - { file: app-photoprism.png, composition: icon, entity: "PhotoPrism (photoprism.swages.net self-hosted photo gallery)" }
-    - { file: app-uptime-kuma.png, composition: icon, entity: "Uptime Kuma (status.swages.net uptime monitoring & health watch)" }
+    - { file: app-gatus.png, composition: icon, entity: "Gatus (status.swages.net GitOps uptime monitoring & status page)" }
+    - { file: app-uptime-kuma.png, composition: icon, entity: "Uptime Kuma (legacy uptime monitoring & health watch)" }
     - { file: app-home-assistant.png, composition: icon, entity: "Home Assistant (ha.swages.net smart home automation hub)" }
+    - { file: app-proxmox.png, composition: icon, entity: "Proxmox VE (Expedition virtualization cluster Web UI)" }
     - { file: app-emby.png, composition: icon, entity: "Emby (emby.swages.net self-hosted media & movie theater server)" }
     - { file: app-radarr.png, composition: icon, entity: "Radarr (radarr.swages.net movie collection manager)" }
     - { file: app-sonarr.png, composition: icon, entity: "Sonarr (sonarr.swages.net TV series collection manager)" }

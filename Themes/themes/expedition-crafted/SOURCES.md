@@ -4,7 +4,7 @@ Every asset in **`expedition-crafted`** is 100% **non-AI generated**, determinis
 
 ## 1. Hand-Coded Geometric Vectors (Original, CC0)
 - `brand/crest-emblem.png` — 8-point Expedition Compass Rose Crest (inline SVG)
-- `brand/crest-wide.png` — Horizontal Expedition Ornamental Banner Crest (inline SVG)
+- `brand/crest-wide.png` — Horizontal Expedition Crest + Cinzel Wordmark Lockup (ImageMagick + inline SVG crest)
 - `boot/plymouth-spinner.png` — 12-point Radially Symmetrical Arcane Compass Ring (inline SVG)
 
 ## 2. Official Software Logos (MIT / Apache-2.0 / Brand Assets)
@@ -14,11 +14,14 @@ Every asset in **`expedition-crafted`** is 100% **non-AI generated**, determinis
 | `icons/app-bookstack.png` | homarr-labs/dashboard-icons — BookStack (`dash:bookstack`) |
 | `icons/app-cleanuparr.png` | selfh.st/icons — Cleanuparr (`selfhst:cleanuparr`) |
 | `icons/app-emby.png` | homarr-labs/dashboard-icons — Emby (`dash:emby`) |
+| `icons/app-fluxer.png` | homarr-labs/dashboard-icons — Fluxer (`dash:fluxer`) |
+| `icons/app-gatus.png` | homarr-labs/dashboard-icons — Gatus (`dash:gatus`) |
 | `icons/app-home-assistant.png` | homarr-labs/dashboard-icons — Home Assistant (`dash:home-assistant`) |
 | `icons/app-homepage.png` | selfh.st/icons — Homepage (`selfhst:homepage`) |
 | `icons/app-llm-pool.png` | selfh.st/icons — llama.cpp (`selfhst:llama-cpp`) |
 | `icons/app-photoprism.png` | homarr-labs/dashboard-icons — PhotoPrism (`dash:photoprism`) |
 | `icons/app-prowlarr.png` | homarr-labs/dashboard-icons — Prowlarr (`dash:prowlarr`) |
+| `icons/app-proxmox.png` | homarr-labs/dashboard-icons — Proxmox VE (`dash:proxmox`) |
 | `icons/app-qbittorrent.png` | homarr-labs/dashboard-icons — qBittorrent (`dash:qbittorrent`) |
 | `icons/app-radarr.png` | homarr-labs/dashboard-icons — Radarr (`dash:radarr`) |
 | `icons/app-sonarr.png` | homarr-labs/dashboard-icons — Sonarr (`dash:sonarr`) |
@@ -31,10 +34,12 @@ Every asset in **`expedition-crafted`** is 100% **non-AI generated**, determinis
 | `icons/backend-traefik.png` | homarr-labs/dashboard-icons — Traefik (`dash:traefik`) |
 | `icons/backend-watchtower.png` | homarr-labs/dashboard-icons — Watchtower (`dash:watchtower`) |
 | `icons/host-ipa.png` | homarr-labs/dashboard-icons — FreeIPA (`dash:freeipa`) |
+| `icons/host-k3s-lb.png` | homarr-labs/dashboard-icons — Nginx (k3s API TCP LB) (`dash:nginx`) |
 | `icons/host-mariadb.png` | homarr-labs/dashboard-icons — MariaDB (`dash:mariadb`) |
 | `icons/host-obsidian-sync.png` | homarr-labs/dashboard-icons — Obsidian (`dash:obsidian`) |
 | `icons/host-op-connect.png` | homarr-labs/dashboard-icons — 1Password (`dash:1password`) |
 | `icons/host-postgres.png` | homarr-labs/dashboard-icons — PostgreSQL (`dash:postgres`) |
+| `icons/host-storehouse.png` | homarr-labs/dashboard-icons — Samba Server (Storehouse) (`dash:samba-server`) |
 | `icons/host-vault.png` | homarr-labs/dashboard-icons — HashiCorp Vault (`dash:hashicorp-vault`) |
 | `icons/hw-ucg-max.png` | homarr-labs/dashboard-icons — Ubiquiti UniFi (`dash:unifi`) |
 
@@ -46,12 +51,10 @@ Every asset in **`expedition-crafted`** is 100% **non-AI generated**, determinis
 | `icons/host-envy.png` | game-icons.net (CC BY 3.0) — emerald (`iconify:game-icons/emerald`) |
 | `icons/host-greed.png` | game-icons.net (CC BY 3.0) — dragon-head (`iconify:game-icons/dragon-head`) |
 | `icons/host-hermes.png` | game-icons.net (CC BY 3.0) — caduceus (`iconify:game-icons/caduceus`) |
-| `icons/host-k3s-lb.png` | game-icons.net (CC BY 3.0) — scales (`iconify:game-icons/scales`) |
 | `icons/host-knight.png` | game-icons.net (CC BY 3.0) — black-knight-helm (`iconify:game-icons/black-knight-helm`) |
 | `icons/host-lust.png` | game-icons.net (CC BY 3.0) — cauldron (`iconify:game-icons/cauldron`) |
 | `icons/host-paladin.png` | game-icons.net (CC BY 3.0) — winged-shield (`iconify:game-icons/winged-shield`) |
 | `icons/host-smtp.png` | game-icons.net (CC BY 3.0) — barn-owl (`iconify:game-icons/barn-owl`) |
-| `icons/host-storehouse.png` | game-icons.net (CC BY 3.0) — open-treasure-chest (`iconify:game-icons/open-treasure-chest`) |
 | `icons/host-warrior.png` | game-icons.net (CC BY 3.0) — battle-axe (`iconify:game-icons/battle-axe`) |
 | `icons/host-wrath.png` | game-icons.net (CC BY 3.0) — flame (`iconify:game-icons/flame`) |
 | `icons/hw-ha-host.png` | game-icons.net (CC BY 3.0) — lantern-flame (`iconify:game-icons/lantern-flame`) |
