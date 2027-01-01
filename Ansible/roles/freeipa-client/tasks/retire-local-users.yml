@@ -81,6 +81,20 @@
     fail_msg: "sudo -l -U {{ freeipa_client_sudo_verify_user }} did not resolve the IPA sudo rule — keep local entries and investigate"
     success_msg: "{{ freeipa_client_sudo_verify_user }} sudo policy resolves via IPA"
 
+# Optional opt-in termination of lingering user-manager sessions (e.g. pipewire,
+# dbus-broker left behind after logging out of a Wayland workstation session).
+# Default OFF so server runs never terminate running workloads automatically.
+- name: Terminate lingering systemd user sessions for legacy users (opt-in)
+  ansible.builtin.command:
+    cmd: "loginctl terminate-user {{ item }}"
+  loop: "{{ freeipa_client_legacy_users }}"
+  when:
+    - freeipa_client_terminate_legacy_sessions | default(false) | bool
+    - not ansible_check_mode
+  failed_when: false
+  changed_when: false
+  become: true
+
 # Inspect running processes of legacy users. Exclude:
 #   - Transient Ansible SSH session processes (sshd, shells, sudo, ps, user
 #     systemd manager / sd-pam).
