@@ -1049,7 +1049,7 @@
 
 - name: Create Kerberos service principals
   ansible.builtin.command:
-    cmd: ipa service-add {{ item.item }}
+    cmd: ipa service-add --force {{ item.item }}
   loop: "{{ _svc_show.results | default([]) }}"
   loop_control:
     label: "{{ item.item }}"
