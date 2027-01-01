@@ -38,16 +38,16 @@
     group: tss
     mode: "2770"
 
-- name: Grant krb5_child user ACL on /etc/tpm2_pkcs11 (for sqlite3.lock after supplementary group drop)
+- name: Grant sssd and krb5_child user ACLs on /etc/tpm2_pkcs11 (for sqlite3.lock after supplementary group drop)
   ansible.builtin.shell:
     cmd: |
       set -euo pipefail
-      setfacl -m "g:tss:rwX,d:g:tss:rwX,u:{{ item }}:rwX,d:u:{{ item }}:rwX" "{{ freeipa_client_tpm2_store }}"
+      setfacl -m "g:tss:rwX,d:g:tss:rwX,u:sssd:rwX,d:u:sssd:rwX,u:{{ item }}:rwX,d:u:{{ item }}:rwX" "{{ freeipa_client_tpm2_store }}"
       if [[ -f "{{ freeipa_client_tpm2_store }}/tpm2_pkcs11.sqlite3" ]]; then
-        setfacl -m "g:tss:rw,u:{{ item }}:rw" "{{ freeipa_client_tpm2_store }}/tpm2_pkcs11.sqlite3"
+        setfacl -m "g:tss:rw,u:sssd:rw,u:{{ item }}:rw" "{{ freeipa_client_tpm2_store }}/tpm2_pkcs11.sqlite3"
       fi
       if [[ -f "{{ freeipa_client_tpm2_store }}/tpm2_pkcs11.sqlite3.lock" ]]; then
-        setfacl -m "g:tss:rw,u:{{ item }}:rw" "{{ freeipa_client_tpm2_store }}/tpm2_pkcs11.sqlite3.lock"
+        setfacl -m "g:tss:rw,u:sssd:rw,u:{{ item }}:rw" "{{ freeipa_client_tpm2_store }}/tpm2_pkcs11.sqlite3.lock"
       fi
     executable: /bin/bash
   loop: "{{ freeipa_client_tpm2_extra_users | default([]) }}"
