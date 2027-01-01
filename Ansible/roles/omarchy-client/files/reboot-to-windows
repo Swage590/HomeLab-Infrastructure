@@ -18,4 +18,26 @@ if [[ -z $win_boot ]]; then
   exit 1
 fi
 
-sudo /usr/bin/efibootmgr -n "$win_boot" && systemctl reboot
+sudo /usr/bin/efibootmgr -n "$win_boot"
+
+# Gracefully close open GUI apps (especially Brave/Chromium) so browser
+# profiles flush cleanly and unlink SingletonLock before rebooting.
+if command -v omarchy-hyprland-window-close-all >/dev/null 2>&1; then
+  timeout 6s omarchy-hyprland-window-close-all --wait || true
+fi
+
+# Stop any background/prewarm Brave instance politely so it removes SingletonLock.
+systemctl --user stop omarchy-browser-prewarm.service 2>/dev/null || true
+if pgrep -u "$UID" -x brave >/dev/null 2>&1; then
+  pkill -TERM -u "$UID" -x brave || true
+  for _ in $(seq 1 20); do
+    pgrep -u "$UID" -x brave >/dev/null 2>&1 || break
+    sleep 0.25
+  done
+fi
+
+if command -v omarchy-system >/dev/null 2>&1; then
+  exec omarchy-system reboot
+else
+  exec systemctl reboot
+fi
