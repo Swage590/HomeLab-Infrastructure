@@ -11,7 +11,11 @@ pam_cert_auth = True
 pam_cert_db_path = /etc/ipa/ca.crt
 pam_cert_verification = no_ocsp
 p11_uri = pkcs11:token=swage-tpm2
-pam_p11_allowed_services = +sudo, +polkit-1, +greetd, +omarchy-login, +omarchy-lock-password, +login, +sshd
+# Enable TPM2 Hello-PIN on interactive workstation auth surfaces (login,
+# lockscreen, polkit GUI prompts, TTY). Deliberately omit `sudo` and `sshd` so
+# Ansible/SSH `sudo` continues authenticating with FreeIPA password from
+# 1Password while local `sudo` uses fingerprint (envy) / Howdy (greed).
+pam_p11_allowed_services = +polkit-1, +greetd, +omarchy-login, +omarchy-lock-password, +login
 offline_credentials_expiration = 0
 offline_failed_login_attempts = 5
 offline_failed_login_delay = 5
