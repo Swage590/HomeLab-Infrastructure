@@ -357,7 +357,7 @@ def _sync_bookstack_avatars(
             command=[
                 "sh",
                 "-c",
-                'printf "yes\\n" | php /app/www/artisan bookstack:refresh-avatar --email="$1" --force',
+                'printf "yes\\n" | s6-setuidgid abc php /app/www/artisan bookstack:refresh-avatar --email="$1" --force',
                 "_",
                 email,
             ],
