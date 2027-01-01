@@ -82,11 +82,40 @@
     success_msg: "{{ freeipa_client_sudo_verify_user }} sudo policy resolves via IPA"
 
 # Optional opt-in termination of lingering user-manager sessions (e.g. pipewire,
-# dbus-broker left behind after logging out of a Wayland workstation session).
+# dbus-broker, llama-swap left behind after logging out of a Wayland workstation).
 # Default OFF so server runs never terminate running workloads automatically.
-- name: Terminate lingering systemd user sessions for legacy users (opt-in)
-  ansible.builtin.command:
-    cmd: "loginctl terminate-user {{ item }}"
+# Temporarily pauses `loginctl linger` so systemd-logind does not immediately
+# respawn `user@<old-uid>.service`, then restores linger after UID migration.
+- name: Record systemd linger state for legacy users before terminating sessions
+  ansible.builtin.stat:
+    path: "/var/lib/systemd/linger/{{ item }}"
+  loop: "{{ freeipa_client_legacy_users }}"
+  register: _legacy_linger_before
+  when:
+    - freeipa_client_terminate_legacy_sessions | default(false) | bool
+  check_mode: false
+  become: true
+
+- name: Pause linger, terminate legacy user sessions, and wait for processes to drain (opt-in)
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      u="{{ item }}"
+      if [ -e "/var/lib/systemd/linger/$u" ]; then
+        loginctl disable-linger "$u" || true
+      fi
+      loginctl terminate-user "$u" || true
+      for _ in $(seq 1 20); do
+        rem="$(ps -u "$u" -o pid=,comm=,cgroup= 2>/dev/null \
+          | grep -vE '(/kubepods\.slice/|/system\.slice/docker-|/docker/)' \
+          | awk '{print $1, $2}' \
+          | grep -vE '^[[:space:]]*[0-9]+[[:space:]]+(sshd|sshd-session|bash|sh|sudo|sudo\.ws|ps|awk|grep|systemd|\(sd-pam\))[[:space:]]*$' \
+          || true)"
+        [ -z "$rem" ] && exit 0
+        sleep 0.5
+      done
+  args:
+    executable: /bin/bash
   loop: "{{ freeipa_client_legacy_users }}"
   when:
     - freeipa_client_terminate_legacy_sessions | default(false) | bool
@@ -121,7 +150,7 @@
   ansible.builtin.assert:
     that:
       - item.stdout_lines | length == 0
-    fail_msg: "Processes still running as {{ item.item }} (stop the service, e.g. hermes-gateway, before retiring)"
+    fail_msg: "Processes still running as {{ item.item }}: {{ item.stdout_lines | join(', ') }} (stop active services before retiring)"
     success_msg: "No active user processes for {{ item.item }}"
   loop: "{{ _legacy_procs.results }}"
   loop_control:
@@ -209,4 +238,20 @@
   register: _retire_atomic
   changed_when: "'CHANGED' in _retire_atomic.stdout"
   check_mode: false
+  become: true
+
+- name: Restore systemd linger for legacy users that had it enabled before cutover
+  ansible.builtin.command:
+    argv:
+      - loginctl
+      - enable-linger
+      - "{{ item.item }}"
+  loop: "{{ _legacy_linger_before.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when:
+    - freeipa_client_terminate_legacy_sessions | default(false) | bool
+    - not ansible_check_mode
+    - item.stat.exists | default(false)
+  changed_when: false
   become: true
