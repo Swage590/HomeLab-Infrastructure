@@ -1,3 +1,26 @@
 ---
 servarr_config_dir: '/opt/servarr/config'
 servarr_media_dir: '/opt/servarr/media'
+
+# Emby OIDC web ingress (oauth2-proxy -> emby-web-oidc-bridge -> emby)
+emby_domain: 'emby.swages.net'
+emby_oidc_issuer_url: 'https://auth.swages.net/application/o/emby/'
+emby_bridge_template_user: 'template'
+emby_bridge_trusted_proxies: '172.18.0.0/16'
+
+# Restrict direct LAN access to proxy-gated Docker ports to k3s nodes
+# (Traefik Ingress + Gatus probes). Emby :8096 stays open on LAN/WireGuard
+# for native TV/mobile apps. Inter-container bridge and loopback stay open.
+servarr_firewall_enabled: true
+servarr_lan_interface: 'enp4s0'
+servarr_locked_ports:
+  - 4180  # Emby oauth2-proxy (Authentik OIDC web ingress)
+  - 7878  # Radarr
+  - 8989  # Sonarr
+  - 9696  # Prowlarr
+servarr_allowed_k3s_nodes:
+  - '10.59.20.221'  # shadow-knight
+  - '10.59.20.222'  # shadow-warrior
+  - '10.59.20.223'  # shadow-paladin
+  - '10.59.20.224'  # shadow-barbarian
+

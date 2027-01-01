@@ -4,16 +4,67 @@
     state: directory
     mode: "774"
 
+- name: Ensure Emby OIDC bridge and oauth2-proxy config directories exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "65532"
+    group: "65532"
+    mode: "0750"
+  loop:
+    - "{{ servarr_config_dir }}/emby-bridge"
+    - "{{ servarr_config_dir }}/emby-oauth2-proxy"
+
+- name: Deploy Emby oauth2-proxy configuration
+  ansible.builtin.template:
+    src: oauth2-proxy.cfg.j2
+    dest: "{{ servarr_config_dir }}/emby-oauth2-proxy/oauth2-proxy.cfg"
+    owner: "65532"
+    group: "65532"
+    mode: "0600"
+  no_log: true
+  notify: Restart Emby oauth2-proxy
+
 - name: Copy servarr docker-compose.yaml to compose dir
   ansible.builtin.template:
     src: files/[servarr] docker-compose.yaml.j2
     dest: "/opt/servarr/docker-compose.yaml"
     owner: "{{ ansible_facts['user_id'] }}"
     group: "{{ ansible_facts['user_id'] }}"
-    mode: "664"
+    mode: "0640"
+  no_log: true
 
 - name: Make sure servarr docker-compose project is running
   community.docker.docker_compose_v2:
     project_src: /opt/servarr/
     state: present
     pull: always
+
+- name: Deploy Servarr DOCKER-USER firewall script
+  ansible.builtin.template:
+    src: servarr-firewall.sh.j2
+    dest: /usr/local/sbin/servarr-firewall.sh
+    owner: root
+    group: root
+    mode: "0755"
+  when: servarr_firewall_enabled | bool
+  notify: Reload systemd and apply servarr firewall
+
+- name: Deploy Servarr firewall systemd unit
+  ansible.builtin.copy:
+    src: servarr-firewall.service
+    dest: /etc/systemd/system/servarr-firewall.service
+    owner: root
+    group: root
+    mode: "0644"
+  when: servarr_firewall_enabled | bool
+  notify: Reload systemd and apply servarr firewall
+
+- name: Ensure Servarr firewall service is enabled and active
+  ansible.builtin.systemd:
+    name: servarr-firewall.service
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: servarr_firewall_enabled | bool
+

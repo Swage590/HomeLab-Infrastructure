@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Managed by Ansible (roles/servarr) — do not edit manually.
+set -euo pipefail
+
+LAN_IF="{{ servarr_lan_interface }}"
+ARR_PORTS="{{ servarr_locked_ports | join(',') }}"
+K3S_NODES=(
+{% for ip in servarr_allowed_k3s_nodes %}
+  "{{ ip }}"
+{% endfor %}
+)
+
+# Ensure DOCKER-USER and dedicated SERVARR-GUARD sub-chain exist (IPv4)
+iptables -N DOCKER-USER 2>/dev/null || true
+iptables -N SERVARR-GUARD 2>/dev/null || true
+iptables -F SERVARR-GUARD
+
+for ip in "${K3S_NODES[@]}"; do
+  iptables -A SERVARR-GUARD -i "$LAN_IF" -s "$ip" -p tcp -m multiport --dports "$ARR_PORTS" -j RETURN
+done
+iptables -A SERVARR-GUARD -i "$LAN_IF" -p tcp -m multiport --dports "$ARR_PORTS" -j DROP
+iptables -A SERVARR-GUARD -j RETURN
+
+# Ensure jump rule is at top of DOCKER-USER without duplicating
+if ! iptables -C DOCKER-USER -j SERVARR-GUARD 2>/dev/null; then
+  iptables -I DOCKER-USER 1 -j SERVARR-GUARD
+fi
+
+# Block direct IPv6 access on LAN_IF to the same published ports
+ip6tables -N DOCKER-USER 2>/dev/null || true
+ip6tables -N SERVARR-GUARD 2>/dev/null || true
+ip6tables -F SERVARR-GUARD
+ip6tables -A SERVARR-GUARD -i "$LAN_IF" -p tcp -m multiport --dports "$ARR_PORTS" -j DROP
+ip6tables -A SERVARR-GUARD -j RETURN
+if ! ip6tables -C DOCKER-USER -j SERVARR-GUARD 2>/dev/null; then
+  ip6tables -I DOCKER-USER 1 -j SERVARR-GUARD
+fi

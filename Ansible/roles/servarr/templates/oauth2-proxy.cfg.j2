@@ -1,0 +1,25 @@
+# Managed by Ansible (roles/servarr) — do not edit manually.
+provider = "oidc"
+oidc_issuer_url = "{{ emby_oidc_issuer_url }}"
+client_id = "{{ emby_oidc_client_id }}"
+client_secret = "{{ emby_oidc_client_secret }}"
+code_challenge_method = "S256"
+
+# Forward authenticated requests directly to emby-web-oidc-bridge
+upstreams = ["http://emby-bridge:8080"]
+pass_user_headers = true
+pass_access_token = true
+set_authorization_header = true
+
+http_address = "0.0.0.0:4180"
+reverse_proxy = true
+proxy_websockets = true
+
+cookie_secret = "{{ emby_oauth2_cookie_secret }}"
+cookie_secure = true
+cookie_name = "_oauth2_proxy_emby"
+
+email_domains = ["*"]
+redirect_url = "https://{{ emby_domain }}/oauth2/callback"
+scope = "openid email profile"
+skip_provider_button = true

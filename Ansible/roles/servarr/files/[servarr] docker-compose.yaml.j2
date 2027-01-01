@@ -106,7 +106,7 @@ services:
     image: emby/embyserver
     container_name: embyserver
     ports:
-      - 8096:8096 # HTTP port
+      - 8096:8096 # HTTP port (LAN / WireGuard TV & mobile apps)
       - 8920:8920 # HTTPS port
     environment:
       - UID=1000 
@@ -115,6 +115,39 @@ services:
       - {{ servarr_config_dir }}/emby:/config 
       - "{{ servarr_media_dir }}:/mnt/share1" 
       - /etc/letsencrypt/live/{{ emby_domain | default('emby.swages.net') }}/:/certs
+    restart: unless-stopped
+
+  emby-bridge:
+    image: ghcr.io/xyxxyxxy/emby-web-oidc-bridge:latest
+    container_name: emby-bridge
+    depends_on:
+      - emby
+    environment:
+      - EMBY_API_URL=http://emby:8096/emby
+      - EMBY_API_KEY={{ emby_api_key }}
+      - TEMPLATE_USER_NAME={{ emby_bridge_template_user }}
+      - TRUSTED_PROXIES={{ emby_bridge_trusted_proxies }}
+      - OIDC_ISSUER_URL={{ emby_oidc_issuer_url }}
+      - DATABASE_PATH=/data/users.db
+    volumes:
+      - "{{ servarr_config_dir }}/emby-bridge:/data"
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+  oauth2-proxy:
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.7.1
+    container_name: emby-oauth2-proxy
+    depends_on:
+      - emby-bridge
+    command:
+      - --config=/etc/oauth2-proxy/oauth2-proxy.cfg
+    volumes:
+      - "{{ servarr_config_dir }}/emby-oauth2-proxy/oauth2-proxy.cfg:/etc/oauth2-proxy/oauth2-proxy.cfg:ro"
+    ports:
+      - "4180:4180"
+    security_opt:
+      - no-new-privileges:true
     restart: unless-stopped
 
   cleanuparr:

@@ -1,0 +1,13 @@
+---
+- name: Reload systemd and apply servarr firewall
+  ansible.builtin.systemd:
+    name: servarr-firewall.service
+    daemon_reload: true
+    state: restarted
+  become: true
+
+- name: Restart Emby oauth2-proxy
+  ansible.builtin.command:
+    cmd: docker restart emby-oauth2-proxy
+  become: true
+  changed_when: true
