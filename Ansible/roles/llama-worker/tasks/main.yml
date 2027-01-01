@@ -1,138 +1,331 @@
 ---
 # Stateless llama.cpp inference worker role for pooled GPU nodes:
-#   - greed (Arch Linux / Omarchy, RTX 5070 Ti + GPU yield guard)
-#   - lust (Ubuntu, RTX 3060 12 GB, always-on baseline)
+#   - greed (Arch Linux / Omarchy, RTX 5070 Ti + GPU yield guard, systemd --user)
+#   - lust (Ubuntu, RTX 3060 12 GB, always-on system service under local `llama` account)
 # Skips Windows or unsupported OS families automatically.
 
 - name: Configure stateless llama.cpp worker (Linux GPU nodes)
   when: ansible_facts['os_family'] in ["Archlinux", "Debian"]
   block:
-    - name: Resolve worker owner UID
-      ansible.builtin.getent:
-        database: passwd
-        key: "{{ llama_worker_owner }}"
-
-    - name: Set systemd --user runuser prefix
-      ansible.builtin.set_fact:
-        _lw_runuser_prefix:
-          - runuser
-          - -u
-          - "{{ llama_worker_owner }}"
-          - --
-          - env
-          - "HOME=/home/{{ llama_worker_owner }}"
-          - "XDG_RUNTIME_DIR=/run/user/{{ ansible_facts.getent_passwd[llama_worker_owner][1] }}"
-          - "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{{ ansible_facts.getent_passwd[llama_worker_owner][1] }}/bus"
-
-    - name: Enable systemd user lingering so llama-server runs without active login
-      ansible.builtin.command:
-        argv:
-          - loginctl
-          - enable-linger
-          - "{{ llama_worker_owner }}"
-      args:
-        creates: "/var/lib/systemd/linger/{{ llama_worker_owner }}"
-
-    - name: Ensure worker directories and systemd user dir exist
-      ansible.builtin.file:
-        path: "{{ item }}"
-        state: directory
-        owner: "{{ llama_worker_owner }}"
-        group: "{{ llama_worker_owner }}"
-        mode: "0755"
-      loop:
-        - "{{ llama_worker_dir }}"
-        - "{{ llama_worker_dir }}/llama-cpp"
-        - "{{ llama_worker_model_dir }}"
-        - "/home/{{ llama_worker_owner }}/.local/bin"
-        - "/home/{{ llama_worker_owner }}/.config/systemd/user"
-
-    - name: Template llama-server.service (LAN-reachable for Traefik llm.swage pool)
-      ansible.builtin.template:
-        src: llama-server.service.j2
-        dest: "/home/{{ llama_worker_owner }}/.config/systemd/user/llama-server.service"
-        owner: "{{ llama_worker_owner }}"
-        group: "{{ llama_worker_owner }}"
-        mode: "0644"
-      notify: Reload llama-worker systemd
-
-    - name: Template GPU yield guard & toggle helper (workstation nodes)
-      when: llama_worker_guard_enabled | bool
+    # -----------------------------------------------------------------------
+    # Mode A: Dedicated local system service (server nodes such as `lust`)
+    # -----------------------------------------------------------------------
+    - name: Configure llama-server as a dedicated local system service
+      when: llama_worker_system_service | bool
       block:
-        - name: Template GPU yield guard script
-          ansible.builtin.template:
-            src: llama-worker-guard.sh.j2
-            dest: "{{ llama_worker_dir }}/llama-worker-guard.sh"
+        - name: Ensure local system group exists for llama-worker
+          ansible.builtin.group:
+            name: "{{ llama_worker_owner }}"
+            system: true
+            state: present
+
+        - name: Ensure local system user exists for llama-worker (GPU groups)
+          ansible.builtin.user:
+            name: "{{ llama_worker_owner }}"
+            group: "{{ llama_worker_owner }}"
+            groups: "{{ llama_worker_system_groups }}"
+            append: true
+            system: true
+            shell: /usr/sbin/nologin
+            create_home: false
+            state: present
+
+        - name: Ensure llama-worker base directory exists
+          ansible.builtin.file:
+            path: "{{ llama_worker_dir }}"
+            state: directory
             owner: "{{ llama_worker_owner }}"
             group: "{{ llama_worker_owner }}"
             mode: "0755"
 
-        - name: Template manual pause/resume/toggle helper
-          ansible.builtin.template:
-            src: llama-worker-toggle.sh.j2
-            dest: "/home/{{ llama_worker_owner }}/.local/bin/llama-worker-toggle"
+        # One-time migration from legacy `--user` unit + ~/hermes-homelab
+        - name: Migrate legacy user llama-server service and assets to system service
+          when:
+            - llama_worker_migrate_from_user | default('') | length > 0
+            - llama_worker_migrate_from_dir | default('') | length > 0
+          block:
+            - name: Resolve legacy user entry
+              ansible.builtin.getent:
+                database: passwd
+                key: "{{ llama_worker_migrate_from_user }}"
+              register: _lw_legacy_user
+              failed_when: false
+              check_mode: false
+
+            - name: Check for legacy user llama-server.service unit
+              ansible.builtin.stat:
+                path: "/home/{{ llama_worker_migrate_from_user }}/.config/systemd/user/llama-server.service"
+              register: _lw_legacy_unit
+              check_mode: false
+
+            - name: Stop and disable legacy user llama-server and retired Hermes units
+              ansible.builtin.command:
+                argv:
+                  - runuser
+                  - -u
+                  - "{{ llama_worker_migrate_from_user }}"
+                  - --
+                  - env
+                  - "HOME=/home/{{ llama_worker_migrate_from_user }}"
+                  - "XDG_RUNTIME_DIR=/run/user/{{ ansible_facts.getent_passwd[llama_worker_migrate_from_user][1] }}"
+                  - "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{{ ansible_facts.getent_passwd[llama_worker_migrate_from_user][1] }}/bus"
+                  - systemctl
+                  - --user
+                  - disable
+                  - --now
+                  - "{{ item }}"
+              loop: "{{ ['llama-server.service'] + (llama_worker_legacy_user_units if (llama_worker_retire_legacy_hermes | bool) else []) }}"
+              when:
+                - _lw_legacy_unit.stat.exists
+                - not ansible_check_mode
+                - ansible_facts.getent_passwd is defined
+                - llama_worker_migrate_from_user in ansible_facts.getent_passwd
+              failed_when: false
+              changed_when: true
+
+            - name: Remove legacy user llama-server.service unit file
+              ansible.builtin.file:
+                path: "/home/{{ llama_worker_migrate_from_user }}/.config/systemd/user/llama-server.service"
+                state: absent
+
+            - name: Check legacy and target asset directories (llama-cpp, models)
+              ansible.builtin.stat:
+                path: "{{ item }}"
+              loop:
+                - "{{ llama_worker_migrate_from_dir }}/llama-cpp"
+                - "{{ llama_worker_migrate_from_dir }}/models"
+                - "{{ llama_worker_dir }}/llama-cpp"
+                - "{{ llama_worker_dir }}/models"
+              register: _lw_mig_stats
+              check_mode: false
+
+            - name: Move llama-cpp binaries from legacy home dir to {{ llama_worker_dir }}
+              ansible.builtin.command:
+                argv:
+                  - mv
+                  - "{{ llama_worker_migrate_from_dir }}/llama-cpp"
+                  - "{{ llama_worker_dir }}/llama-cpp"
+              when:
+                - _lw_mig_stats.results[0].stat.exists
+                - not _lw_mig_stats.results[2].stat.exists
+
+            - name: Move GGUF models from legacy home dir to {{ llama_worker_dir }}
+              ansible.builtin.command:
+                argv:
+                  - mv
+                  - "{{ llama_worker_migrate_from_dir }}/models"
+                  - "{{ llama_worker_dir }}/models"
+              when:
+                - _lw_mig_stats.results[1].stat.exists
+                - not _lw_mig_stats.results[3].stat.exists
+
+            - name: Ensure migrated assets under {{ llama_worker_dir }} are owned by {{ llama_worker_owner }}
+              ansible.builtin.command:
+                argv:
+                  - chown
+                  - -R
+                  - "{{ llama_worker_owner }}:{{ llama_worker_owner }}"
+                  - "{{ llama_worker_dir }}"
+              when:
+                - not ansible_check_mode
+                - (_lw_mig_stats.results[0].stat.exists and not _lw_mig_stats.results[2].stat.exists)
+                  or (_lw_mig_stats.results[1].stat.exists and not _lw_mig_stats.results[3].stat.exists)
+
+        - name: Ensure llama-worker asset directories exist
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: directory
             owner: "{{ llama_worker_owner }}"
             group: "{{ llama_worker_owner }}"
             mode: "0755"
+          loop:
+            - "{{ llama_worker_dir }}/llama-cpp"
+            - "{{ llama_worker_model_dir }}"
 
-        - name: Template cooperative GPU lease helper
+        - name: Template system llama-server.service unit
           ansible.builtin.template:
-            src: gpu-lease.sh.j2
-            dest: "/home/{{ llama_worker_owner }}/.local/bin/gpu-lease"
+            src: llama-server.service.j2
+            dest: /etc/systemd/system/llama-server.service
+            owner: root
+            group: root
+            mode: "0644"
+          notify:
+            - Reload llama-worker system daemon
+            - Restart llama-worker system service
+
+        - name: Flush handlers before enabling system llama-server
+          ansible.builtin.meta: flush_handlers
+
+        - name: Check whether llama-server binary and Qwen4 GGUF model are present
+          ansible.builtin.stat:
+            path: "{{ item }}"
+          loop:
+            - "{{ llama_worker_bin_dir }}/llama-server"
+            - "{{ llama_worker_model_path }}"
+          register: _lw_sys_assets
+          check_mode: false
+
+        - name: Enable and start system llama-server.service
+          ansible.builtin.systemd:
+            name: llama-server.service
+            enabled: true
+            state: started
+            daemon_reload: true
+          when:
+            - llama_worker_autostart | bool
+            - not ansible_check_mode
+            - _lw_sys_assets.results | selectattr('stat.exists', 'equalto', false) | list | length == 0
+
+        - name: Remind operator if llama-server binary or Qwen4 GGUF weights are missing
+          ansible.builtin.debug:
+            msg: >-
+              Missing llama-server binary or Qwen4 GGUF weights on {{ inventory_hostname }}.
+              Expected {{ llama_worker_bin_dir }}/llama-server and {{ llama_worker_model_path }}.
+          when: _lw_sys_assets.results | selectattr('stat.exists', 'equalto', false) | list | length > 0
+
+    # -----------------------------------------------------------------------
+    # Mode B: Interactive workstation systemd --user service (e.g. `greed`)
+    # -----------------------------------------------------------------------
+    - name: Configure llama-server as a systemd --user service (workstations)
+      when: not (llama_worker_system_service | bool)
+      block:
+        - name: Resolve worker owner UID
+          ansible.builtin.getent:
+            database: passwd
+            key: "{{ llama_worker_owner }}"
+
+        - name: Set systemd --user runuser prefix
+          ansible.builtin.set_fact:
+            _lw_runuser_prefix:
+              - runuser
+              - -u
+              - "{{ llama_worker_owner }}"
+              - --
+              - env
+              - "HOME=/home/{{ llama_worker_owner }}"
+              - "XDG_RUNTIME_DIR=/run/user/{{ ansible_facts.getent_passwd[llama_worker_owner][1] }}"
+              - "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{{ ansible_facts.getent_passwd[llama_worker_owner][1] }}/bus"
+
+        - name: Enable systemd user lingering so llama-server runs without active login
+          ansible.builtin.command:
+            argv:
+              - loginctl
+              - enable-linger
+              - "{{ llama_worker_owner }}"
+          args:
+            creates: "/var/lib/systemd/linger/{{ llama_worker_owner }}"
+
+        - name: Ensure worker directories and systemd user dir exist
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: directory
             owner: "{{ llama_worker_owner }}"
             group: "{{ llama_worker_owner }}"
             mode: "0755"
+          loop:
+            - "{{ llama_worker_dir }}"
+            - "{{ llama_worker_dir }}/llama-cpp"
+            - "{{ llama_worker_model_dir }}"
+            - "/home/{{ llama_worker_owner }}/.local/bin"
+            - "/home/{{ llama_worker_owner }}/.config/systemd/user"
 
-        - name: Template llama-worker-guard systemd unit & timer
+        - name: Template llama-server.service (LAN-reachable for Traefik llm.swage pool)
           ansible.builtin.template:
-            src: "{{ item }}.j2"
-            dest: "/home/{{ llama_worker_owner }}/.config/systemd/user/{{ item }}"
+            src: llama-server.service.j2
+            dest: "/home/{{ llama_worker_owner }}/.config/systemd/user/llama-server.service"
             owner: "{{ llama_worker_owner }}"
             group: "{{ llama_worker_owner }}"
             mode: "0644"
-          loop:
-            - llama-worker-guard.service
-            - llama-worker-guard.timer
           notify: Reload llama-worker systemd
 
-    - name: Flush handlers before managing services
-      ansible.builtin.meta: flush_handlers
+        - name: Template GPU yield guard & toggle helper (workstation nodes)
+          when: llama_worker_guard_enabled | bool
+          block:
+            - name: Template GPU yield guard script
+              ansible.builtin.template:
+                src: llama-worker-guard.sh.j2
+                dest: "{{ llama_worker_dir }}/llama-worker-guard.sh"
+                owner: "{{ llama_worker_owner }}"
+                group: "{{ llama_worker_owner }}"
+                mode: "0755"
 
-    - name: Enable and start llama-worker-guard.timer on guarded workstations
-      ansible.builtin.command:
-        argv: "{{ _lw_runuser_prefix + ['systemctl', '--user', 'enable', '--now', 'llama-worker-guard.timer'] }}"
-      when:
-        - llama_worker_guard_enabled | bool
-        - not ansible_check_mode
-      changed_when: false
+            - name: Template manual pause/resume/toggle helper
+              ansible.builtin.template:
+                src: llama-worker-toggle.sh.j2
+                dest: "/home/{{ llama_worker_owner }}/.local/bin/llama-worker-toggle"
+                owner: "{{ llama_worker_owner }}"
+                group: "{{ llama_worker_owner }}"
+                mode: "0755"
 
-    - name: Check whether llama-server binary and Qwen4 GGUF model are present
-      ansible.builtin.stat:
-        path: "{{ item }}"
-      loop:
-        - "{{ llama_worker_bin_dir }}/llama-server"
-        - "{{ llama_worker_model_path }}"
-      register: _lw_assets
+            - name: Template cooperative GPU lease helper
+              ansible.builtin.template:
+                src: gpu-lease.sh.j2
+                dest: "/home/{{ llama_worker_owner }}/.local/bin/gpu-lease"
+                owner: "{{ llama_worker_owner }}"
+                group: "{{ llama_worker_owner }}"
+                mode: "0755"
 
-    - name: Enable and start always-on llama-server on dedicated inference nodes
-      ansible.builtin.command:
-        argv: "{{ _lw_runuser_prefix + ['systemctl', '--user', 'enable', '--now', 'llama-server.service'] }}"
-      when:
-        - llama_worker_autostart | bool
-        - not ansible_check_mode
-        - _lw_assets.results | selectattr('stat.exists', 'equalto', false) | list | length == 0
-      changed_when: false
+            - name: Template llama-worker-guard systemd unit & timer
+              ansible.builtin.template:
+                src: "{{ item }}.j2"
+                dest: "/home/{{ llama_worker_owner }}/.config/systemd/user/{{ item }}"
+                owner: "{{ llama_worker_owner }}"
+                group: "{{ llama_worker_owner }}"
+                mode: "0644"
+              loop:
+                - llama-worker-guard.service
+                - llama-worker-guard.timer
+              notify: Reload llama-worker systemd
 
-    - name: Disable retired legacy Hermes user services on pure GPU worker nodes
-      ansible.builtin.command:
-        argv: "{{ _lw_runuser_prefix + ['systemctl', '--user', 'disable', '--now', item] }}"
-      loop: "{{ llama_worker_legacy_user_units }}"
-      when:
-        - llama_worker_retire_legacy_hermes | bool
-        - not ansible_check_mode
-      failed_when: false
-      changed_when: false
+        - name: Flush handlers before managing services
+          ansible.builtin.meta: flush_handlers
 
+        - name: Enable and start llama-worker-guard.timer on guarded workstations
+          ansible.builtin.command:
+            argv: "{{ _lw_runuser_prefix + ['systemctl', '--user', 'enable', '--now', 'llama-worker-guard.timer'] }}"
+          when:
+            - llama_worker_guard_enabled | bool
+            - not ansible_check_mode
+          changed_when: false
+
+        - name: Check whether llama-server binary and Qwen4 GGUF model are present
+          ansible.builtin.stat:
+            path: "{{ item }}"
+          loop:
+            - "{{ llama_worker_bin_dir }}/llama-server"
+            - "{{ llama_worker_model_path }}"
+          register: _lw_assets
+          check_mode: false
+
+        - name: Enable and start always-on llama-server on dedicated inference nodes
+          ansible.builtin.command:
+            argv: "{{ _lw_runuser_prefix + ['systemctl', '--user', 'enable', '--now', 'llama-server.service'] }}"
+          when:
+            - llama_worker_autostart | bool
+            - not ansible_check_mode
+            - _lw_assets.results | selectattr('stat.exists', 'equalto', false) | list | length == 0
+          changed_when: false
+
+        - name: Disable retired legacy Hermes user services on pure GPU worker nodes
+          ansible.builtin.command:
+            argv: "{{ _lw_runuser_prefix + ['systemctl', '--user', 'disable', '--now', item] }}"
+          loop: "{{ llama_worker_legacy_user_units }}"
+          when:
+            - llama_worker_retire_legacy_hermes | bool
+            - not ansible_check_mode
+          failed_when: false
+          changed_when: false
+
+        - name: Remind operator if llama-server binary or Qwen4 GGUF weights are missing
+          ansible.builtin.debug:
+            msg: >-
+              Missing llama-server binary or Qwen4 GGUF weights on {{ inventory_hostname }}.
+              Expected {{ llama_worker_bin_dir }}/llama-server and {{ llama_worker_model_path }}.
+          when: _lw_assets.results | selectattr('stat.exists', 'equalto', false) | list | length > 0
+
+    # -----------------------------------------------------------------------
+    # Shared firewall rule
+    # -----------------------------------------------------------------------
     - name: Check UFW status before opening llama-server port
       ansible.builtin.command: ufw status
       register: _lw_ufw
@@ -150,10 +343,3 @@
         - 10.59.20.0/24
         - 10.42.0.0/16
       when: "'Status: active' in (_lw_ufw.stdout | default(''))"
-
-    - name: Remind operator if llama-server binary or Qwen4 GGUF weights are missing
-      ansible.builtin.debug:
-        msg: >-
-          Missing llama-server binary or Qwen4 GGUF weights on {{ inventory_hostname }}.
-          Expected {{ llama_worker_bin_dir }}/llama-server and {{ llama_worker_model_path }}.
-      when: _lw_assets.results | selectattr('stat.exists', 'equalto', false) | list | length > 0

@@ -82,9 +82,94 @@
   ansible.builtin.file:
     path: "{{ obsidian_sync_dir }}"
     state: directory
-    owner: "{{ obsidian_sync_user }}"
-    group: "{{ 'smb-users' if _obsidian_ipa_stat.stat.exists else obsidian_sync_user }}"
+    owner: "{{ omit if _obsidian_ipa_stat.stat.exists else obsidian_sync_user }}"
+    group: "{{ obsidian_sync_group if _obsidian_ipa_stat.stat.exists else obsidian_sync_user }}"
     mode: "2775"
+
+- name: Verify obsidian-sync user resolves in NSS (flush SSSD cache if newly created in FreeIPA)
+  when:
+    - _obsidian_ipa_stat.stat.exists
+    - not ansible_check_mode
+  block:
+    - name: Check NSS resolution for {{ obsidian_sync_user }}
+      ansible.builtin.command:
+        argv:
+          - getent
+          - passwd
+          - "{{ obsidian_sync_user }}"
+      register: _ob_user_nss
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Flush SSSD cache if {{ obsidian_sync_user }} not yet cached
+      ansible.builtin.command:
+        argv:
+          - sss_cache
+          - -E
+      when: _ob_user_nss.rc != 0
+      changed_when: false
+
+    - name: Wait for {{ obsidian_sync_user }} to resolve via SSSD
+      ansible.builtin.command:
+        argv:
+          - getent
+          - passwd
+          - "{{ obsidian_sync_user }}"
+      register: _ob_user_nss_retry
+      until: _ob_user_nss_retry.rc == 0
+      retries: 6
+      delay: 2
+      changed_when: false
+      when: _ob_user_nss.rc != 0
+
+- name: Ensure obsidian-sync service home directory exists
+  ansible.builtin.file:
+    path: "{{ obsidian_sync_home }}"
+    state: directory
+    owner: "{{ obsidian_sync_user }}"
+    group: "{{ obsidian_sync_user }}"
+    mode: "0700"
+  when: not ansible_check_mode
+
+# One-time seamless migration of Obsidian Sync OAuth session from legacy user
+# (`swage`) to dedicated FreeIPA `obsidian-sync` service account so no manual
+# `ob login` is required during Phase 6B cutover.
+- name: Check Obsidian Sync config state for migration
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "/home/{{ obsidian_sync_migrate_from_user }}/.config/obsidian-headless"
+    - "{{ obsidian_sync_home }}/.config/obsidian-headless"
+  register: _ob_cfg_mig
+  check_mode: false
+  when:
+    - obsidian_sync_migrate_from_user | default('') | length > 0
+    - obsidian_sync_migrate_from_user != obsidian_sync_user
+
+- name: Migrate Obsidian Sync auth config from {{ obsidian_sync_migrate_from_user }} to {{ obsidian_sync_user }}
+  when:
+    - obsidian_sync_migrate_from_user | default('') | length > 0
+    - obsidian_sync_migrate_from_user != obsidian_sync_user
+    - _ob_cfg_mig.results[0].stat.exists
+    - not _ob_cfg_mig.results[1].stat.exists
+    - not ansible_check_mode
+  block:
+    - name: Pause obsidian-sync.timer during auth config migration
+      ansible.builtin.systemd:
+        name: "{{ obsidian_sync_service_name }}.timer"
+        state: stopped
+      failed_when: false
+
+    - name: Copy obsidian-headless auth config to {{ obsidian_sync_home }}/.config
+      ansible.builtin.shell:
+        cmd: |
+          set -euo pipefail
+          install -d -m 0700 -o "{{ obsidian_sync_user }}" -g "{{ obsidian_sync_user }}" "{{ obsidian_sync_home }}/.config"
+          cp -a "/home/{{ obsidian_sync_migrate_from_user }}/.config/obsidian-headless" "{{ obsidian_sync_home }}/.config/obsidian-headless"
+          chown -R "{{ obsidian_sync_user }}:{{ obsidian_sync_user }}" "{{ obsidian_sync_home }}/.config"
+          chmod 0700 "{{ obsidian_sync_home }}/.config/obsidian-headless"
+        executable: /bin/bash
 
 - name: Check whether obsidian-sync has been authenticated (`ob login`) and linked
   ansible.builtin.stat:
@@ -123,6 +208,8 @@
       - -u
       - "{{ obsidian_sync_user }}"
       - --
+      - env
+      - "HOME={{ obsidian_sync_home }}"
       - ob
       - sync-status
       - --path
@@ -130,7 +217,9 @@
   register: _obsidian_sync_status
   check_mode: false
   changed_when: false
-  when: _obsidian_sync_auth.stat.exists
+  when:
+    - _obsidian_sync_auth.stat.exists
+    - not ansible_check_mode or (_ob_cfg_mig.results[1].stat.exists | default(false))
 
 - name: Ensure Obsidian Sync includes all attachment and unsupported file types
   ansible.builtin.command:
@@ -139,6 +228,8 @@
       - -u
       - "{{ obsidian_sync_user }}"
       - --
+      - env
+      - "HOME={{ obsidian_sync_home }}"
       - ob
       - sync-config
       - --path
@@ -147,6 +238,7 @@
       - "{{ obsidian_sync_file_types }}"
   when:
     - _obsidian_sync_auth.stat.exists
+    - not ansible_check_mode or (_ob_cfg_mig.results[1].stat.exists | default(false))
     - (obsidian_sync_file_types.split(',') | reject('in', (_obsidian_sync_status.stdout | default(''))) | list | length) > 0
   changed_when: true
 

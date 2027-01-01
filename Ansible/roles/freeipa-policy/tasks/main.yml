@@ -257,7 +257,7 @@
   run_once: true
   check_mode: false
 
-- name: Create users (auto-assigned UID/GID + UPG, SSH pubkey)
+- name: Create users (auto-assigned UID/GID + UPG, optional SSH pubkey)
   ansible.builtin.command:
     cmd: >-
       ipa user-add {{ item.item.login }}
@@ -265,7 +265,7 @@
       --homedir={{ item.item.home }}
       --first="{{ item.item.first }}"
       --last="{{ item.item.last }}"
-      --sshpubkey="{{ item.item.ssh_pubkey }}"
+      {% if item.item.ssh_pubkey | default('') | length > 0 %}--sshpubkey="{{ item.item.ssh_pubkey }}"{% endif %}
   loop: "{{ _user_show.results }}"
   loop_control:
     label: "{{ item.item.login }}"
@@ -1030,6 +1030,33 @@
   when: ipa_authentik_bind_dn not in (_passsync_cur.stdout | default(''))
   register: _passsync_add
   changed_when: _passsync_add.rc == 0
+
+# ---------------------------------------------------------------------------
+# 7c. Kerberos service principals (e.g. cifs/storehouse.swage for SMB Kerberos)
+# ---------------------------------------------------------------------------
+- name: Inspect Kerberos service principals
+  ansible.builtin.command:
+    cmd: ipa service-show {{ item }}
+  loop: "{{ ipa_services | default([]) }}"
+  loop_control:
+    label: "{{ item }}"
+  register: _svc_show
+  failed_when: false
+  changed_when: false
+  run_once: true
+  check_mode: false
+
+- name: Create Kerberos service principals
+  ansible.builtin.command:
+    cmd: ipa service-add {{ item.item }}
+  loop: "{{ _svc_show.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: item.rc != 0
+  register: _svc_add
+  failed_when: _svc_add.rc != 0 and 'already exists' not in (_svc_add.stderr | default(''))
+  changed_when: "'Added service' in _svc_add.stdout"
+  run_once: true
 
 # ---------------------------------------------------------------------------
 # 8. Summary

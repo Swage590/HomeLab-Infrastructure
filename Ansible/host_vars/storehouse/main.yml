@@ -10,3 +10,4 @@
 smb_valid_users: "@smb-users"
 smb_force_group: "+smb-users"
 smb_directory_mask: "2775"
+smb_kerberos_enabled: true

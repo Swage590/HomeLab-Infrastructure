@@ -3,3 +3,15 @@
   ansible.builtin.command:
     argv: "{{ _lw_runuser_prefix + ['systemctl', '--user', 'daemon-reload'] }}"
   changed_when: true
+
+- name: Reload llama-worker system daemon
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+- name: Restart llama-worker system service
+  ansible.builtin.systemd:
+    name: llama-server.service
+    state: restarted
+  when:
+    - llama_worker_system_service | bool
+    - not ansible_check_mode

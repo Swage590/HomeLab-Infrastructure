@@ -1,8 +1,27 @@
+- name: Ensure dedicated local servarr group exists
+  ansible.builtin.group:
+    name: "{{ servarr_group }}"
+    gid: "{{ servarr_gid }}"
+    system: true
+    state: present
+
+- name: Ensure dedicated local servarr user exists (decoupled from human swage)
+  ansible.builtin.user:
+    name: "{{ servarr_user }}"
+    uid: "{{ servarr_uid }}"
+    group: "{{ servarr_group }}"
+    shell: /usr/sbin/nologin
+    create_home: false
+    system: true
+    state: present
+
 - name: Ensure servarr directory exists
   ansible.builtin.file:
     path: /opt/servarr/
     state: directory
-    mode: "774"
+    owner: "{{ servarr_user }}"
+    group: "{{ servarr_group }}"
+    mode: "0755"
 
 - name: Ensure Emby OIDC bridge and oauth2-proxy config directories exist
   ansible.builtin.file:
@@ -14,6 +33,38 @@
   loop:
     - "{{ servarr_config_dir }}/emby-bridge"
     - "{{ servarr_config_dir }}/emby-oauth2-proxy"
+
+- name: Check for legacy uid/gid 1000 files under /opt/servarr (excluding 65532 OIDC dirs)
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      for d in "{{ servarr_config_dir }}" "{{ servarr_media_dir }}"; do
+        [[ -d "$d" ]] || continue
+        find "$d" \
+          -path "{{ servarr_config_dir }}/emby-bridge" -prune -o \
+          -path "{{ servarr_config_dir }}/emby-oauth2-proxy" -prune -o \
+          \( -uid 1000 -o -gid 1000 \) -print -quit
+      done
+    executable: /bin/bash
+  register: _servarr_legacy_1000
+  changed_when: false
+  check_mode: false
+
+- name: Migrate legacy uid/gid 1000 files under /opt/servarr to servarr ({{ servarr_uid }}:{{ servarr_gid }})
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      for d in "{{ servarr_config_dir }}" "{{ servarr_media_dir }}"; do
+        [[ -d "$d" ]] || continue
+        find "$d" \
+          -path "{{ servarr_config_dir }}/emby-bridge" -prune -o \
+          -path "{{ servarr_config_dir }}/emby-oauth2-proxy" -prune -o \
+          \( -uid 1000 -o -gid 1000 \) -exec chown -h "{{ servarr_uid }}:{{ servarr_gid }}" {} +
+      done
+    executable: /bin/bash
+  when:
+    - (_servarr_legacy_1000.stdout | trim | length) > 0
+    - not ansible_check_mode
 
 - name: Deploy Emby oauth2-proxy configuration
   ansible.builtin.template:
@@ -29,8 +80,8 @@
   ansible.builtin.template:
     src: files/[servarr] docker-compose.yaml.j2
     dest: "/opt/servarr/docker-compose.yaml"
-    owner: "{{ ansible_facts['user_id'] }}"
-    group: "{{ ansible_facts['user_id'] }}"
+    owner: root
+    group: "{{ servarr_group }}"
     mode: "0640"
   no_log: true
 

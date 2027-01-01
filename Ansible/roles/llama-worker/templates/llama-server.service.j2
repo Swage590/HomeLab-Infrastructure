@@ -5,6 +5,13 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+{% if llama_worker_system_service | bool %}
+User={{ llama_worker_owner }}
+Group={{ llama_worker_owner }}
+{% if llama_worker_system_groups | default([]) | length > 0 %}
+SupplementaryGroups={{ llama_worker_system_groups | join(' ') }}
+{% endif %}
+{% endif %}
 WorkingDirectory={{ llama_worker_bin_dir }}
 Environment="LD_LIBRARY_PATH={{ llama_worker_bin_dir }}"
 ExecStart={{ llama_worker_bin_dir }}/llama-server \
@@ -47,4 +54,4 @@ StandardOutput=journal
 StandardError=journal
 
 [Install]
-WantedBy=default.target
+WantedBy={{ 'multi-user.target' if (llama_worker_system_service | bool) else 'default.target' }}

@@ -1,4 +1,9 @@
 ---
+servarr_user: 'servarr'
+servarr_group: 'servarr'
+servarr_uid: 1995
+servarr_gid: 1995
+
 servarr_config_dir: '/opt/servarr/config'
 servarr_media_dir: '/opt/servarr/media'
 

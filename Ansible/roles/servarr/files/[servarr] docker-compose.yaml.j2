@@ -27,8 +27,8 @@ services:
     depends_on:
       - gluetun
     environment:
-      - PUID=1000
-      - PGID=1000
+      - PUID={{ servarr_uid }}
+      - PGID={{ servarr_gid }}
       - UMASK=002
       - TZ=America/New_York
     volumes:
@@ -55,8 +55,8 @@ services:
     depends_on:
       - gluetun
     environment:
-      - PUID=1000
-      - PGID=1000
+      - PUID={{ servarr_uid }}
+      - PGID={{ servarr_gid }}
       - TZ=America/New_York
       - WEBUI_PORT=8080
       - TORRENTING_PORT=6881
@@ -77,8 +77,8 @@ services:
     ports:
       - 7878:7878
     environment:
-      - PUID=1000
-      - PGID=1000
+      - PUID={{ servarr_uid }}
+      - PGID={{ servarr_gid }}
       - TZ=America/New_York
     volumes:
       - /etc/localtime:/etc/localtime:ro
@@ -94,8 +94,8 @@ services:
     ports:
       - 8989:8989
     environment:
-      - PUID=1000
-      - PGID=1000
+      - PUID={{ servarr_uid }}
+      - PGID={{ servarr_gid }}
       - TZ=America/New_York
     volumes:
       - /etc/localtime:/etc/localtime:ro
@@ -109,8 +109,8 @@ services:
       - 8096:8096 # HTTP port (LAN / WireGuard TV & mobile apps)
       - 8920:8920 # HTTPS port
     environment:
-      - UID=1000 
-      - GID=1000 
+      - UID={{ servarr_uid }}
+      - GID={{ servarr_gid }}
     volumes:
       - {{ servarr_config_dir }}/emby:/config 
       - "{{ servarr_media_dir }}:/mnt/share1" 
@@ -161,7 +161,7 @@ services:
     environment:
       - PORT=11011
       - BASE_PATH=
-      - PUID=1000
-      - PGID=1000
+      - PUID={{ servarr_uid }}
+      - PGID={{ servarr_gid }}
       - UMASK=022
       - TZ=America/New_York

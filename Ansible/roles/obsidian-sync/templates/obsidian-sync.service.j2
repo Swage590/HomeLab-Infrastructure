@@ -6,10 +6,10 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 User={{ obsidian_sync_user }}
-Group={{ obsidian_sync_user }}
+Group={{ obsidian_sync_group }}
 WorkingDirectory={{ obsidian_sync_dir }}
 UMask=0002
-Environment="HOME=/home/{{ obsidian_sync_user }}"
+Environment="HOME={{ obsidian_sync_home }}"
 Environment="NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt"
 ExecStart=/usr/bin/ob sync --path {{ obsidian_sync_dir }}
 TimeoutStartSec=120

@@ -146,6 +146,60 @@
   when: smb_force_group | default('') | length > 0
   notify: Restart Samba
 
+# Phase 6A: FreeIPA Kerberos SMB (`cifs/<fqdn>@ID.SWAGES.NET` keytab fetched
+# via the host's own /etc/krb5.keytab) alongside tdbsam NTLM fallback.
+- name: Configure FreeIPA Kerberos SMB (cifs keytab + dedicated keytab method)
+  become: true
+  when:
+    - smb_kerberos_enabled | bool
+    - _smb_ipa_stat.stat.exists
+  block:
+    - name: Set expected CIFS service principal
+      ansible.builtin.set_fact:
+        _smb_cifs_principal: "cifs/{{ ansible_facts['fqdn'] | lower }}@{{ smb_kerberos_realm }}"
+
+    - name: Inspect existing Samba Kerberos keytab
+      ansible.builtin.command:
+        cmd: "klist -k {{ smb_kerberos_keytab }}"
+      register: _smb_keytab_list
+      failed_when: false
+      changed_when: false
+      check_mode: false
+
+    - name: Fetch CIFS service keytab from FreeIPA using host keytab
+      ansible.builtin.shell:
+        cmd: |
+          set -euo pipefail
+          CCACHE="/tmp/krb5cc_smb_keytab_$$"
+          trap 'rm -f "$CCACHE"' EXIT
+          export KRB5CCNAME="FILE:${CCACHE}"
+          kinit -kt /etc/krb5.keytab "host/{{ ansible_facts['fqdn'] | lower }}@{{ smb_kerberos_realm }}"
+          ipa-getkeytab -s "{{ smb_kerberos_server }}" -p "{{ _smb_cifs_principal }}" -k "{{ smb_kerberos_keytab }}"
+        executable: /bin/bash
+      when: _smb_cifs_principal not in (_smb_keytab_list.stdout | default(''))
+      notify: Restart Samba
+
+    - name: Ensure Samba Kerberos keytab permissions (root-only 0600)
+      ansible.builtin.file:
+        path: "{{ smb_kerberos_keytab }}"
+        owner: root
+        group: root
+        mode: "0600"
+      when: not ansible_check_mode or (_smb_keytab_list.rc == 0)
+
+    - name: Enable Kerberos dedicated keytab authentication in smb.conf [global]
+      ansible.builtin.ini_file:
+        path: /etc/samba/smb.conf
+        section: global
+        option: "{{ item.key }}"
+        value: "{{ item.value }}"
+        mode: "0644"
+      loop:
+        - { key: "realm", value: "{{ smb_kerberos_realm }}" }
+        - { key: "kerberos method", value: "dedicated keytab" }
+        - { key: "dedicated keytab file", value: "{{ smb_kerberos_keytab }}" }
+      notify: Restart Samba
+
 - name: Ensure Samba service is started and enabled
   become: true
   ansible.builtin.systemd:

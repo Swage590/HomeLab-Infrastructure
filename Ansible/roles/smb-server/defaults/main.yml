@@ -16,6 +16,13 @@ smb_valid_users: "{{ smb_user_name }}"
 smb_force_group: ""
 smb_directory_mask: "0775"
 
+# FreeIPA Kerberos SMB support (Phase 6A). Keeps tdbsam/smbpasswd NTLM fallback
+# active for non-domain clients (Windows dual-boot, Home Assistant backups).
+smb_kerberos_enabled: false
+smb_kerberos_realm: "ID.SWAGES.NET"
+smb_kerberos_keytab: "/etc/samba/samba.keytab"
+smb_kerberos_server: "ipa-1.id.swages.net"
+
 # Service / Package names (defaults to Debian/Ubuntu, adjusts for RHEL/CentOS)
 # Note: Ceph VFS module is no longer required with Kernel/FUSE mounts
 smb_packages: >-

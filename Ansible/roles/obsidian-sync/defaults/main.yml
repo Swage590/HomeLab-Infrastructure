@@ -1,5 +1,10 @@
 ---
-obsidian_sync_user: swage
+# Dedicated FreeIPA service account (`obsidian-sync`, member of `smb-users`,
+# auto-assigned UID in 10000-59999 for CephFS lxc.idmap, no SSH/sudo HBAC).
+obsidian_sync_user: obsidian-sync
+obsidian_sync_group: smb-users
+obsidian_sync_home: "/home/{{ obsidian_sync_user }}"
+obsidian_sync_migrate_from_user: swage
 obsidian_sync_uid: 1000
 obsidian_sync_gid: 1000
 obsidian_sync_dir: /mnt/obsidian

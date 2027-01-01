@@ -6,6 +6,12 @@
 # Pooled behind Traefik http://llm.swage/v1 (External-Ingress/LLM-Pool.yaml).
 
 llama_worker_owner: swage
+llama_worker_system_service: false
+llama_worker_system_groups:
+  - video
+  - render
+llama_worker_migrate_from_user: ""
+llama_worker_migrate_from_dir: ""
 llama_worker_dir: "/home/{{ llama_worker_owner }}/llama-worker"
 llama_worker_bin_dir: "{{ llama_worker_dir }}/llama-cpp/current"
 llama_worker_model_dir: "{{ llama_worker_dir }}/models/Qwen4-35B-A3B"
