@@ -9,6 +9,8 @@ homedir_substring = /home
 [pam]
 pam_cert_auth = True
 pam_cert_db_path = /etc/ipa/ca.crt
+pam_cert_verification = no_ocsp
+p11_uri = pkcs11:token=swage-tpm2
 pam_p11_allowed_services = +sudo, +polkit-1, +greetd, +omarchy-login, +omarchy-lock-password, +login, +sshd
 offline_credentials_expiration = 0
 offline_failed_login_attempts = 5

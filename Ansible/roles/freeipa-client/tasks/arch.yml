@@ -60,6 +60,71 @@
     group: root
     mode: "0755"
 
+# SSSD p11_child skips PKCS#11 slots lacking CKF_REMOVABLE_DEVICE, while
+# tpm2-pkcs11 sets CKF_TOKEN_PRESENT|CKF_HW_SLOT only. Build a minimal 50-line
+# wrapper enabled strictly for p11_child via p11-kit module configs.
+- name: Ensure /usr/local/lib/pkcs11 and /etc/pkcs11/modules exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - /usr/local/lib/pkcs11
+    - /etc/pkcs11/modules
+
+- name: Stage tpm2_pkcs11_sssd PKCS#11 wrapper source
+  ansible.builtin.copy:
+    src: tpm2_pkcs11_sssd.c
+    dest: /usr/local/lib/pkcs11/tpm2_pkcs11_sssd.c
+    owner: root
+    group: root
+    mode: "0644"
+  register: _tpm2_shim_src
+
+- name: Check compiled tpm2_pkcs11_sssd shared library
+  ansible.builtin.stat:
+    path: /usr/local/lib/pkcs11/libtpm2_pkcs11_sssd.so
+  register: _tpm2_shim_so
+
+- name: Compile libtpm2_pkcs11_sssd.so wrapper for SSSD p11_child
+  ansible.builtin.command:
+    argv:
+      - gcc
+      - -shared
+      - -fPIC
+      - -O2
+      - -Wall
+      - -Wextra
+      - -I/usr/include
+      - -o
+      - /usr/local/lib/pkcs11/libtpm2_pkcs11_sssd.so
+      - /usr/local/lib/pkcs11/tpm2_pkcs11_sssd.c
+      - -ldl
+  when:
+    - not ansible_check_mode
+    - _tpm2_shim_src.changed or not _tpm2_shim_so.stat.exists
+  register: _tpm2_shim_build
+
+- name: Configure p11-kit modules so p11_child uses libtpm2_pkcs11_sssd.so exclusively
+  ansible.builtin.copy:
+    dest: "/etc/pkcs11/modules/{{ item.name }}"
+    owner: root
+    group: root
+    mode: "0644"
+    content: "{{ item.content }}"
+  loop:
+    - name: tpm2_pkcs11.module
+      content: |
+        module: /usr/lib/pkcs11/libtpm2_pkcs11.so
+        disable-in: p11_child
+    - name: tpm2_pkcs11_sssd.module
+      content: |
+        module: /usr/local/lib/pkcs11/libtpm2_pkcs11_sssd.so
+        enable-in: p11_child
+  register: _tpm2_p11kit_cfg
+
 - name: Ensure sssd.service drop-in directory exists
   ansible.builtin.file:
     path: /etc/systemd/system/sssd.service.d
