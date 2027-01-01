@@ -58,27 +58,28 @@
 
 # Use SSSD-aware sudo.ws on Ubuntu 24.04+/26.04 (bare `sudo` is sudo-rs, which
 # ignores `sudoers: files sss` and would falsely reject the IPA sudo rule).
-- name: Inspect sudo policy for hermes via SSSD (IPA sudo rule)
+# Verifies `hermes` on managed-fleet servers and `swage` on personal workstations.
+- name: Inspect sudo policy for {{ freeipa_client_sudo_verify_user }} via SSSD (IPA sudo rule)
   ansible.builtin.shell:
     cmd: |
       if [ -x /usr/bin/sudo.ws ]; then
-        /usr/bin/sudo.ws -l -U hermes
+        /usr/bin/sudo.ws -l -U {{ freeipa_client_sudo_verify_user }}
       else
-        sudo -l -U hermes
+        sudo -l -U {{ freeipa_client_sudo_verify_user }}
       fi
-  register: _sudo_l_hermes
+  register: _sudo_l_verify
   changed_when: false
   failed_when: false
   check_mode: false
   become: true
 
-- name: Assert IPA sudo rule resolves for hermes
+- name: Assert IPA sudo rule resolves for {{ freeipa_client_sudo_verify_user }}
   ansible.builtin.assert:
     that:
-      - _sudo_l_hermes.rc == 0
-      - "'ALL' in _sudo_l_hermes.stdout"
-    fail_msg: "sudo -l -U hermes did not resolve the IPA automation rule — keep local sudoers drop-in and investigate"
-    success_msg: "hermes sudo policy resolves via IPA"
+      - _sudo_l_verify.rc == 0
+      - "'ALL' in _sudo_l_verify.stdout"
+    fail_msg: "sudo -l -U {{ freeipa_client_sudo_verify_user }} did not resolve the IPA sudo rule — keep local entries and investigate"
+    success_msg: "{{ freeipa_client_sudo_verify_user }} sudo policy resolves via IPA"
 
 # Inspect running processes of legacy users. Exclude:
 #   - Transient Ansible SSH session processes (sshd, shells, sudo, ps, user

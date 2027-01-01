@@ -1,0 +1,342 @@
+---
+# FreeIPA Phase 6C — Arch Linux / Omarchy workstation enrollment + TPM2 PKINIT
+# (Windows-Hello-style hardware PIN via tpm2-pkcs11 + SSSD pam_cert_auth).
+#
+# Uses ONLY official Arch packages (sssd, krb5, tpm2-pkcs11, tpm2-tools,
+# opensc, p11-kit — no AUR freeipa-client). Enrolls host record & keytab via
+# delegate_to: ipa-1, joins the `workstations` hostgroup (keeping `hermes`
+# automation HBAC off personal workstations), and configures offline-cached
+# SSSD (`offline_credentials_expiration = 0`).
+
+- name: Install official Arch FreeIPA/SSSD/TPM2 packages
+  community.general.pacman:
+    name: "{{ freeipa_client_arch_packages }}"
+    state: present
+    update_cache: true
+
+- name: Ensure /etc/ipa directory exists
+  ansible.builtin.file:
+    path: /etc/ipa
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Ensure sssd and local workstation users are in tss group for /dev/tpmrm0 access
+  ansible.builtin.user:
+    name: "{{ item }}"
+    groups: tss
+    append: true
+  loop: "{{ ['sssd'] + (freeipa_client_tpm2_extra_users | default([])) }}"
+  failed_when: false
+
+- name: Ensure shared TPM2 PKCS#11 token store exists (/etc/tpm2_pkcs11)
+  ansible.builtin.file:
+    path: "{{ freeipa_client_tpm2_store }}"
+    state: directory
+    owner: root
+    group: tss
+    mode: "2770"
+
+- name: Export TPM2_PKCS11_STORE globally in /etc/environment
+  ansible.builtin.lineinfile:
+    path: /etc/environment
+    regexp: '^TPM2_PKCS11_STORE='
+    line: "TPM2_PKCS11_STORE={{ freeipa_client_tpm2_store }}"
+    create: true
+    owner: root
+    group: root
+    mode: "0644"
+    state: present
+
+- name: Ensure sssd.service drop-in directory exists
+  ansible.builtin.file:
+    path: /etc/systemd/system/sssd.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Configure sssd.service drop-in for TPM2 PKCS#11 store and tss group
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/sssd.service.d/10-tpm2-pkcs11.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Service]
+      Environment=TPM2_PKCS11_STORE={{ freeipa_client_tpm2_store }}
+      SupplementaryGroups=tss
+  register: _arch_sssd_dropin
+
+# ---------------------------------------------------------------------------
+# 1. Host registration + keytab + CA cert via delegate_to: ipa-1
+# ---------------------------------------------------------------------------
+- name: Fetch FreeIPA admin password from 1Password (control node)
+  ansible.builtin.command:
+    cmd: >-
+      {{ _ipa_client_op_cli.stdout | trim }} item get '{{ freeipa_client_admin_1p_item }}'
+      --vault {{ freeipa_client_admin_1p_vault }} --fields password --reveal
+  environment:
+    HERMES_HOME: "{{ freeipa_client_hermes_home }}"
+  delegate_to: localhost
+  become: false
+  register: _arch_ipa_admin_pw
+  changed_when: false
+  no_log: true
+  check_mode: false
+  run_once: true
+
+- name: kinit admin on IPA-1 for Arch host enrollment
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      printf '%s\n' '{{ _arch_ipa_admin_pw.stdout }}' | kinit admin
+  args:
+    executable: /bin/bash
+  delegate_to: ipa-1
+  become: true
+  changed_when: false
+  no_log: true
+  check_mode: false
+  run_once: true
+
+- name: Check whether Arch host exists in FreeIPA
+  ansible.builtin.command:
+    cmd: "ipa host-show {{ ansible_facts['fqdn'] | lower }}"
+  delegate_to: ipa-1
+  become: true
+  register: _arch_host_show
+  failed_when: false
+  changed_when: false
+  check_mode: false
+
+- name: Register Arch workstation host in FreeIPA
+  ansible.builtin.command:
+    cmd: "ipa host-add {{ ansible_facts['fqdn'] | lower }} --force"
+  delegate_to: ipa-1
+  become: true
+  when: _arch_host_show.rc != 0
+  register: _arch_host_add
+  failed_when: _arch_host_add.rc != 0 and 'already exists' not in (_arch_host_add.stderr | default(''))
+  changed_when: "'Added host' in _arch_host_add.stdout"
+
+- name: Inspect existing host keytab on Arch workstation
+  ansible.builtin.command:
+    cmd: klist -k /etc/krb5.keytab
+  register: _arch_keytab_check
+  failed_when: false
+  changed_when: false
+  check_mode: false
+
+- name: Provision host keytab on IPA-1 and install on Arch workstation
+  when: ("host/" ~ (ansible_facts['fqdn'] | lower) ~ "@" ~ freeipa_client_realm) not in (_arch_keytab_check.stdout | default(''))
+  block:
+    - name: Retrieve host keytab on IPA-1
+      ansible.builtin.shell:
+        cmd: |
+          set -euo pipefail
+          TMPKT="/tmp/arch-keytab-{{ ansible_facts['fqdn'] | lower }}.kt"
+          rm -f "$TMPKT"
+          ipa-getkeytab -s "{{ freeipa_client_servers[0] }}" \
+            -p "host/{{ ansible_facts['fqdn'] | lower }}@{{ freeipa_client_realm }}" \
+            -k "$TMPKT"
+          chmod 0600 "$TMPKT"
+        executable: /bin/bash
+      delegate_to: ipa-1
+      become: true
+      no_log: true
+
+    - name: Read host keytab from IPA-1
+      ansible.builtin.slurp:
+        src: "/tmp/arch-keytab-{{ ansible_facts['fqdn'] | lower }}.kt"
+      delegate_to: ipa-1
+      become: true
+      register: _arch_keytab_b64
+      no_log: true
+
+    - name: Remove temporary host keytab on IPA-1
+      ansible.builtin.file:
+        path: "/tmp/arch-keytab-{{ ansible_facts['fqdn'] | lower }}.kt"
+        state: absent
+      delegate_to: ipa-1
+      become: true
+
+    - name: Install /etc/krb5.keytab on Arch workstation (binary base64 decode)
+      ansible.builtin.shell:
+        cmd: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$KEYTAB_B64" | base64 -d > /etc/krb5.keytab.tmp
+          chown root:root /etc/krb5.keytab.tmp
+          chmod 0600 /etc/krb5.keytab.tmp
+          mv -f /etc/krb5.keytab.tmp /etc/krb5.keytab
+        executable: /bin/bash
+      environment:
+        KEYTAB_B64: "{{ _arch_keytab_b64.content }}"
+      when: not ansible_check_mode
+      no_log: true
+
+- name: Read FreeIPA CA certificate from IPA-1
+  ansible.builtin.slurp:
+    src: /etc/ipa/ca.crt
+  delegate_to: ipa-1
+  become: true
+  register: _arch_ipa_ca_b64
+  check_mode: false
+  run_once: true
+
+- name: Install FreeIPA CA certificate to /etc/ipa/ca.crt
+  ansible.builtin.copy:
+    content: "{{ _arch_ipa_ca_b64.content | b64decode }}"
+    dest: /etc/ipa/ca.crt
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Deploy /etc/ipa/default.conf on Arch workstation
+  ansible.builtin.template:
+    src: arch-ipa-default.conf.j2
+    dest: /etc/ipa/default.conf
+    owner: root
+    group: root
+    mode: "0644"
+
+# ---------------------------------------------------------------------------
+# 2. Kerberos, SSSD (offline-cached + TPM2 PKINIT), and nsswitch
+# ---------------------------------------------------------------------------
+- name: Deploy /etc/krb5.conf on Arch workstation
+  ansible.builtin.template:
+    src: arch-krb5.conf.j2
+    dest: /etc/krb5.conf
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Deploy /etc/sssd/sssd.conf on Arch workstation
+  ansible.builtin.template:
+    src: arch-sssd.conf.j2
+    dest: /etc/sssd/sssd.conf
+    owner: root
+    group: root
+    mode: "0600"
+  register: _arch_sssd_conf
+
+- name: Ensure /etc/nsswitch.conf resolves passwd, group, shadow, and sudoers via sss
+  ansible.builtin.lineinfile:
+    path: /etc/nsswitch.conf
+    regexp: '^{{ item.db }}:'
+    line: "{{ item.line }}"
+    state: present
+  loop:
+    - { db: "passwd", line: "passwd: files systemd sss" }
+    - { db: "group", line: "group: files [SUCCESS=merge] systemd sss" }
+    - { db: "shadow", line: "shadow: files systemd sss" }
+    - { db: "sudoers", line: "sudoers: files sss" }
+
+- name: Enable and start sssd on Arch workstation
+  ansible.builtin.systemd:
+    name: sssd
+    enabled: true
+    state: "{{ 'restarted' if (_arch_sssd_conf.changed or _arch_sssd_dropin.changed) else 'started' }}"
+    daemon_reload: true
+  when: not ansible_check_mode
+
+# ---------------------------------------------------------------------------
+# 3. Hostgroup registration (workstations)
+# ---------------------------------------------------------------------------
+- name: Register Arch workstation into FreeIPA workstations hostgroup
+  ansible.builtin.include_tasks: hostgroup.yml
+
+# ---------------------------------------------------------------------------
+# 4. PAM integration (opt-in gate: freeipa_client_arch_enable_pam=true)
+#    Places pam_sss.so BEFORE pam_unix.so so FreeIPA users with TPM2 certs
+#    get a single `PIN for <user>:` prompt (works in sudo, greetd, polkit,
+#    and hyprlock), while local `localadmin` falls straight through to
+#    pam_unix.so without a TPM prompt. Preserves howdy/fprintd hooks.
+# ---------------------------------------------------------------------------
+- name: Configure Arch/Omarchy PAM stacks for SSSD + TPM2 Hello-PIN
+  when: freeipa_client_arch_enable_pam | bool
+  block:
+    - name: Update /etc/pam.d/system-auth for SSSD (TPM2 PIN + offline cache)
+      ansible.builtin.copy:
+        dest: /etc/pam.d/system-auth
+        owner: root
+        group: root
+        mode: "0644"
+        backup: true
+        content: |
+          #%PAM-1.0
+          # Managed by Ansible (roles/freeipa-client, Arch/Omarchy Phase 6C)
+
+          auth       required                    pam_faillock.so preauth silent deny=10 unlock_time=120
+          -auth      [success=3 default=ignore]  pam_systemd_home.so
+          auth       [success=2 default=ignore]  pam_sss.so           try_first_pass
+          auth       [success=1 default=bad]     pam_unix.so          try_first_pass nullok
+          auth       [default=die]               pam_faillock.so authfail deny=10 unlock_time=120
+          auth       optional                    pam_permit.so
+          auth       required                    pam_env.so
+          auth       required                    pam_faillock.so      authsucc
+
+          -account   [success=1 default=ignore]  pam_systemd_home.so
+          account    [default=bad success=ok user_unknown=ignore] pam_sss.so
+          account    required                    pam_unix.so
+          account    optional                    pam_permit.so
+          account    required                    pam_time.so
+
+          -password  [success=1 default=ignore]  pam_systemd_home.so
+          password   sufficient                  pam_sss.so           use_authtok
+          password   required                    pam_unix.so          try_first_pass nullok shadow
+          password   optional                    pam_permit.so
+
+          -session   optional                    pam_systemd_home.so
+          session    required                    pam_limits.so
+          session    optional                    pam_sss.so
+          session    required                    pam_unix.so
+          session    optional                    pam_permit.so
+
+    - name: Check whether omarchy-lock-password includes pam_howdy
+      ansible.builtin.command:
+        cmd: grep -q 'pam_howdy\.so' /etc/pam.d/omarchy-lock-password
+      register: _arch_lock_has_howdy
+      failed_when: false
+      changed_when: false
+      check_mode: false
+
+    - name: Check whether /etc/pam.d/omarchy-lock-password exists
+      ansible.builtin.stat:
+        path: /etc/pam.d/omarchy-lock-password
+      register: _arch_lock_stat
+      check_mode: false
+
+    - name: Update /etc/pam.d/omarchy-lock-password for SSSD + TPM2 PIN (preserving howdy)
+      ansible.builtin.copy:
+        dest: /etc/pam.d/omarchy-lock-password
+        owner: root
+        group: root
+        mode: "0644"
+        backup: true
+        content: |
+          #%PAM-1.0
+          # Managed by Ansible (roles/freeipa-client, Arch/Omarchy Phase 6C)
+          {% if _arch_lock_has_howdy.rc == 0 %}
+          auth       optional                    pam_exec.so /usr/local/bin/nexigo-ir-enable
+          auth       sufficient                  pam_howdy.so
+          {% endif %}
+          auth       required                    pam_faillock.so preauth silent deny=10 unlock_time=120
+          -auth      [success=3 default=ignore]  pam_systemd_home.so
+          auth       [success=2 default=ignore]  pam_sss.so           try_first_pass
+          auth       [success=1 default=bad]     pam_unix.so          try_first_pass nullok
+          auth       [default=die]               pam_faillock.so authfail deny=10 unlock_time=120
+          auth       optional                    pam_permit.so
+          auth       required                    pam_env.so
+          auth       required                    pam_faillock.so authsucc
+          account    include                     system-local-login
+      when: _arch_lock_stat.stat.exists
+
+# ---------------------------------------------------------------------------
+# 5. Local user retirement (opt-in gate: freeipa_client_retire_local_users=true)
+# ---------------------------------------------------------------------------
+- name: Retire local swage entry on Arch workstation (when explicitly enabled)
+  ansible.builtin.include_tasks: retire-local-users.yml
+  when: freeipa_client_retire_local_users and (not ansible_check_mode or _ipa_default_conf.stat.exists)

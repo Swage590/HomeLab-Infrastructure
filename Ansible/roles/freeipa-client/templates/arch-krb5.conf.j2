@@ -1,0 +1,32 @@
+# Managed by Ansible (roles/freeipa-client, Arch/Omarchy Phase 6C)
+[libdefaults]
+    default_realm = {{ freeipa_client_realm }}
+    dns_lookup_realm = false
+    dns_lookup_kdc = true
+    rdns = false
+    ticket_lifetime = 24h
+    renew_lifetime = 7d
+    forwardable = true
+    udp_preference_limit = 0
+    default_ccache_name = FILE:/tmp/krb5cc_%{uid}
+
+[realms]
+    {{ freeipa_client_realm }} = {
+{% for srv in freeipa_client_servers %}
+        kdc = {{ srv }}:88
+        master_kdc = {{ srv }}:88
+        kpasswd_server = {{ srv }}:464
+{% endfor %}
+        admin_server = {{ freeipa_client_servers[0] }}:749
+        default_domain = {{ freeipa_client_domain }}
+        pkinit_anchors = FILE:/etc/ipa/ca.crt
+        pkinit_pool = FILE:/etc/ipa/ca.crt
+        pkinit_eku_checking = kpServerAuth
+        pkinit_identities = PKCS11:{{ freeipa_client_tpm2_pkcs11_module }}
+    }
+
+[domain_realm]
+    .{{ freeipa_client_domain }} = {{ freeipa_client_realm }}
+    {{ freeipa_client_domain }} = {{ freeipa_client_realm }}
+    .swage = {{ freeipa_client_realm }}
+    swage = {{ freeipa_client_realm }}

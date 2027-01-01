@@ -1060,6 +1060,87 @@
   run_once: true
 
 # ---------------------------------------------------------------------------
+# 7d. Smartcard / TPM2 PKINIT User Certificate Profile (`scLogin`) & CA ACL
+#     Allows issuing 5-year PKINIT user certs (id-kp-clientAuth +
+#     id-pkinit-KPClientAuth + id-pkinit-san) for workstation TPM2 Hello-PIN
+#     authentication (Phase 6C).
+# ---------------------------------------------------------------------------
+- name: Inspect scLogin PKINIT certificate profile
+  ansible.builtin.command:
+    cmd: ipa certprofile-show scLogin
+  register: _sclogin_prof_show
+  failed_when: false
+  changed_when: false
+  run_once: true
+  check_mode: false
+
+- name: Stage scLogin Dogtag certificate profile on IPA-1
+  ansible.builtin.template:
+    src: scLogin.cfg.j2
+    dest: /tmp/scLogin.cfg
+    owner: root
+    group: root
+    mode: "0600"
+  when: _sclogin_prof_show.rc != 0
+  run_once: true
+
+- name: Import scLogin PKINIT user certificate profile into FreeIPA
+  ansible.builtin.command:
+    cmd: >-
+      ipa certprofile-import scLogin
+      --file=/tmp/scLogin.cfg
+      --store=true
+      --desc='Smartcard and TPM2 PKINIT User Certificate'
+  when: _sclogin_prof_show.rc != 0
+  register: _sclogin_prof_add
+  failed_when: _sclogin_prof_add.rc != 0 and 'already exists' not in (_sclogin_prof_add.stderr | default(''))
+  changed_when: "'Imported profile' in _sclogin_prof_add.stdout"
+  run_once: true
+
+- name: Remove temporary scLogin profile file
+  ansible.builtin.file:
+    path: /tmp/scLogin.cfg
+    state: absent
+  when: _sclogin_prof_show.rc != 0
+  run_once: true
+
+- name: Inspect scLogin_homelab_admins CA ACL
+  ansible.builtin.command:
+    cmd: ipa caacl-show scLogin_homelab_admins
+  register: _sclogin_acl_show
+  failed_when: false
+  changed_when: false
+  run_once: true
+  check_mode: false
+
+- name: Create scLogin_homelab_admins CA ACL
+  ansible.builtin.command:
+    cmd: >-
+      ipa caacl-add scLogin_homelab_admins
+      --desc='Allow issuing scLogin TPM2 PKINIT certs for homelab-admins'
+  when: _sclogin_acl_show.rc != 0
+  register: _sclogin_acl_add
+  failed_when: _sclogin_acl_add.rc != 0 and 'already exists' not in (_sclogin_acl_add.stderr | default(''))
+  changed_when: "'Added CA ACL' in _sclogin_acl_add.stdout"
+  run_once: true
+
+- name: Attach scLogin profile to scLogin_homelab_admins CA ACL
+  ansible.builtin.command:
+    cmd: ipa caacl-add-profile scLogin_homelab_admins --certprofiles=scLogin
+  register: _sclogin_acl_prof
+  failed_when: false
+  changed_when: "'Number of members added 1' in _sclogin_acl_prof.stdout"
+  run_once: true
+
+- name: Attach homelab-admins group to scLogin_homelab_admins CA ACL
+  ansible.builtin.command:
+    cmd: ipa caacl-add-user scLogin_homelab_admins --groups=homelab-admins
+  register: _sclogin_acl_grp
+  failed_when: false
+  changed_when: "'Number of members added 1' in _sclogin_acl_grp.stdout"
+  run_once: true
+
+# ---------------------------------------------------------------------------
 # 8. Summary
 # ---------------------------------------------------------------------------
 - name: Phase 3 policy summary

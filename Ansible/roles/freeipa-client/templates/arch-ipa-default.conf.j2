@@ -1,0 +1,9 @@
+# Managed by Ansible (roles/freeipa-client, Arch/Omarchy Phase 6C)
+[global]
+basedn = dc=id,dc=swages,dc=net
+realm = {{ freeipa_client_realm }}
+domain = {{ freeipa_client_domain }}
+server = {{ freeipa_client_servers[0] }}
+host = {{ ansible_facts['fqdn'] | lower }}
+xmlrpc_uri = https://{{ freeipa_client_servers[0] }}/ipa/xml
+enable_ra = True

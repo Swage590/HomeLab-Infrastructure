@@ -13,9 +13,8 @@ localadmin_user_name: localadmin
 localadmin_user_uid: 1999
 localadmin_user_gecos: FreeIPA break-glass local administrator
 localadmin_user_shell: /bin/bash
-# Secondary groups (Ubuntu fleet equivalent of Rocky's `wheel`).
-localadmin_user_groups:
-  - sudo
+# Secondary admin group (sudo on Debian/Ubuntu, wheel on Arch/RedHat).
+localadmin_user_groups: "{{ ['wheel'] if ansible_facts['os_family'] in ['Archlinux', 'RedHat'] else ['sudo'] }}"
 
 # Fixed salt so the SHA-512 crypt hash is deterministic across runs
 # (idempotent `ansible.builtin.user` password updates). SHA-512 crypt salts

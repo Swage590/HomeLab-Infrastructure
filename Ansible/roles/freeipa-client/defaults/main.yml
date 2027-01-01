@@ -56,3 +56,26 @@ freeipa_client_expected_uids:
 # flow as roles/freeipa-policy: 1Password `FreeIPA Admin` on the control node).
 freeipa_client_admin_1p_item: "FreeIPA Admin"
 freeipa_client_admin_1p_vault: Hermes
+
+# --- Arch Linux / Omarchy workstation settings (Phase 6C) --------------------
+freeipa_client_arch_packages:
+  - sssd
+  - krb5
+  - tpm2-pkcs11
+  - tpm2-tools
+  - opensc
+  - p11-kit
+
+# Shared TPM2 PKCS#11 token store readable by sssd (p11_child) and tss members
+freeipa_client_tpm2_store: /etc/tpm2_pkcs11
+freeipa_client_tpm2_pkcs11_module: /usr/lib/pkcs11/libtpm2_pkcs11.so
+freeipa_client_tpm2_extra_users:
+  - swage
+
+# PAM cutover gate on Arch/Omarchy (default false so enrollment + TPM2 PKINIT
+# kinit can be verified end-to-end before touching system-auth / hyprlock PAM).
+freeipa_client_arch_enable_pam: false
+
+# User verified for IPA sudo rule before retiring local entries (hermes on
+# managed-fleet servers; swage on personal workstations where hermes has no HBAC).
+freeipa_client_sudo_verify_user: "{{ 'swage' if freeipa_client_hostgroup == 'workstations' else 'hermes' }}"

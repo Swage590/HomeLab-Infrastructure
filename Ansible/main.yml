@@ -242,16 +242,16 @@
 # wrath, lust and the Rocky IPA masters are out of scope). Password
 # source of truth: 1Password `Fleet Break-Glass: localadmin` (fetched on the
 # control node by the role; only a salted SHA-512 hash reaches the hosts).
-- hosts: ubuntu
+- hosts: ubuntu, omarchy_clients
   become: true
   roles:
     - role: localadmin
       tags: localadmin
 
-# FreeIPA Phase 4A+ — client enrollment role for id.swages.net. Tagged `never`
-# so a full playbook run never accidentally enrolls hosts — invoke explicitly
-# with `--tags freeipa-client --limit <host>`.
-- hosts: ubuntu, lust
+# FreeIPA Phase 4A+ / 6C — client enrollment role for id.swages.net (Ubuntu +
+# Arch/Omarchy workstations). Tagged `never` so a full playbook run never
+# accidentally enrolls hosts — invoke explicitly with `--tags freeipa-client --limit <host>`.
+- hosts: ubuntu, lust, omarchy_clients
   become: true
   roles:
     - role: freeipa-client

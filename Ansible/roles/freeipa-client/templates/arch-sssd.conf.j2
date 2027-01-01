@@ -1,0 +1,30 @@
+# Managed by Ansible (roles/freeipa-client, Arch/Omarchy Phase 6C)
+[sssd]
+services = nss, pam, sudo
+domains = {{ freeipa_client_domain }}
+
+[nss]
+homedir_substring = /home
+
+[pam]
+pam_cert_auth = True
+pam_cert_db_path = /etc/ipa/ca.crt
+pam_p11_allowed_services = +sudo, +polkit-1, +greetd, +omarchy-login, +omarchy-lock-password, +login, +sshd
+offline_credentials_expiration = 0
+offline_failed_login_attempts = 5
+offline_failed_login_delay = 5
+
+[domain/{{ freeipa_client_domain }}]
+id_provider = ipa
+auth_provider = ipa
+access_provider = ipa
+chpass_provider = ipa
+sudo_provider = ipa
+ipa_domain = {{ freeipa_client_domain }}
+ipa_hostname = {{ ansible_facts['fqdn'] | lower }}
+ipa_server = _srv_, {{ freeipa_client_servers | join(', ') }}
+ipa_tls_ca_cert = /etc/ipa/ca.crt
+ldap_tls_cacert = /etc/ipa/ca.crt
+cache_credentials = True
+krb5_store_password_if_offline = True
+krb5_auth_timeout = 6

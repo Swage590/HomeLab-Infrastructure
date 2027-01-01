@@ -18,12 +18,12 @@
 # inspection carries `check_mode: false`; mutation tasks stay default (skipped
 # in check mode) and their `when` guards read the inspection results.
 
-- name: Verify Debian-family OS (Arch/Omarchy lands in Phase 6)
+- name: Verify supported OS family (Debian/Ubuntu or Archlinux/Omarchy)
   ansible.builtin.assert:
     that:
-      - ansible_facts['os_family'] == 'Debian'
-    fail_msg: "roles/freeipa-client supports Debian/Ubuntu only (os_family={{ ansible_facts['os_family'] }})"
-    success_msg: "Debian-family host — freeipa-client role applicable"
+      - ansible_facts['os_family'] in ['Debian', 'Archlinux']
+    fail_msg: "roles/freeipa-client supports Debian/Ubuntu and Archlinux only (os_family={{ ansible_facts['os_family'] }})"
+    success_msg: "{{ ansible_facts['os_family'] }} host — freeipa-client role applicable"
 
 - name: Resolve 1Password CLI binary on control node (op-hermes on hermes, op elsewhere)
   ansible.builtin.shell:
@@ -40,7 +40,12 @@
     path: /etc/ipa/default.conf
   register: _ipa_default_conf
 
-- name: Compute enrollment plan
+- name: Run Archlinux/Omarchy FreeIPA + TPM2 enrollment workflow
+  ansible.builtin.include_tasks: arch.yml
+  when: ansible_facts['os_family'] == 'Archlinux'
+
+- name: Compute enrollment plan (Debian/Ubuntu)
+  when: ansible_facts['os_family'] == 'Debian'
   ansible.builtin.set_fact:
     _ipa_enroll_needed: "{{ not _ipa_default_conf.stat.exists }}"
     # Post-enrollment config phases apply when the host is already enrolled
@@ -53,7 +58,9 @@
 # 1. Enrollment (skipped entirely once /etc/ipa/default.conf exists)
 # ---------------------------------------------------------------------------
 - name: Enrollment tasks
-  when: _ipa_enroll_needed
+  when:
+    - ansible_facts['os_family'] == 'Debian'
+    - _ipa_enroll_needed
   block:
     - name: Install FreeIPA client packages
       ansible.builtin.apt:
@@ -134,7 +141,9 @@
 # 2. Kerberos client configuration (LXC-safe ccache + *.swage realm mapping)
 # ---------------------------------------------------------------------------
 - name: Configure Kerberos client
-  when: _ipa_config_phase_applies
+  when:
+    - ansible_facts['os_family'] == 'Debian'
+    - _ipa_config_phase_applies
   vars:
     ansible_become_exe: "{{ '/usr/bin/sudo' if _ipa_enroll_needed else ('/usr/bin/sudo.ws' if ansible_facts['distribution_version'] is version('26.04', '>=') else '/usr/bin/sudo') }}"
   block:
@@ -191,7 +200,9 @@
 # 3. SSSD + nsswitch (sudo responder via IPA; sudo.ws compatible)
 # ---------------------------------------------------------------------------
 - name: Configure SSSD sudo integration
-  when: _ipa_config_phase_applies
+  when:
+    - ansible_facts['os_family'] == 'Debian'
+    - _ipa_config_phase_applies
   vars:
     ansible_become_exe: "{{ '/usr/bin/sudo' if _ipa_enroll_needed else ('/usr/bin/sudo.ws' if ansible_facts['distribution_version'] is version('26.04', '>=') else '/usr/bin/sudo') }}"
   block:
@@ -238,7 +249,9 @@
 # 4. sshd preservation (Vault SSH CA trust + PAM)
 # ---------------------------------------------------------------------------
 - name: Preserve sshd Vault SSH CA configuration
-  when: _ipa_config_phase_applies
+  when:
+    - ansible_facts['os_family'] == 'Debian'
+    - _ipa_config_phase_applies
   block:
     # Ubuntu ships `UsePAM yes`; this is an idempotent guard so SSSD/PAM auth
     # keeps working after enrollment. No sshd restart: existing sessions are
@@ -277,7 +290,9 @@
 # ---------------------------------------------------------------------------
 - name: Register host into FreeIPA hostgroup
   ansible.builtin.include_tasks: hostgroup.yml
-  when: _ipa_config_phase_applies
+  when:
+    - ansible_facts['os_family'] == 'Debian'
+    - _ipa_config_phase_applies
 
 # ---------------------------------------------------------------------------
 # 6. Local user retirement (Phase 4B pilot gate — default OFF).
@@ -288,4 +303,6 @@
 #    proceeds unconditionally.
 - name: Retire local swage/hermes entries
   ansible.builtin.include_tasks: retire-local-users.yml
-  when: freeipa_client_retire_local_users and (not ansible_check_mode or _ipa_default_conf.stat.exists)
+  when:
+    - ansible_facts['os_family'] == 'Debian'
+    - freeipa_client_retire_local_users and (not ansible_check_mode or _ipa_default_conf.stat.exists)
