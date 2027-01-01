@@ -177,6 +177,9 @@
 
       if chown_homes:
           for u in users:
+              tmp_ans = f"/tmp/.ansible-{u}"
+              if os.path.isdir(tmp_ans) and not check_mode:
+                  subprocess.run(["rm", "-rf", tmp_ans], check=False)
               home = f"/home/{u}"
               if not os.path.isdir(home):
                   continue
