@@ -694,3 +694,39 @@
     enabled: true
     state: started
   when: gatus_heartbeat_token is defined and (gatus_heartbeat_token | length) > 0
+
+# --- Windmill Ephemeral Vault SSH Principal (`hermes-updater` -> `swage`) ---
+# Scoped exclusively to the `hermes` VM so Windmill's `f/hermes/hermes_auto_update`
+# job can run `hermes update` using 15m Vault-signed certs with zero static keys.
+- name: Ensure /etc/ssh/auth_principals directory exists on Hermes VM
+  ansible.builtin.file:
+    path: /etc/ssh/auth_principals
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  tags: hermes-updater-principal
+
+- name: Allow owner and hermes-updater Vault SSH principals for Hermes owner
+  ansible.builtin.copy:
+    content: |
+      {{ hermes_owner }}
+      hermes-updater
+    dest: "/etc/ssh/auth_principals/{{ hermes_owner }}"
+    owner: root
+    group: root
+    mode: "0644"
+  tags: hermes-updater-principal
+
+- name: Configure AuthorizedPrincipalsFile for Hermes owner in sshd_config.d
+  ansible.builtin.copy:
+    content: |
+      # Managed by Ansible (roles/hermes)
+      Match User {{ hermes_owner }}
+          AuthorizedPrincipalsFile /etc/ssh/auth_principals/%u
+    dest: /etc/ssh/sshd_config.d/25-hermes-updater-principal.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Validate and reload sshd
+  tags: hermes-updater-principal

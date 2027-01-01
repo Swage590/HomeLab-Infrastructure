@@ -45,7 +45,7 @@ EOF
 
 log "Updating Vault policy windmill-worker-reader"
 vault policy write windmill-worker-reader - <<'EOF'
-# Windmill worker pods: read workflow secrets + sign short-lived pve-updater SSH certs.
+# Windmill worker pods: read workflow secrets + sign short-lived updater SSH certs.
 path "kv/data/homelab/windmill-workflows/*" {
   capabilities = ["read", "list"]
 }
@@ -53,6 +53,9 @@ path "kv/metadata/homelab/windmill-workflows/*" {
   capabilities = ["read", "list"]
 }
 path "ssh-client-signer/sign/pve-updater" {
+  capabilities = ["create", "update"]
+}
+path "ssh-client-signer/sign/hermes-updater" {
   capabilities = ["create", "update"]
 }
 path "ssh-client-signer/config/ca" {

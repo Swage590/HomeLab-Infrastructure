@@ -19,3 +19,4 @@ Runs on k3s `windmill-workers-default` with `/mnt/obsidian` mounted RWX from Cep
 | `obsidian_to_kanban.py` | `f/hermes/obsidian_to_kanban` | Schedule: `0,20,40 * * * * *` (every 20s) |
 | `kanban_to_obsidian_and_ha.py` | `f/hermes/kanban_to_obsidian_and_ha` | Instant webhook from Hermes native Kanban + human-input hooks + Safety-net schedule: `30 * * * * *` (every 60s, two-way delete sync) |
 | `gpu_pool_controller.py` | `f/hermes/gpu_pool_controller` | Schedule: `*/30 * * * * *` (every 30s, periodic live config drift check) |
+| `hermes_auto_update.py` | `f/hermes/hermes_auto_update` | Schedule: `0 30 7 * * *` (`UTC`, daily inside maintenance window after `apt-daily-upgrade` and before `08:05 UTC` reboot; defers if any Kanban task is `running`; uses ephemeral 15m Vault SSH cert `hermes-updater`) |

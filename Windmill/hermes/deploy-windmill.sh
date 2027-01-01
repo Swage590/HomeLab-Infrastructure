@@ -64,16 +64,21 @@ deploy_script "f/hermes/gpu_pool_controller" \
   "Dynamic GPU pool health controller (0/1/2 GPUs) for Hermes Kanban" \
   "${SCRIPT_DIR}/gpu_pool_controller.py"
 
+deploy_script "f/hermes/hermes_auto_update" \
+  "Daily Hermes backend auto-updater via ephemeral Vault SSH (defers if Kanban tasks are running)" \
+  "${SCRIPT_DIR}/hermes_auto_update.py"
+
 upsert_schedule() {
-  local sched_path="$1" script_path="$2" cron="$3" summary="$4"
-  echo "Configuring schedule ${sched_path} (${cron}) -> ${script_path}..."
+  local sched_path="$1" script_path="$2" cron="$3" summary="$4" tz="${5:-America/New_York}"
+  echo "Configuring schedule ${sched_path} (${cron} ${tz}) -> ${script_path}..."
   local payload exists
   payload="$(jq -cn \
     --arg p "$sched_path" \
     --arg sp "$script_path" \
     --arg c "$cron" \
     --arg s "$summary" \
-    '{path:$p, schedule:$c, timezone:"America/New_York", script_path:$sp, is_flow:false, args:{}, enabled:true, summary:$s}')"
+    --arg tz "$tz" \
+    '{path:$p, schedule:$c, timezone:$tz, script_path:$sp, is_flow:false, args:{}, enabled:true, summary:$s}')"
   exists="$(api GET "/schedules/exists/${sched_path}" 2>/dev/null || echo "false")"
   if [[ "$exists" == "true" ]]; then
     api POST "/schedules/update/${sched_path}" --data "$payload" >/dev/null
@@ -98,5 +103,11 @@ upsert_schedule "f/hermes/gpu_pool_controller_sched" \
   "*/30 * * * * *" \
   "Probe lust + greed every 30s and scale Hermes local-pool concurrency"
 
+upsert_schedule "f/hermes/hermes_auto_update_sched" \
+  "f/hermes/hermes_auto_update" \
+  "0 30 7 * * *" \
+  "Daily Hermes backend auto-update at 07:30 UTC (after apt-daily-upgrade, before 08:05 UTC reboot window; defers if Kanban tasks are running)" \
+  "UTC"
+
 echo ""
-echo "Done! All 3 Hermes scripts and schedules are live in Windmill workspace '${WINDMILL_WORKSPACE}'."
+echo "Done! All 4 Hermes scripts and schedules are live in Windmill workspace '${WINDMILL_WORKSPACE}'."
