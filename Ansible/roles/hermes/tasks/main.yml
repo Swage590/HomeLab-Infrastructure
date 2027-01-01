@@ -561,6 +561,10 @@
             default: "{{ hermes_local_llama_model_alias }}"
             provider: custom
             base_url: "{{ hermes_llm_pool_url }}"
+          custom_providers:
+            - name: "llm-pool"
+              base_url: "{{ hermes_llm_pool_url }}"
+              session_affinity_header: "x-litellm-session-id"
           agent:
             reasoning_effort: high
             reasoning_overrides:
