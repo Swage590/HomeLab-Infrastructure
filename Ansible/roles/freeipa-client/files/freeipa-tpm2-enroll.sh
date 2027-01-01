@@ -60,14 +60,23 @@ case "$CMD" in
     SOPIN="$(openssl rand -hex 16)"
 
     mkdir -p "$STORE"
-    if [[ ! -f "${STORE}/tpm2_pkcs11.sqlite3" ]]; then
-      echo "Initializing TPM2 PKCS#11 store at ${STORE}..."
-      tpm2_ptool init --path="$STORE"
+    PRIMARY_ID="$(tpm2_ptool listprimaries --path="$STORE" 2>/dev/null | awk '/^[[:space:]]*id:[[:space:]]*[0-9]+/{print $2; exit}' || true)"
+    if [[ -z "$PRIMARY_ID" ]]; then
+      # Clear any empty/uninitialized sqlite stub created by an earlier pkcs11-tool probe
+      if [[ -f "${STORE}/tpm2_pkcs11.sqlite3" ]] && ! tpm2_ptool listtokens --path="$STORE" >/dev/null 2>&1; then
+        rm -f "${STORE}/tpm2_pkcs11.sqlite3"
+      fi
+      echo "Initializing TPM2 PKCS#11 store primary object at ${STORE}..."
+      PRIMARY_ID="$(tpm2_ptool init --path="$STORE" | awk '/^[[:space:]]*id:[[:space:]]*[0-9]+/{print $2; exit}')"
+    fi
+    if [[ -z "$PRIMARY_ID" ]]; then
+      echo "ERROR: Failed to resolve or create TPM2 primary object ID." >&2
+      exit 1
     fi
 
     if ! pkcs11-tool --module "$MODULE" --list-token-slots 2>/dev/null | grep -q "token label.*: ${TOKEN_LABEL}"; then
-      echo "Creating TPM2 token '${TOKEN_LABEL}'..."
-      tpm2_ptool addtoken --path="$STORE" --pid=1 --label="$TOKEN_LABEL" --sopin="$SOPIN" --userpin="$PIN1"
+      echo "Creating TPM2 token '${TOKEN_LABEL}' (pid=${PRIMARY_ID})..."
+      tpm2_ptool addtoken --path="$STORE" --pid="$PRIMARY_ID" --label="$TOKEN_LABEL" --sopin="$SOPIN" --userpin="$PIN1"
     else
       echo "Token '${TOKEN_LABEL}' already exists in ${STORE}."
     fi
