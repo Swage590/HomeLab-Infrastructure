@@ -36,7 +36,38 @@
     state: directory
     owner: root
     group: tss
-    mode: "2770"
+    mode: "2775"
+
+- name: Ensure TPM2 PKCS#11 SQLite store is readable by krb5_child (0664 root:tss)
+  ansible.builtin.file:
+    path: "{{ freeipa_client_tpm2_store }}/tpm2_pkcs11.sqlite3"
+    owner: root
+    group: tss
+    mode: "0664"
+  failed_when: false
+
+- name: Allow kernel-isolated TPM2 resource manager access for krb5_child PKINIT
+  ansible.builtin.copy:
+    dest: /etc/udev/rules.d/60-tpmrm-pkinit.rules
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Allow per-fd isolated access to the kernel TPM2 resource manager so
+      # SSSD krb5_child (which drops supplementary groups to the user) can
+      # perform hardware-PIN-protected Kerberos PKINIT.
+      KERNEL=="tpmrm0", MODE="0666"
+  register: _arch_tpmrm_udev
+
+- name: Apply udev rule to /dev/tpmrm0 immediately
+  ansible.builtin.command:
+    argv:
+      - udevadm
+      - trigger
+      - --name-match=tpmrm0
+  when:
+    - _arch_tpmrm_udev.changed
+    - not ansible_check_mode
 
 - name: Export TPM2_PKCS11_STORE and backend globally in /etc/environment
   ansible.builtin.lineinfile:
@@ -348,7 +379,7 @@
 
           auth       required                    pam_faillock.so preauth silent deny=10 unlock_time=120
           -auth      [success=3 default=ignore]  pam_systemd_home.so
-          auth       [success=2 default=ignore]  pam_sss.so           try_first_pass
+          auth       [success=2 default=ignore]  pam_sss.so           forward_pass
           auth       [success=1 default=bad]     pam_unix.so          try_first_pass nullok
           auth       [default=die]               pam_faillock.so authfail deny=10 unlock_time=120
           auth       optional                    pam_permit.so
@@ -402,7 +433,7 @@
           {% endif %}
           auth       required                    pam_faillock.so preauth silent deny=10 unlock_time=120
           -auth      [success=3 default=ignore]  pam_systemd_home.so
-          auth       [success=2 default=ignore]  pam_sss.so           try_first_pass
+          auth       [success=2 default=ignore]  pam_sss.so           forward_pass
           auth       [success=1 default=bad]     pam_unix.so          try_first_pass nullok
           auth       [default=die]               pam_faillock.so authfail deny=10 unlock_time=120
           auth       optional                    pam_permit.so

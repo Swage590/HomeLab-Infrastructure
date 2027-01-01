@@ -30,8 +30,8 @@ fi
 
 fix_perms() {
   chown -R root:tss "$STORE"
-  chmod 2770 "$STORE"
-  find "$STORE" -type f -exec chmod 0660 {} +
+  chmod 2775 "$STORE"
+  find "$STORE" -type f -exec chmod 0664 {} +
 }
 
 case "$CMD" in
