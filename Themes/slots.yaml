@@ -1,4 +1,4 @@
-# Theme-agnostic master registry of all 101 canonical homelab artwork slots.
+# Theme-agnostic master registry of canonical homelab artwork slots (93 raw masters + 8 auto-derived greyscale shadow-* slots = 101 outputs).
 # Consumed by:
 #   - Themes/expand-prompts.py (Qwen4 prompt expansion for any new theme.yaml)
 #   - Themes/generate-theme.py (local stable-diffusion.cpp oneshot runner)
@@ -84,11 +84,11 @@ slots:
     - { file: hw-ucg-max.png, composition: icon, entity: "Ubiquiti Cloud Gateway Max (router, firewall, VPN gateway)" }
     - { file: hw-switch-mini.png, composition: icon, entity: "Ubiquiti Switch Flex Mini 2.5G (airgapped Ceph storage fabric switch)" }
     - { file: hw-switch-16.png, composition: icon, entity: "Ubiquiti 16 Port Switch (house Ethernet & PoE backbone switch)" }
-    # 1D. VMs, LXCs & Workstations (18)
-    - { file: host-shadow-knight.png, composition: icon, entity: "shadow-knight (k3s master VM — shadow-realm echo of knight)" }
-    - { file: host-shadow-warrior.png, composition: icon, entity: "shadow-warrior (k3s master VM — shadow-realm echo of warrior)" }
-    - { file: host-shadow-paladin.png, composition: icon, entity: "shadow-paladin (k3s master VM — shadow-realm echo of paladin)" }
-    - { file: host-shadow-barbarian.png, composition: icon, entity: "shadow-barbarian (k3s worker VM — shadow-realm echo of barbarian)" }
+    # 1D. VMs, LXCs & Workstations (14 raw masters + 4 auto-derived greyscale shadow-* icons)
+    - { file: host-shadow-knight.png, composition: icon, derived_from: host-knight.png, filter: grayscale, entity: "shadow-knight (k3s master VM — greyscale echo of knight)" }
+    - { file: host-shadow-warrior.png, composition: icon, derived_from: host-warrior.png, filter: grayscale, entity: "shadow-warrior (k3s master VM — greyscale echo of warrior)" }
+    - { file: host-shadow-paladin.png, composition: icon, derived_from: host-paladin.png, filter: grayscale, entity: "shadow-paladin (k3s master VM — greyscale echo of paladin)" }
+    - { file: host-shadow-barbarian.png, composition: icon, derived_from: host-barbarian.png, filter: grayscale, entity: "shadow-barbarian (k3s worker VM — greyscale echo of barbarian)" }
     - { file: host-vault.png, composition: icon, entity: "vault-1/2/3 (HashiCorp Vault Raft HA secrets & PKI cluster)" }
     - { file: host-hermes.png, composition: icon, entity: "hermes (AI management plane & Kanban webapp VM)" }
     - { file: host-op-connect.png, composition: icon, entity: "op-connect (1Password Connect secrets bridge HA VM)" }
@@ -109,10 +109,6 @@ slots:
     - { file: warrior.png, composition: banner, entity: "warrior Proxmox node SSH banner" }
     - { file: paladin.png, composition: banner, entity: "paladin Proxmox node SSH banner" }
     - { file: barbarian.png, composition: banner, entity: "barbarian Proxmox node SSH banner" }
-    - { file: shadow-knight.png, composition: banner, entity: "shadow-knight k3s master SSH banner (shadow mirror of knight)" }
-    - { file: shadow-warrior.png, composition: banner, entity: "shadow-warrior k3s master SSH banner (shadow mirror of warrior)" }
-    - { file: shadow-paladin.png, composition: banner, entity: "shadow-paladin k3s master SSH banner (shadow mirror of paladin)" }
-    - { file: shadow-barbarian.png, composition: banner, entity: "shadow-barbarian k3s worker SSH banner (shadow mirror of barbarian)" }
     - { file: vault.png, composition: banner, entity: "vault-1/2/3 HA secrets cluster SSH banner" }
     - { file: ipa.png, composition: banner, entity: "ipa-1/2 FreeIPA identity servers SSH banner" }
     - { file: hermes.png, composition: banner, entity: "hermes AI management plane SSH banner" }
@@ -169,20 +165,16 @@ slots:
 banner_stamps:
   knight.png:
     - { out: knight.png, title: "Knight", subtitle: "EXPEDITION · PROXMOX VE" }
+    - { out: shadow-knight.png, title: "Shadow-Knight", subtitle: "EXPEDITION · K3S MASTER", grayscale: true }
   warrior.png:
     - { out: warrior.png, title: "Warrior", subtitle: "EXPEDITION · PROXMOX VE" }
+    - { out: shadow-warrior.png, title: "Shadow-Warrior", subtitle: "EXPEDITION · K3S MASTER", grayscale: true }
   paladin.png:
     - { out: paladin.png, title: "Paladin", subtitle: "EXPEDITION · PROXMOX VE" }
+    - { out: shadow-paladin.png, title: "Shadow-Paladin", subtitle: "EXPEDITION · K3S MASTER", grayscale: true }
   barbarian.png:
     - { out: barbarian.png, title: "Barbarian", subtitle: "EXPEDITION · PROXMOX VE" }
-  shadow-knight.png:
-    - { out: shadow-knight.png, title: "Shadow-Knight", subtitle: "EXPEDITION · K3S MASTER" }
-  shadow-warrior.png:
-    - { out: shadow-warrior.png, title: "Shadow-Warrior", subtitle: "EXPEDITION · K3S MASTER" }
-  shadow-paladin.png:
-    - { out: shadow-paladin.png, title: "Shadow-Paladin", subtitle: "EXPEDITION · K3S MASTER" }
-  shadow-barbarian.png:
-    - { out: shadow-barbarian.png, title: "Shadow-Barbarian", subtitle: "EXPEDITION · K3S WORKER" }
+    - { out: shadow-barbarian.png, title: "Shadow-Barbarian", subtitle: "EXPEDITION · K3S WORKER", grayscale: true }
   vault.png:
     - { out: vault.png, title: "Vault", subtitle: "EXPEDITION · SECRETS & PKI" }
     - { out: vault-1.png, title: "Vault-1", subtitle: "EXPEDITION · RAFT LEADER" }

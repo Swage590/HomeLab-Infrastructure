@@ -1,0 +1,25 @@
+name: expedition-crafted
+display_name: "The Expedition — Hand-Crafted Vector & Photography"
+version: 1
+non_ai: true
+style:
+  medium: "curated open-source SVG icons, hand-coded geometric heraldic emblems, and Wikimedia Commons Featured Pictures photography"
+  paper: "dark charcoal slate (#16191D)"
+  text_free: true
+palette:
+  bg_primary: "#16191D"
+  bg_elevated: "#1E2228"
+  bg_terminal: "#121518"
+  accent_emerald: "#3BA87A"
+  accent_emerald_glow: "#5FD49E"
+  accent_gold: "#D8A657"
+  accent_amethyst: "#9B7CC8"
+  text_primary: "#EAE6DF"
+  text_muted: "#9AA2AD"
+
+# Zero AI generation: build all 93 canonical masters deterministically via:
+#   python3 Themes/themes/expedition-crafted/build-masters.py
+# Then compile derived assets (including auto-derived greyscale shadow-* icons & banners) via:
+#   ./Themes/build-and-sync.sh expedition-crafted --force --prune
+#
+# Canonical slot registry & SSH banner stamp metadata live in ../../slots.yaml.

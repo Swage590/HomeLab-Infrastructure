@@ -167,6 +167,8 @@ def main() -> int:
     only_set = set(args.only)
     for category, items in slots_doc["slots"].items():
         for item in items:
+            if item.get("derived_from"):
+                continue
             fname = item["file"]
             slot_key = f"{category}/{fname}"
             if only_set and (category not in only_set and slot_key not in only_set):

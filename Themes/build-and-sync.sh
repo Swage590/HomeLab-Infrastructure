@@ -79,23 +79,42 @@ with open(slots_path, "r", encoding="utf-8") as f:
     doc = yaml.safe_load(f) or {}
 
 slots = doc.get("slots") or {}
+stamps = doc.get("banner_stamps") or {}
 total = 0
 present = 0
+derived_total = 0
 print(f"Theme master audit: {src_dir}\n")
 for sec, items in slots.items():
     sec_present = 0
+    sec_required = 0
+    sec_derived = 0
     missing = []
     for entry in items or []:
+        if isinstance(entry, dict) and entry.get("derived_from"):
+            sec_derived += 1
+            derived_total += 1
+            continue
         fname = entry["file"] if isinstance(entry, dict) else str(entry)
         total += 1
+        sec_required += 1
         p = os.path.join(src_dir, sec, fname)
         if os.path.isfile(p):
             present += 1
             sec_present += 1
         else:
             missing.append(fname)
+    if sec == "ssh-banners":
+        gray_banners = sum(
+            1
+            for entries in stamps.values()
+            for e in (entries or [])
+            if isinstance(e, dict) and e.get("grayscale")
+        )
+        sec_derived += gray_banners
+        derived_total += gray_banners
     status = "OK" if not missing else f"{len(missing)} missing"
-    print(f"  {sec:12s}: {sec_present:2d}/{len(items or []):2d}  ({status})")
+    extra = f"  [+{sec_derived} auto-derived greyscale]" if sec_derived else ""
+    print(f"  {sec:12s}: {sec_present:2d}/{sec_required:2d}  ({status}){extra}")
     if missing and len(missing) <= 8:
         for m in missing:
             print(f"      - missing: {sec}/{m}")
@@ -112,7 +131,7 @@ if os.path.isdir(bd_dir):
         for c in emby_cards:
             print(f"      + backdrops/{c}")
 
-print(f"\nTotal canonical slots ready: {present}/{total}")
+print(f"\nTotal canonical slots ready: {present}/{total} (+{derived_total} auto-derived greyscale)")
 PY
 }
 
@@ -147,7 +166,7 @@ needs_build() {
   return 1
 }
 
-# List canonical filenames declared under a category in Themes/slots.yaml
+# List canonical master filenames declared under a category in Themes/slots.yaml (excluding derived_from slots)
 list_slot_files() {
   local category="$1"
   python3 - "${SLOTS_YAML}" "${category}" <<'PY'
@@ -155,12 +174,30 @@ import sys, yaml
 with open(sys.argv[1], "r", encoding="utf-8") as f:
     doc = yaml.safe_load(f) or {}
 for entry in (doc.get("slots") or {}).get(sys.argv[2]) or []:
+    if isinstance(entry, dict) and entry.get("derived_from"):
+        continue
     print(entry["file"] if isinstance(entry, dict) else str(entry))
 PY
 }
 
-# Detect fonts for SSH banner typography
+# List derived slots declared under a category as: file<TAB>derived_from<TAB>filter
+list_derived_slots() {
+  local category="$1"
+  python3 - "${SLOTS_YAML}" "${category}" <<'PY'
+import sys, yaml
+with open(sys.argv[1], "r", encoding="utf-8") as f:
+    doc = yaml.safe_load(f) or {}
+for entry in (doc.get("slots") or {}).get(sys.argv[2]) or []:
+    if isinstance(entry, dict) and entry.get("derived_from"):
+        print(f"{entry['file']}\t{entry['derived_from']}\t{entry.get('filter', 'grayscale')}")
+PY
+}
+
+# Detect fonts for SSH banner typography (falls back to shared Cinzel if theme doesn't bundle one)
 TITLE_FONT="${SCRIPT_DIR}/themes/${THEME}/fonts/Cinzel.ttf"
+if [[ ! -f "${TITLE_FONT}" && -f "${SCRIPT_DIR}/themes/expedition-colored-pencil/fonts/Cinzel.ttf" ]]; then
+  TITLE_FONT="${SCRIPT_DIR}/themes/expedition-colored-pencil/fonts/Cinzel.ttf"
+fi
 if [[ ! -f "${TITLE_FONT}" ]]; then
   TITLE_FONT="$(magick -list font 2>/dev/null | awk '/Font:/{print $2}' | grep -E '^(DejaVu-Serif-Bold|Liberation-Serif-Bold|DejaVu-Sans-Bold)$' | head -n1 || echo DejaVu-Sans-Bold)"
 fi
@@ -214,12 +251,10 @@ run_rembg_batch() {
 import sys, time
 from pathlib import Path
 from PIL import Image
-from rembg import new_session, remove
 
 model_name = sys.argv[1]
 jobs_path = Path(sys.argv[2])
 t0 = time.monotonic()
-session = new_session(model_name)
 
 jobs = []
 for line in jobs_path.read_text(encoding="utf-8").splitlines():
@@ -228,19 +263,29 @@ for line in jobs_path.read_text(encoding="utf-8").splitlines():
     src, dst = line.split("\t", 1)
     jobs.append((Path(src), Path(dst)))
 
+session = None
+remove_fn = None
+cut_count = 0
 for idx, (src, dst) in enumerate(jobs, 1):
     with Image.open(src) as im:
         im_rgba = im.convert("RGBA")
-        # Keep images that already contain real transparency
+        # Keep images that already contain real transparency (skips loading rembg ONNX for transparent themes)
         alpha = im_rgba.getchannel("A")
         extrema = alpha.getextrema()
         if extrema[0] < 250:
             im_rgba.save(dst, "PNG")
             continue
-        out = remove(im_rgba, session=session, post_process_mask=True)
+        if session is None:
+            from rembg import new_session, remove as _remove
+            session = new_session(model_name)
+            remove_fn = _remove
+        out = remove_fn(im_rgba, session=session, post_process_mask=True)
         out.save(dst, "PNG")
+        cut_count += 1
     if idx % 10 == 0 or idx == len(jobs):
-        print(f"  [rembg] {idx}/{len(jobs)} complete ({time.monotonic() - t0:.1f}s)")
+        print(f"  [rembg] {idx}/{len(jobs)} complete ({cut_count} matted, {time.monotonic() - t0:.1f}s)")
+if cut_count == 0:
+    print(f"  [rembg] skipped — all {len(jobs)} asset(s) already transparent ({time.monotonic() - t0:.1f}s)")
 PY
   else
     echo "[warn] rembg not installed; falling back to ImageMagick matte_dark_bg."
@@ -287,11 +332,13 @@ fit_trimmed_rect() {
 #   - Smooth S-curve left transparency fade (0% opaque for x<=266 -> 100% opaque by x=553)
 #   - Soft 18px outer edge feather on top/bottom/right so it melts cleanly into any terminal bg
 #   - Stamps burnished-gold Cinzel host title + emerald glow + subtle gold divider + tracked subtitle
+#   - When grayscale=1 (shadow-* hosts): converts artwork to Rec.709 greyscale and uses brushed silver/monochrome typography
 stamp_ssh_banner() {
   local src="$1"
   local dst="$2"
   local title="$3"
   local subtitle="$4"
+  local grayscale="${5:-0}"
 
   local len=${#title}
   local title_pt=58
@@ -306,9 +353,25 @@ stamp_ssh_banner() {
   local art_layer="${WORK_TMP}/banner-art.png"
   local rule_layer="${WORK_TMP}/banner-rule.png"
 
+  local rule_color="#D8A657"
+  local glow_color="rgba(59,168,122,0.55)"
+  local title_fill="#E5B96A"
+  local title_stroke="#8C6122"
+  local sub_fill="#5FD49E"
+  local -a art_filters=()
+
+  if [[ "${grayscale}" == "1" ]]; then
+    rule_color="#A8B2BF"
+    glow_color="rgba(176,186,200,0.42)"
+    title_fill="#E2E6EC"
+    title_stroke="#6C7684"
+    sub_fill="#B4BECB"
+    art_filters=(-grayscale Rec709Luminance -colorspace sRGB)
+  fi
+
   # 1. Right-aligned 768x512 art on 1024x512 transparent canvas with smooth left fade + outer feather
   magick -size 1024x512 xc:none \
-    \( "${src}" -resize 768x512^ -gravity center -extent 768x512 \) \
+    \( "${src}" -resize 768x512^ -gravity center -extent 768x512 "${art_filters[@]}" \) \
     -gravity east -composite \
     \( \
       \( -size 512x1024 gradient:white-black -rotate 90 -level 26%,54% -sigmoidal-contrast 4,50% \) \
@@ -318,22 +381,22 @@ stamp_ssh_banner() {
     -alpha off -compose CopyOpacity -composite \
     PNG32:"${art_layer}"
 
-  # 2. Delicate gold-to-transparent horizontal accent rule (300x2, opaque left -> transparent right)
-  magick -size 300x2 xc:"#D8A657" \
+  # 2. Delicate accent horizontal rule (300x2, opaque left -> transparent right)
+  magick -size 300x2 xc:"${rule_color}" \
     \( -size 2x300 gradient:black-white -rotate 90 -level 0%,95% \) \
     -alpha off -compose CopyOpacity -composite \
     PNG32:"${rule_layer}"
 
-  # 3. Composite typography layers (emerald glow + dark drop shadow + burnished gold title + subtitle)
+  # 3. Composite typography layers (ambient glow + dark drop shadow + title + subtitle)
   magick "${art_layer}" \
     \( -size 1024x512 xc:none -font "${TITLE_FONT}" -pointsize "${title_pt}" \
-       -fill "rgba(59,168,122,0.55)" -gravity west -annotate +44-16 "${title}" -blur 0x9 \) \
+       -fill "${glow_color}" -gravity west -annotate +44-16 "${title}" -blur 0x9 \) \
     -compose Over -composite \
     \( -size 1024x512 xc:none -font "${TITLE_FONT}" -pointsize "${title_pt}" \
        -fill "rgba(8,10,12,0.88)" -gravity west -annotate +46-13 "${title}" -blur 0x3 \) \
     -compose Over -composite \
     \( -size 1024x512 xc:none -font "${TITLE_FONT}" -pointsize "${title_pt}" \
-       -fill "#E5B96A" -stroke "#8C6122" -strokewidth 0.6 \
+       -fill "${title_fill}" -stroke "${title_stroke}" -strokewidth 0.6 \
        -gravity west -annotate +44-16 "${title}" \) \
     -compose Over -composite \
     "${rule_layer}" -gravity west -geometry +46+22 -compose Over -composite \
@@ -341,7 +404,7 @@ stamp_ssh_banner() {
        -fill "rgba(8,10,12,0.85)" -gravity west -annotate +47+46 "${subtitle}" -blur 0x2 \) \
     -compose Over -composite \
     \( -size 1024x512 xc:none -font "${SANS_FONT}" -pointsize 14 -kerning 2.6 \
-       -fill "#5FD49E" -gravity west -annotate +46+45 "${subtitle}" \) \
+       -fill "${sub_fill}" -gravity west -annotate +46+45 "${subtitle}" \) \
     -compose Over -composite \
     -strip PNG32:"${dst}"
 }
@@ -503,6 +566,29 @@ for base in "${ICON_BASES[@]}"; do
   magick "${ACTIVE_DIR}/icons/${base}-128.png" -define icon:auto-resize=64,32,16 "${ACTIVE_DIR}/icons/${base}.ico"
 done
 
+# 2b. Auto-derived icons (e.g. shadow-* greyscale icons derived from their non-shadow counterpart)
+while IFS=$'\t' read -r fname src_fname filter_name; do
+  [[ -z "${fname}" ]] && continue
+  base="${fname%.png}"
+  src_base="${src_fname%.png}"
+  src_512="${ACTIVE_DIR}/icons/${src_base}.png"
+  src_128="${ACTIVE_DIR}/icons/${src_base}-128.png"
+  dst_512="${ACTIVE_DIR}/icons/${base}.png"
+  dst_128="${ACTIVE_DIR}/icons/${base}-128.png"
+  dst_ico="${ACTIVE_DIR}/icons/${base}.ico"
+  [[ ! -f "${src_512}" ]] && continue
+  if needs_build "${src_512}" "${dst_512}" || [[ "${SLOTS_YAML}" -nt "${dst_512}" ]]; then
+    if [[ "${filter_name}" == "grayscale" ]]; then
+      magick "${src_512}" -grayscale Rec709Luminance -colorspace sRGB PNG32:"${dst_512}"
+      magick "${src_128}" -grayscale Rec709Luminance -colorspace sRGB PNG32:"${dst_128}"
+    else
+      cp "${src_512}" "${dst_512}"
+      cp "${src_128}" "${dst_128}"
+    fi
+    magick "${dst_128}" -define icon:auto-resize=64,32,16 "${dst_ico}"
+  fi
+done < <(list_derived_slots icons)
+
 # 3. SSH timg banners -> 1024x512 RGBA transparent PNGs with left fade + Cinzel host typography
 STAMP_LIST="${WORK_TMP}/banner-stamps.tsv"
 python3 - "${SLOTS_YAML}" > "${STAMP_LIST}" <<'PY'
@@ -515,17 +601,18 @@ for master, entries in stamps.items():
     if master not in masters:
         continue
     for entry in entries or []:
-        print(f"{master}\t{entry['out']}\t{entry['title']}\t{entry.get('subtitle', '')}")
+        gray = "1" if entry.get("grayscale") else "0"
+        print(f"{master}\t{entry['out']}\t{entry['title']}\t{entry.get('subtitle', '')}\t{gray}")
 PY
 
-while IFS=$'\t' read -r master out title subtitle; do
+while IFS=$'\t' read -r master out title subtitle grayscale; do
   [[ -z "${master}" ]] && continue
   src="${SRC_DIR}/ssh-banners/${master}"
   [[ ! -f "${src}" ]] && continue
   dst="${ACTIVE_DIR}/ssh-banners/${out}"
   lower_out="$(printf '%s' "${out}" | tr '[:upper:]' '[:lower:]')"
   if needs_build "${src}" "${dst}" || [[ "${SLOTS_YAML}" -nt "${dst}" ]]; then
-    stamp_ssh_banner "${src}" "${dst}" "${title}" "${subtitle}"
+    stamp_ssh_banner "${src}" "${dst}" "${title}" "${subtitle}" "${grayscale}"
   fi
   if [[ "${lower_out}" != "${out}" ]] && needs_build "${dst}" "${ACTIVE_DIR}/ssh-banners/${lower_out}"; then
     cp "${dst}" "${ACTIVE_DIR}/ssh-banners/${lower_out}"

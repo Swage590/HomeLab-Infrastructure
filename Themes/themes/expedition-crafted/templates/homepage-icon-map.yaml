@@ -1,0 +1,6 @@
+# Canonical themed Homepage icon mapping (theme-agnostic /theme/ paths).
+# Switching active theme via `build-and-sync.sh expedition-crafted --force --prune`
+# updates all of these automatically with zero Kubernetes-Flux edits required.
+#
+# Shadow-* hosts (host-shadow-knight/warrior/paladin/barbarian.png) are
+# automatically derived in greyscale from their non-shadow counterparts.

@@ -99,6 +99,8 @@ def main() -> int:
             continue
         batch = []
         for item in items:
+            if item.get("derived_from"):
+                continue
             key = f"{category}/{item['file']}"
             if key in existing_prompts and not args.force:
                 continue
