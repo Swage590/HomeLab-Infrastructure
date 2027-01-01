@@ -875,6 +875,163 @@
   when: _enroll_1p.rc != 0
 
 # ---------------------------------------------------------------------------
+# 7b. Human group password policy (non-expiring, >=10 chars) + Authentik LDAP
+#     password writeback (scoped strictly to homelab-users + passSyncManagersDNs
+#     on BOTH masters so Authentik password changes don't mark passwords expired).
+# ---------------------------------------------------------------------------
+- name: Inspect FreeIPA password policy for {{ ipa_human_pwpolicy_group }}
+  ansible.builtin.command:
+    cmd: ipa pwpolicy-show {{ ipa_human_pwpolicy_group }}
+  register: _pwpol_show
+  failed_when: false
+  changed_when: false
+  run_once: true
+  check_mode: false
+
+- name: Create FreeIPA password policy for {{ ipa_human_pwpolicy_group }}
+  ansible.builtin.command:
+    cmd: >-
+      ipa pwpolicy-add {{ ipa_human_pwpolicy_group }}
+      --priority={{ ipa_human_pwpolicy_priority }}
+      --maxlife={{ ipa_human_pwpolicy_maxlife }}
+      --minlife={{ ipa_human_pwpolicy_minlife }}
+      --minlength={{ ipa_human_pwpolicy_minlength }}
+      --minclasses={{ ipa_human_pwpolicy_minclasses }}
+      --history={{ ipa_human_pwpolicy_history }}
+  when: _pwpol_show.rc != 0
+  register: _pwpol_add
+  changed_when: _pwpol_add.rc == 0
+  run_once: true
+
+- name: Ensure FreeIPA password policy settings for {{ ipa_human_pwpolicy_group }}
+  ansible.builtin.command:
+    cmd: >-
+      ipa pwpolicy-mod {{ ipa_human_pwpolicy_group }}
+      --maxlife={{ ipa_human_pwpolicy_maxlife }}
+      --minlife={{ ipa_human_pwpolicy_minlife }}
+      --minlength={{ ipa_human_pwpolicy_minlength }}
+      --minclasses={{ ipa_human_pwpolicy_minclasses }}
+      --history={{ ipa_human_pwpolicy_history }}
+  when:
+    - _pwpol_show.rc == 0
+    - >-
+      ("Max lifetime (days): " ~ ipa_human_pwpolicy_maxlife) not in _pwpol_show.stdout
+      or ("Min lifetime (hours): " ~ ipa_human_pwpolicy_minlife) not in _pwpol_show.stdout
+      or ("Min length: " ~ ipa_human_pwpolicy_minlength) not in _pwpol_show.stdout
+  register: _pwpol_mod
+  failed_when: _pwpol_mod.rc != 0 and 'no modifications to be performed' not in (_pwpol_mod.stderr | default(''))
+  changed_when: _pwpol_mod.rc == 0
+  run_once: true
+
+- name: Inspect Authentik password writeback permission
+  ansible.builtin.command:
+    cmd: ipa permission-show '{{ ipa_authentik_pw_writeback_permission }}'
+  register: _ak_pw_perm_show
+  failed_when: false
+  changed_when: false
+  run_once: true
+  check_mode: false
+
+- name: Create scoped Authentik password writeback permission (homelab-users only)
+  ansible.builtin.command:
+    cmd: >-
+      ipa permission-add '{{ ipa_authentik_pw_writeback_permission }}'
+      --type=user
+      --memberof={{ ipa_human_pwpolicy_group }}
+      --right=write
+      --attrs=userpassword
+      --attrs=krbprincipalkey
+      --attrs=krbpasswordexpiration
+      --attrs=passwordhistory
+      --attrs=sambalmpassword
+      --attrs=sambantpassword
+  when: _ak_pw_perm_show.rc != 0
+  register: _ak_pw_perm_add
+  failed_when: _ak_pw_perm_add.rc != 0 and 'already exists' not in (_ak_pw_perm_add.stderr | default(''))
+  changed_when: "'Added permission' in _ak_pw_perm_add.stdout"
+  run_once: true
+
+- name: Ensure Authentik password writeback privilege exists
+  ansible.builtin.command:
+    cmd: >-
+      ipa privilege-add '{{ ipa_authentik_pw_writeback_privilege }}'
+      --desc='Allow Authentik LDAP bind account to write password changes for {{ ipa_human_pwpolicy_group }}'
+  register: _ak_pw_priv_add
+  failed_when: false
+  changed_when: "'Added privilege' in _ak_pw_priv_add.stdout"
+  run_once: true
+
+- name: Attach password writeback permission to Authentik privilege
+  ansible.builtin.command:
+    cmd: >-
+      ipa privilege-add-permission '{{ ipa_authentik_pw_writeback_privilege }}'
+      --permissions='{{ ipa_authentik_pw_writeback_permission }}'
+  register: _ak_pw_priv_perm
+  failed_when: false
+  changed_when: "'Number of permissions added 1' in _ak_pw_priv_perm.stdout"
+  run_once: true
+
+- name: Ensure Authentik password writeback role exists
+  ansible.builtin.command:
+    cmd: >-
+      ipa role-add '{{ ipa_authentik_pw_writeback_role }}'
+      --desc='Role for Authentik LDAP password writeback on {{ ipa_human_pwpolicy_group }}'
+  register: _ak_pw_role_add
+  failed_when: false
+  changed_when: "'Added role' in _ak_pw_role_add.stdout"
+  run_once: true
+
+- name: Attach Authentik password writeback privilege to role
+  ansible.builtin.command:
+    cmd: >-
+      ipa role-add-privilege '{{ ipa_authentik_pw_writeback_role }}'
+      --privileges='{{ ipa_authentik_pw_writeback_privilege }}'
+  register: _ak_pw_role_priv
+  failed_when: false
+  changed_when: "'Number of privileges added 1' in _ak_pw_role_priv.stdout"
+  run_once: true
+
+- name: Grant Authentik password writeback role to authentik-bind
+  ansible.builtin.command:
+    cmd: >-
+      ipa role-add-member '{{ ipa_authentik_pw_writeback_role }}'
+      --users=authentik-bind
+  register: _ak_pw_role_member
+  failed_when: false
+  changed_when: "'Added member' in _ak_pw_role_member.stdout"
+  run_once: true
+
+# Per-master (NOT run_once): cn=config is local to each 389-ds instance.
+# Listing authentik-bind in passSyncManagersDNs prevents FreeIPA's ipa-pwd-extop
+# plugin from marking Authentik-initiated password changes as immediately expired.
+- name: Inspect passSyncManagersDNs on each FreeIPA master
+  ansible.builtin.command:
+    cmd: >-
+      ldapsearch -LLL -Y EXTERNAL
+      -H ldapi://%2Frun%2Fslapd-ID-SWAGES-NET.socket
+      -b cn=ipa_pwd_extop,cn=plugins,cn=config
+      -s base passSyncManagersDNs
+  register: _passsync_cur
+  changed_when: false
+  check_mode: false
+
+- name: Register authentik-bind in passSyncManagersDNs on each FreeIPA master
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      ldapmodify -Y EXTERNAL -H ldapi://%2Frun%2Fslapd-ID-SWAGES-NET.socket <<'EOF'
+      dn: cn=ipa_pwd_extop,cn=plugins,cn=config
+      changetype: modify
+      add: passSyncManagersDNs
+      passSyncManagersDNs: {{ ipa_authentik_bind_dn }}
+      EOF
+  args:
+    executable: /bin/bash
+  when: ipa_authentik_bind_dn not in (_passsync_cur.stdout | default(''))
+  register: _passsync_add
+  changed_when: _passsync_add.rc == 0
+
+# ---------------------------------------------------------------------------
 # 8. Summary
 # ---------------------------------------------------------------------------
 - name: Phase 3 policy summary

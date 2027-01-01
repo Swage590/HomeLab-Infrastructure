@@ -137,5 +137,23 @@ ipa_enroll_account:
   password_vault: "Hermes"
   password_length: 32
 
+# --- Password policy & Authentik LDAP password writeback ---------------------
+# homelab-users policy disables 90-day forced rotation (maxlife=0, minlife=0)
+# while enforcing >=10 chars / 2 classes to match Authentik's password rules.
+ipa_human_pwpolicy_group: "homelab-users"
+ipa_human_pwpolicy_priority: 10
+ipa_human_pwpolicy_maxlife: 0
+ipa_human_pwpolicy_minlife: 0
+ipa_human_pwpolicy_minlength: 10
+ipa_human_pwpolicy_minclasses: 2
+ipa_human_pwpolicy_history: 5
+
+# Scoped Authentik -> FreeIPA password writeback (RFC 3062 modify_password).
+# Restricted strictly to members of `homelab-users` (never admin/hermes/ipa-enroll).
+ipa_authentik_bind_dn: "uid=authentik-bind,cn=users,cn=accounts,dc=id,dc=swages,dc=net"
+ipa_authentik_pw_writeback_permission: "Authentik: Change Human User Password"
+ipa_authentik_pw_writeback_privilege: "Authentik Password Writeback"
+ipa_authentik_pw_writeback_role: "Authentik Password Writeback"
+
 # Control-node (Hermes VM) paths for credential helpers.
 ipa_hermes_home: /home/swage/.hermes
