@@ -680,10 +680,11 @@ if [[ "${PRUNE_ORPHANS}" == "1" ]]; then
 fi
 
 # Ensure world-readable permissions for non-root k3s pods mounting CephFS RO
-find "${ACTIVE_DIR}" -type d -exec chmod 755 {} +
-find "${ACTIVE_DIR}" -type f -exec chmod 644 {} +
+# (ignore EPERM on legacy UID 1000 files/dirs that already have world-read perms)
+find "${ACTIVE_DIR}" -type d -exec chmod 755 {} + 2>/dev/null || true
+find "${ACTIVE_DIR}" -type f -exec chmod 644 {} + 2>/dev/null || true
 
 echo "${THEME}" > "${ACTIVE_DIR}/.active-theme"
-chmod 644 "${ACTIVE_DIR}/.active-theme"
+chmod 644 "${ACTIVE_DIR}/.active-theme" 2>/dev/null || true
 echo "Done! Active theme set to '${THEME}'."
 check_status
