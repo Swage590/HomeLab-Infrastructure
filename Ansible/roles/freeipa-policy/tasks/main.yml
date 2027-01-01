@@ -1007,7 +1007,7 @@
 - name: Inspect passSyncManagersDNs on each FreeIPA master
   ansible.builtin.command:
     cmd: >-
-      ldapsearch -LLL -Y EXTERNAL
+      ldapsearch -LLL -o ldif-wrap=no -Y EXTERNAL
       -H ldapi://%2Frun%2Fslapd-ID-SWAGES-NET.socket
       -b cn=ipa_pwd_extop,cn=plugins,cn=config
       -s base passSyncManagersDNs
@@ -1027,8 +1027,9 @@
       EOF
   args:
     executable: /bin/bash
-  when: ipa_authentik_bind_dn not in (_passsync_cur.stdout | default(''))
+  when: (ipa_authentik_bind_dn | lower) not in (_passsync_cur.stdout | default('') | lower)
   register: _passsync_add
+  failed_when: _passsync_add.rc not in [0, 20]
   changed_when: _passsync_add.rc == 0
 
 # ---------------------------------------------------------------------------
