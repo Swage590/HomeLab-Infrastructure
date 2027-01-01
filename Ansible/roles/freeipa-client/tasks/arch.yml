@@ -338,6 +338,9 @@
     mode: "0600"
   register: _arch_sssd_conf
 
+# Put `sss` BEFORE `files` in sudoers so FreeIPA's broad `(root) ALL` rule
+# evaluates first and host-local scoped NOPASSWD drop-ins in /etc/sudoers.d/
+# (e.g. 50-omarchy-reboot-windows, omarchy-dns, 50-asdcontrol) win on last-match.
 - name: Ensure /etc/nsswitch.conf resolves passwd, group, shadow, and sudoers via sss
   ansible.builtin.lineinfile:
     path: /etc/nsswitch.conf
@@ -348,7 +351,7 @@
     - { db: "passwd", line: "passwd: files systemd sss" }
     - { db: "group", line: "group: files [SUCCESS=merge] systemd sss" }
     - { db: "shadow", line: "shadow: files systemd sss" }
-    - { db: "sudoers", line: "sudoers: files sss" }
+    - { db: "sudoers", line: "sudoers: sss files" }
 
 - name: Enable and start sssd on Arch workstation
   ansible.builtin.systemd:
