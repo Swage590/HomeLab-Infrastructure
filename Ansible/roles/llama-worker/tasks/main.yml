@@ -1,16 +1,82 @@
 ---
-# Stateless llama.cpp inference worker role for pooled GPU nodes:
+# Stateless on-demand llama.cpp inference worker role (via mostlygeek/llama-swap):
 #   - greed (Arch Linux / Omarchy, RTX 5070 Ti + GPU yield guard, systemd --user)
-#   - lust (Ubuntu, RTX 3060 12 GB, always-on system service under local `llama` account)
+#   - lust (Ubuntu, RTX 3060 12 GB, system service under local `llama` account in /opt/llama-worker)
+# Both nodes hold 0 MiB VRAM at rest, load Qwen4-35B-A3B on demand, and unload
+# after llama_swap_ttl_seconds (default 300s) of inactivity.
 # Skips Windows or unsupported OS families automatically.
 
-- name: Configure stateless llama.cpp worker (Linux GPU nodes)
+- name: Configure on-demand llama-swap inference worker (Linux GPU nodes)
   when: ansible_facts['os_family'] in ["Archlinux", "Debian"]
   block:
     # -----------------------------------------------------------------------
+    # Shared: Install pinned llama-swap binary to /usr/local/bin/llama-swap
+    # -----------------------------------------------------------------------
+    - name: Check installed llama-swap binary version
+      ansible.builtin.command:
+        argv:
+          - "{{ llama_swap_bin }}"
+          - "-version"
+      register: _ls_ver
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Install pinned llama-swap binary (v{{ llama_swap_version }})
+      when: "'version: v' ~ llama_swap_version not in (_ls_ver.stdout | default(''))"
+      block:
+        - name: Create temporary download directory for llama-swap
+          ansible.builtin.file:
+            path: "/tmp/llama-swap-install-{{ llama_swap_version }}"
+            state: directory
+            mode: "0755"
+          when: not ansible_check_mode
+
+        - name: Download llama-swap v{{ llama_swap_version }} archive
+          ansible.builtin.get_url:
+            url: "https://github.com/mostlygeek/llama-swap/releases/download/v{{ llama_swap_version }}/llama-swap_{{ llama_swap_version }}_linux_amd64.tar.gz"
+            dest: "/tmp/llama-swap-install-{{ llama_swap_version }}/llama-swap.tar.gz"
+            mode: "0644"
+          when: not ansible_check_mode
+
+        - name: Extract llama-swap binary
+          ansible.builtin.unarchive:
+            src: "/tmp/llama-swap-install-{{ llama_swap_version }}/llama-swap.tar.gz"
+            dest: "/tmp/llama-swap-install-{{ llama_swap_version }}"
+            remote_src: true
+            include:
+              - llama-swap
+          when: not ansible_check_mode
+
+        - name: Install llama-swap binary atomically to {{ llama_swap_bin }}
+          ansible.builtin.copy:
+            src: "/tmp/llama-swap-install-{{ llama_swap_version }}/llama-swap"
+            dest: "{{ llama_swap_bin }}"
+            remote_src: true
+            owner: root
+            group: root
+            mode: "0755"
+          when: not ansible_check_mode
+          notify:
+            - Restart llama-swap user service if active
+            - Restart llama-swap system service
+
+        - name: Clean up temporary llama-swap download directory
+          ansible.builtin.file:
+            path: "/tmp/llama-swap-install-{{ llama_swap_version }}"
+            state: absent
+          when: not ansible_check_mode
+
+        - name: Report pending llama-swap install in check mode
+          ansible.builtin.debug:
+            msg: "Would install llama-swap v{{ llama_swap_version }} to {{ llama_swap_bin }}"
+          when: ansible_check_mode
+          changed_when: true
+
+    # -----------------------------------------------------------------------
     # Mode A: Dedicated local system service (server nodes such as `lust`)
     # -----------------------------------------------------------------------
-    - name: Configure llama-server as a dedicated local system service
+    - name: Configure llama-swap as a dedicated local system service
       when: llama_worker_system_service | bool
       block:
         - name: Ensure local system group exists for llama-worker
@@ -37,6 +103,7 @@
             owner: "{{ llama_worker_owner }}"
             group: "{{ llama_worker_owner }}"
             mode: "0755"
+          when: not ansible_check_mode
 
         # One-time migration from legacy `--user` unit + ~/hermes-homelab
         - name: Migrate legacy user llama-server service and assets to system service
@@ -106,6 +173,7 @@
                   - "{{ llama_worker_migrate_from_dir }}/llama-cpp"
                   - "{{ llama_worker_dir }}/llama-cpp"
               when:
+                - not ansible_check_mode
                 - _lw_mig_stats.results[0].stat.exists
                 - not _lw_mig_stats.results[2].stat.exists
 
@@ -116,8 +184,29 @@
                   - "{{ llama_worker_migrate_from_dir }}/models"
                   - "{{ llama_worker_dir }}/models"
               when:
+                - not ansible_check_mode
                 - _lw_mig_stats.results[1].stat.exists
                 - not _lw_mig_stats.results[3].stat.exists
+
+            - name: Rewrite migrated llama-cpp/current symlink if it still points into legacy dir
+              ansible.builtin.shell: |
+                set -euo pipefail
+                link="{{ llama_worker_dir }}/llama-cpp/current"
+                if [ -L "$link" ]; then
+                  target="$(readlink "$link")"
+                  case "$target" in
+                    "{{ llama_worker_migrate_from_dir }}/llama-cpp/"*)
+                      rel="${target#{{ llama_worker_migrate_from_dir }}/llama-cpp/}"
+                      ln -sfn "$rel" "$link"
+                      echo "REWRITTEN:$rel"
+                      ;;
+                  esac
+                fi
+              args:
+                executable: /bin/bash
+              register: _lw_symlink_fix
+              changed_when: "'REWRITTEN:' in (_lw_symlink_fix.stdout | default(''))"
+              when: not ansible_check_mode
 
             - name: Ensure migrated assets under {{ llama_worker_dir }} are owned by {{ llama_worker_owner }}
               ansible.builtin.command:
@@ -141,19 +230,54 @@
           loop:
             - "{{ llama_worker_dir }}/llama-cpp"
             - "{{ llama_worker_model_dir }}"
+          when: not ansible_check_mode
 
-        - name: Template system llama-server.service unit
+        - name: Template llama-swap.yaml (system service, {{ llama_swap_ttl_seconds }}s TTL)
           ansible.builtin.template:
-            src: llama-server.service.j2
-            dest: /etc/systemd/system/llama-server.service
+            src: llama-swap.yaml.j2
+            dest: "{{ llama_swap_config_path }}"
+            owner: "{{ llama_worker_owner }}"
+            group: "{{ llama_worker_owner }}"
+            mode: "0644"
+          when: not ansible_check_mode
+          notify: Restart llama-swap system service
+
+        - name: Validate llama-swap.yaml syntax (system service)
+          ansible.builtin.command:
+            argv:
+              - "{{ llama_swap_bin }}"
+              - "-config"
+              - "{{ llama_swap_config_path }}"
+              - "-validate"
+          when: not ansible_check_mode
+          changed_when: false
+
+        - name: Disable and stop legacy system llama-server.service if present
+          ansible.builtin.systemd:
+            name: llama-server.service
+            enabled: false
+            state: stopped
+          when: not ansible_check_mode
+          failed_when: false
+
+        - name: Remove legacy system llama-server.service unit file
+          ansible.builtin.file:
+            path: /etc/systemd/system/llama-server.service
+            state: absent
+          notify: Reload llama-worker system daemon
+
+        - name: Template system llama-swap.service unit
+          ansible.builtin.template:
+            src: llama-swap.service.j2
+            dest: /etc/systemd/system/llama-swap.service
             owner: root
             group: root
             mode: "0644"
           notify:
             - Reload llama-worker system daemon
-            - Restart llama-worker system service
+            - Restart llama-swap system service
 
-        - name: Flush handlers before enabling system llama-server
+        - name: Flush handlers before enabling system llama-swap
           ansible.builtin.meta: flush_handlers
 
         - name: Check whether llama-server binary and Qwen4 GGUF model are present
@@ -165,9 +289,9 @@
           register: _lw_sys_assets
           check_mode: false
 
-        - name: Enable and start system llama-server.service
+        - name: Enable and start system llama-swap.service
           ansible.builtin.systemd:
-            name: llama-server.service
+            name: llama-swap.service
             enabled: true
             state: started
             daemon_reload: true
@@ -181,12 +305,14 @@
             msg: >-
               Missing llama-server binary or Qwen4 GGUF weights on {{ inventory_hostname }}.
               Expected {{ llama_worker_bin_dir }}/llama-server and {{ llama_worker_model_path }}.
-          when: _lw_sys_assets.results | selectattr('stat.exists', 'equalto', false) | list | length > 0
+          when:
+            - not ansible_check_mode
+            - _lw_sys_assets.results | selectattr('stat.exists', 'equalto', false) | list | length > 0
 
     # -----------------------------------------------------------------------
     # Mode B: Interactive workstation systemd --user service (e.g. `greed`)
     # -----------------------------------------------------------------------
-    - name: Configure llama-server as a systemd --user service (workstations)
+    - name: Configure llama-swap as a systemd --user service (workstations)
       when: not (llama_worker_system_service | bool)
       block:
         - name: Resolve worker owner UID
@@ -206,7 +332,7 @@
               - "XDG_RUNTIME_DIR=/run/user/{{ ansible_facts.getent_passwd[llama_worker_owner][1] }}"
               - "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{{ ansible_facts.getent_passwd[llama_worker_owner][1] }}/bus"
 
-        - name: Enable systemd user lingering so llama-server runs without active login
+        - name: Enable systemd user lingering so llama-swap runs without active login
           ansible.builtin.command:
             argv:
               - loginctl
@@ -229,13 +355,47 @@
             - "/home/{{ llama_worker_owner }}/.local/bin"
             - "/home/{{ llama_worker_owner }}/.config/systemd/user"
 
-        - name: Template llama-server.service (LAN-reachable for Traefik llm.swage pool)
+        - name: Template llama-swap.yaml (user service, {{ llama_swap_ttl_seconds }}s TTL)
           ansible.builtin.template:
-            src: llama-server.service.j2
-            dest: "/home/{{ llama_worker_owner }}/.config/systemd/user/llama-server.service"
+            src: llama-swap.yaml.j2
+            dest: "{{ llama_swap_config_path }}"
             owner: "{{ llama_worker_owner }}"
             group: "{{ llama_worker_owner }}"
             mode: "0644"
+          notify: Restart llama-swap user service if active
+
+        - name: Validate llama-swap.yaml syntax (user service)
+          ansible.builtin.command:
+            argv:
+              - "{{ llama_swap_bin }}"
+              - "-config"
+              - "{{ llama_swap_config_path }}"
+              - "-validate"
+          when: not ansible_check_mode
+          changed_when: false
+
+        - name: Template llama-swap.service (LAN-reachable on :{{ llama_worker_port }})
+          ansible.builtin.template:
+            src: llama-swap.service.j2
+            dest: "/home/{{ llama_worker_owner }}/.config/systemd/user/llama-swap.service"
+            owner: "{{ llama_worker_owner }}"
+            group: "{{ llama_worker_owner }}"
+            mode: "0644"
+          notify:
+            - Reload llama-worker systemd
+            - Restart llama-swap user service if active
+
+        - name: Disable and stop legacy always-on llama-server.service
+          ansible.builtin.command:
+            argv: "{{ _lw_runuser_prefix + ['systemctl', '--user', 'disable', '--now', 'llama-server.service'] }}"
+          when: not ansible_check_mode
+          failed_when: false
+          changed_when: false
+
+        - name: Remove legacy llama-server.service unit file
+          ansible.builtin.file:
+            path: "/home/{{ llama_worker_owner }}/.config/systemd/user/llama-server.service"
+            state: absent
           notify: Reload llama-worker systemd
 
         - name: Template GPU yield guard & toggle helper (workstation nodes)
@@ -297,9 +457,9 @@
           register: _lw_assets
           check_mode: false
 
-        - name: Enable and start always-on llama-server on dedicated inference nodes
+        - name: Enable and start llama-swap.service on dedicated user-mode nodes
           ansible.builtin.command:
-            argv: "{{ _lw_runuser_prefix + ['systemctl', '--user', 'enable', '--now', 'llama-server.service'] }}"
+            argv: "{{ _lw_runuser_prefix + ['systemctl', '--user', 'enable', '--now', 'llama-swap.service'] }}"
           when:
             - llama_worker_autostart | bool
             - not ansible_check_mode
@@ -326,19 +486,19 @@
     # -----------------------------------------------------------------------
     # Shared firewall rule
     # -----------------------------------------------------------------------
-    - name: Check UFW status before opening llama-server port
+    - name: Check UFW status before opening llama-swap port
       ansible.builtin.command: ufw status
       register: _lw_ufw
       changed_when: false
       failed_when: false
 
-    - name: Allow LAN & k3s cluster to reach llama-server when UFW is active
+    - name: Allow LAN & k3s cluster to reach llama-swap when UFW is active
       community.general.ufw:
         rule: allow
         port: "{{ llama_worker_port | string }}"
         proto: tcp
         from_ip: "{{ item }}"
-        comment: "llama-server for Traefik llm.swage pool"
+        comment: "llama-swap for llm.swage pool"
       loop:
         - 10.59.20.0/24
         - 10.42.0.0/16

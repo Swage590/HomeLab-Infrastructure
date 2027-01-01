@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Manual pause/resume/status toggle for greed llama-server worker.
+# Manual pause/resume/status toggle for greed llama-swap worker.
 # Bind to an Omarchy/Hyprland keybind or run directly from terminal.
 set -euo pipefail
 
-SERVICE="llama-server.service"
+SERVICE="llama-swap.service"
 PAUSE_FILE="$HOME/.cache/llama-worker.paused"
 FREE_SINCE_FILE="$HOME/.cache/llama-worker.free_since"
 
@@ -19,7 +19,7 @@ case "$cmd" in
   resume)
     rm -f "$PAUSE_FILE"
     systemctl --user start "$SERVICE"
-    echo "llama-worker: RESUMED (greed rejoining llm.swage pool)"
+    echo "llama-worker: RESUMED (greed rejoining llm.swage pool at 0 MiB idle)"
     ;;
   toggle)
     if [ -f "$PAUSE_FILE" ] || ! systemctl --user is-active --quiet "$SERVICE"; then
@@ -36,6 +36,7 @@ case "$cmd" in
       echo "leases:  ${lease_count}"
     fi
     curl -sf --max-time 2 "http://127.0.0.1:{{ llama_worker_port }}/health" && echo "" || echo "health: down"
+    curl -sf --max-time 2 "http://127.0.0.1:{{ llama_worker_port }}/running" && echo "" || true
     ;;
   *)
     echo "Usage: llama-worker-toggle [pause|resume|toggle|status]" >&2

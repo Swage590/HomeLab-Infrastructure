@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Cooperative GPU lease manager for greed.
+# Cooperative GPU lease manager for greed (llama-swap edition).
 # Coordinates local batch jobs (e.g., stable-diffusion.cpp theme generation) with
-# llama-server.service (Hermes) and interactive gaming/desktop processes.
+# llama-swap.service (Hermes on-demand worker) and interactive gaming/desktop apps.
 # Managed by Ansible (HomeLab-Infrastructure/Ansible/roles/llama-worker).
 set -euo pipefail
 
-SERVICE="llama-server.service"
+SERVICE="llama-swap.service"
 PORT="{{ llama_worker_port }}"
+MODEL_ALIAS="{{ llama_worker_model_alias }}"
 FAILOVER_URL="${GPU_LEASE_FAILOVER_URL:-http://10.59.20.30:{{ llama_worker_port }}/health}"
 CACHE_DIR="$HOME/.cache"
 PAUSE_FILE="$CACHE_DIR/llama-worker.paused"
@@ -42,13 +43,29 @@ failover_healthy() {
   curl -sf --max-time 2 "$FAILOVER_URL" >/dev/null 2>&1
 }
 
-slots_processing() {
+running_models() {
   local json
-  json="$(curl -sf --max-time 2 "http://127.0.0.1:${PORT}/slots" 2>/dev/null || echo "")"
+  json="$(curl -sf --max-time 2 "http://127.0.0.1:${PORT}/running" 2>/dev/null || echo "")"
+  [ -z "$json" ] && return 0
+  python3 -c 'import json,sys
+d = json.loads(sys.argv[1])
+items = d.get("running", []) if isinstance(d, dict) else []
+print(",".join(f"{m.get(\"model\",\"?\")}({m.get(\"state\",\"?\")})" for m in items))' "$json" 2>/dev/null || true
+}
+
+model_loaded() {
+  [ -n "$(running_models)" ]
+}
+
+slots_processing() {
+  # Never hit /upstream/... when no model is loaded (avoids waking it)
+  model_loaded || return 1
+  local json
+  json="$(curl -sf --max-time 2 "http://127.0.0.1:${PORT}/upstream/${MODEL_ALIAS}/slots" 2>/dev/null || echo "")"
   [ -z "$json" ] && return 1
   python3 -c 'import json,sys
 data = json.loads(sys.argv[1])
-sys.exit(0 if any(s.get("is_processing") for s in data) else 1)' "$json"
+sys.exit(0 if any(s.get("is_processing") for s in data) else 1)' "$json" 2>/dev/null
 }
 
 cmd="${1:-status}"
@@ -81,47 +98,48 @@ case "$cmd" in
       fi
     fi
 
-    # Determine quiet window: 0s if lust failover is UP; QUIET_SECS if greed is solo LLM host
-    EFFECTIVE_QUIET="$QUIET_SECS"
-    if failover_healthy; then
-      EFFECTIVE_QUIET=0
-      echo "gpu-lease: failover lust is UP — draining active slot only (quiet=0s)"
-    else
-      echo "gpu-lease: greed is solo LLM host — waiting for ${EFFECTIVE_QUIET}s continuous idle on /slots"
+    # If llama-swap has no model loaded (0 MiB VRAM), acquire immediately without waiting
+    if systemctl --user is-active --quiet "$SERVICE" && model_loaded; then
+      EFFECTIVE_QUIET="$QUIET_SECS"
+      if failover_healthy; then
+        EFFECTIVE_QUIET=0
+        echo "gpu-lease: failover lust is UP — draining active slot only (quiet=0s)"
+      else
+        echo "gpu-lease: greed is solo LLM host — waiting for ${EFFECTIVE_QUIET}s continuous idle on /slots"
+      fi
+
+      START_TS="$(date +%s)"
+      IDLE_SINCE=""
+      while systemctl --user is-active --quiet "$SERVICE" && model_loaded; do
+        NOW="$(date +%s)"
+        if [ $(( NOW - START_TS )) -ge "$MAX_WAIT" ]; then
+          echo "gpu-lease: timed out after ${MAX_WAIT}s waiting for Hermes/llama-swap idle" >&2
+          exit 4
+        fi
+        if slots_processing; then
+          IDLE_SINCE=""
+          echo "gpu-lease: llama-swap slot active (Hermes task running) — waiting..."
+        else
+          if [ -z "$IDLE_SINCE" ]; then
+            IDLE_SINCE="$NOW"
+          fi
+          IDLE_FOR=$(( NOW - IDLE_SINCE ))
+          if [ "$IDLE_FOR" -ge "$EFFECTIVE_QUIET" ]; then
+            break
+          fi
+          echo "gpu-lease: llama-swap idle ${IDLE_FOR}/${EFFECTIVE_QUIET}s..."
+        fi
+        sleep 3
+      done
     fi
 
-    START_TS="$(date +%s)"
-    IDLE_SINCE=""
-    while systemctl --user is-active --quiet "$SERVICE"; do
-      NOW="$(date +%s)"
-      if [ $(( NOW - START_TS )) -ge "$MAX_WAIT" ]; then
-        echo "gpu-lease: timed out after ${MAX_WAIT}s waiting for Hermes/llama-server idle" >&2
-        exit 4
-      fi
-      if slots_processing; then
-        IDLE_SINCE=""
-        echo "gpu-lease: llama-server slot active (Hermes task running) — waiting..."
-      else
-        if [ -z "$IDLE_SINCE" ]; then
-          IDLE_SINCE="$NOW"
-        fi
-        IDLE_FOR=$(( NOW - IDLE_SINCE ))
-        if [ "$IDLE_FOR" -ge "$EFFECTIVE_QUIET" ]; then
-          break
-        fi
-        echo "gpu-lease: llama-server idle ${IDLE_FOR}/${EFFECTIVE_QUIET}s..."
-      fi
-      sleep 3
-    done
-
-    # Record PID lease before stopping llama-server so llama-worker-guard won't restart it
+    # Record PID lease before stopping llama-swap so llama-worker-guard won't restart it
     printf '%s\n' "$OWNER_PID" > "$LEASE_DIR/${NAME}.lock"
     rm -f "$FREE_SINCE_FILE"
 
     if systemctl --user is-active --quiet "$SERVICE"; then
       echo "gpu-lease: stopping $SERVICE for lease '$NAME' (pid $OWNER_PID)"
       systemctl --user stop "$SERVICE" || true
-      # Wait briefly for VRAM release
       for _ in $(seq 1 15); do
         if ! systemctl --user is-active --quiet "$SERVICE"; then
           break
@@ -151,24 +169,25 @@ case "$cmd" in
       exit 0
     fi
 
-    # Only resume immediately if no manual pause, no other leases, and no busy desktop/gaming app
     remaining_count=$(find "$LEASE_DIR" -maxdepth 1 -name '*.lock' 2>/dev/null | wc -l)
 
     if [ -f "$PAUSE_FILE" ]; then
-      echo "gpu-lease: RELEASED '$NAME' (keeping llama-server paused due to manual pause file)"
+      echo "gpu-lease: RELEASED '$NAME' (keeping llama-swap paused due to manual pause file)"
     elif [ "$remaining_count" -gt 0 ]; then
       echo "gpu-lease: RELEASED '$NAME' (other leases still active: ${remaining_count})"
     elif bp="$(busy_proc_running)"; then
       echo "gpu-lease: RELEASED '$NAME' (not resuming — '$bp' is running)"
     else
-      echo "gpu-lease: RELEASED '$NAME' — immediately resuming $SERVICE for Hermes"
+      echo "gpu-lease: RELEASED '$NAME' — immediately resuming $SERVICE (0 MiB idle)"
       systemctl --user start "$SERVICE" || true
     fi
     ;;
 
   status)
     prune_stale_locks
-    echo "llama-server : $(systemctl --user is-active "$SERVICE" 2>/dev/null || echo inactive)"
+    echo "llama-swap   : $(systemctl --user is-active "$SERVICE" 2>/dev/null || true)"
+    rmodels="$(running_models)"
+    echo "loaded models: ${rmodels:-none (0 MiB VRAM)}"
     echo "manual pause : $([ -f "$PAUSE_FILE" ] && echo yes || echo no)"
     lease_count=$(find "$LEASE_DIR" -maxdepth 1 -name '*.lock' 2>/dev/null | wc -l)
     if [ "$lease_count" -eq 0 ]; then

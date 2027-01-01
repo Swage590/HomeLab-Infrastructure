@@ -1,9 +1,10 @@
 ---
-# Stateless llama.cpp inference worker defaults.
-# Supports both Arch Linux (`greed`, RTX 5070 Ti + 64 GB DDR5) and
-# Debian/Ubuntu (`lust`, RTX 3060 12 GB — overridden in host_vars/lust/llama_worker.yml).
+# Stateless on-demand llama.cpp inference worker defaults (via mostlygeek/llama-swap).
+# Supports both Arch Linux (`greed`, RTX 5070 Ti + 64 GB DDR5, systemd --user)
+# and Debian/Ubuntu (`lust`, RTX 3060 12 GB, dedicated `llama` system service
+# under /opt/llama-worker — overridden in host_vars/lust/llama_worker.yml).
 #
-# Pooled behind Traefik http://llm.swage/v1 (External-Ingress/LLM-Pool.yaml).
+# Pooled behind http://llm.swage/v1.
 
 llama_worker_owner: swage
 llama_worker_system_service: false
@@ -23,19 +24,32 @@ llama_worker_description: "llama.cpp Worker - Qwen4-35B-A3B"
 llama_worker_host: "0.0.0.0"
 llama_worker_port: 11435
 
+# On-demand process manager (mostlygeek/llama-swap): 0 MiB VRAM when idle
+llama_swap_version: "287"
+llama_swap_bin: "/usr/local/bin/llama-swap"
+llama_swap_config_path: "{{ llama_worker_dir }}/llama-swap.yaml"
+llama_swap_ttl_seconds: 300
+llama_swap_health_check_timeout: 120
+llama_swap_start_port: 11500
+
 # Tuned defaults (RTX 5070 Ti 16 GB + 64 GB DDR5 on greed; overridden on lust)
+# ncmoe=28 keeps Qwen4 VRAM ~12.5-13 GiB so it fits cleanly alongside a live
+# Hyprland/voxtype/Chromium desktop (~2-3 GiB) without OOMing.
 llama_worker_ctx_size: 131072
 llama_worker_parallel: 1
-llama_worker_ncmoe: 24
+llama_worker_ncmoe: 28
 llama_worker_moe_cache_mib: 2048
 llama_worker_lazy_mode: false
 llama_worker_autostart: false
 
 # Idle / GPU-usage guard (yields GPU on interactive desktop workstations like greed)
+# With llama-swap, an idle service holds 0 MiB VRAM, so resume cooldown is 0s and
+# VRAM busy threshold sits above normal desktop + voxtype baseline (~2.1 GiB)
+# while leaving headroom for Qwen4 (~12.5-13 GiB on 16 GiB RTX 5070 Ti).
 llama_worker_guard_enabled: true
 llama_worker_guard_interval: "15s"
-llama_worker_gpu_busy_vram_mib: 1500
-llama_worker_idle_resume_seconds: 600
+llama_worker_gpu_busy_vram_mib: 3500
+llama_worker_idle_resume_seconds: 0
 llama_worker_busy_processes:
   - steam
   - gamescope

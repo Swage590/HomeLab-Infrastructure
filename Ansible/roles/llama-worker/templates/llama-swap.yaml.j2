@@ -1,0 +1,48 @@
+# Managed by Ansible (HomeLab-Infrastructure/Ansible/roles/llama-worker)
+# On-demand llama.cpp model manager — 0 MiB VRAM at rest, unloads after {{ llama_swap_ttl_seconds }}s idle.
+healthCheckTimeout: {{ llama_swap_health_check_timeout }}
+logLevel: info
+startPort: {{ llama_swap_start_port }}
+
+models:
+  "{{ llama_worker_model_alias }}":
+    env:
+      - "LD_LIBRARY_PATH={{ llama_worker_bin_dir }}"
+    cmd: >-
+      {{ llama_worker_bin_dir }}/llama-server
+      --model {{ llama_worker_model_path }}
+      --mmproj {{ llama_worker_mmproj_path }}
+      --no-mmproj-offload
+      --alias {{ llama_worker_model_alias }}
+      --host 127.0.0.1
+      --port ${PORT}
+      --ctx-size {{ llama_worker_ctx_size }}
+      --parallel {{ llama_worker_parallel }}
+      -b 2048
+      -ub 512
+      --flash-attn on
+      --cache-type-k q8_0
+      --cache-type-v q8_0
+      --load-mode mmap
+{% if llama_worker_lazy_mode | bool %}
+      --lazy-mode on
+{% endif %}
+      -ot per_layer_token_embd=CPU
+      --fit off
+      -ngl 99
+      -ncmoe {{ llama_worker_ncmoe }}
+      --moe-cache-mib {{ llama_worker_moe_cache_mib }}
+      --spec-type draft-mtp
+      --no-reasoning-preserve
+      --temp 0.6
+      --top-p 0.95
+      --top-k 20
+      --min-p 0.05
+      --presence-penalty 0.2
+      --repeat-last-n 256
+      --reasoning-budget 8192
+      --reasoning-budget-message "[Thinking budget reached — concluding now.]"
+      --n-predict 12288
+    proxy: "http://127.0.0.1:${PORT}"
+    checkEndpoint: /health
+    ttl: {{ llama_swap_ttl_seconds }}

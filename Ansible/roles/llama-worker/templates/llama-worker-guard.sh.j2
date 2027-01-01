@@ -1,22 +1,24 @@
 #!/usr/bin/env bash
-# GPU / Gaming yield guard for greed llama-server.service (Omarchy / Arch).
+# GPU / Gaming yield guard for greed llama-swap.service (Omarchy / Arch).
 # Managed by Ansible (HomeLab-Infrastructure/Ansible/roles/llama-worker).
 #
-# - If manually paused (~/.cache/llama-worker.paused), any active lease exists in
-#   ~/.cache/llama-worker.paused.d/*.lock (stale PIDs auto-pruned), any gaming/GPU-heavy
-#   process is running, or non-llama-server GPU VRAM exceeds {{ llama_worker_gpu_busy_vram_mib }} MiB:
-#   immediately stop llama-server.service so Traefik evicts greed.swage within ~5-10s.
-# - Once GPU is free for {{ llama_worker_idle_resume_seconds }}s (and model weights exist):
-#   automatically start llama-server.service so greed rejoins http://llm.swage/v1.
+# With llama-swap, an idle service holds 0 MiB VRAM (no llama-server child running).
+# This guard simply prevents Hermes from waking a 14 GB model while you are gaming,
+# running a heavy GPU app, holding a gpu-lease (e.g. sd-cpp), or manually paused:
+#   - Busy/paused/leased -> stop llama-swap.service (unloads any active model & removes
+#     greed from /health).
+#   - GPU free -> start llama-swap.service immediately (or after configured cooldown)
+#     at 0 MiB VRAM so greed is ready to accept on-demand tasks.
 set -euo pipefail
 
-SERVICE="llama-server.service"
+SERVICE="llama-swap.service"
 CACHE_DIR="$HOME/.cache"
 PAUSE_FILE="$CACHE_DIR/llama-worker.paused"
 LEASE_DIR="$CACHE_DIR/llama-worker.paused.d"
 FREE_SINCE_FILE="$CACHE_DIR/llama-worker.free_since"
 MODEL_PATH="{{ llama_worker_model_path }}"
 BIN_PATH="{{ llama_worker_bin_dir }}/llama-server"
+SWAP_BIN="{{ llama_swap_bin }}"
 VRAM_LIMIT_MIB="{{ llama_worker_gpu_busy_vram_mib }}"
 IDLE_RESUME_SECS="{{ llama_worker_idle_resume_seconds }}"
 
@@ -55,8 +57,8 @@ for lock in "$LEASE_DIR"/*.lock; do
 done
 shopt -u nullglob
 
-# 2. Check binary & model presence
-if [ ! -x "$BIN_PATH" ] || [ ! -f "$MODEL_PATH" ]; then
+# 2. Check binaries & model presence
+if [ ! -x "$SWAP_BIN" ] || [ ! -x "$BIN_PATH" ] || [ ! -f "$MODEL_PATH" ]; then
   exit 0
 fi
 
@@ -71,16 +73,17 @@ done
 
 # 4. Check non-llama-server GPU VRAM usage (covers both Vulkan/OpenGL games & CUDA compute)
 if command -v nvidia-smi >/dev/null 2>&1; then
-  LLAMA_PID="$(systemctl --user show -p MainPID --value "$SERVICE" 2>/dev/null || echo 0)"
+  # llama-swap itself holds 0 MiB; exclude any active llama-server child PID(s)
+  LLAMA_PIDS="$((pgrep -f "$BIN_PATH" 2>/dev/null || true) | tr '\n' ',' | sed 's/,$//')"
   OTHER_VRAM=0
-  if is_active && [ "$LLAMA_PID" != "0" ]; then
+  if [ -n "$LLAMA_PIDS" ]; then
     OTHER_VRAM="$(
       nvidia-smi --query-compute-apps=pid,used_memory --format=csv,noheader,nounits 2>/dev/null \
-        | awk -F',' -v lp="$LLAMA_PID" '$1+0 != lp+0 {sum += $2} END {print sum+0}'
+        | awk -F',' -v lps=",$LLAMA_PIDS," 'index(lps, "," ($1+0) ",") == 0 {sum += $2} END {print sum+0}'
     )"
     PMON_OTHER="$(
       nvidia-smi pmon -c 1 -s m 2>/dev/null \
-        | awk -v lp="$LLAMA_PID" '$1 !~ /^#/ && $2 ~ /^[0-9]+$/ && $2+0 != lp+0 && $4 ~ /^[0-9]+$/ {sum += $4} END {print sum+0}'
+        | awk -v lps=",$LLAMA_PIDS," '$1 !~ /^#/ && $2 ~ /^[0-9]+$/ && index(lps, "," ($2+0) ",") == 0 && $4 ~ /^[0-9]+$/ {sum += $4} END {print sum+0}'
     )"
     if [ "${PMON_OTHER:-0}" -gt "${OTHER_VRAM:-0}" ]; then
       OTHER_VRAM="$PMON_OTHER"
@@ -99,8 +102,14 @@ if command -v nvidia-smi >/dev/null 2>&1; then
   fi
 fi
 
-# 5. GPU is free: start after idle cooldown (or stay running if already active)
+# 5. GPU is free: start llama-swap (0 MiB VRAM idle) after cooldown (default 0s)
 if is_active; then
+  exit 0
+fi
+
+if [ "$IDLE_RESUME_SECS" -le 0 ]; then
+  echo "llama-worker-guard: GPU free — starting $SERVICE (0 MiB idle)"
+  systemctl --user start "$SERVICE" || true
   exit 0
 fi
 

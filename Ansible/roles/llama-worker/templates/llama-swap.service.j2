@@ -1,0 +1,23 @@
+[Unit]
+Description=llama-swap On-Demand Proxy - {{ llama_worker_description }}
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+{% if llama_worker_system_service | bool %}
+User={{ llama_worker_owner }}
+Group={{ llama_worker_owner }}
+{% if llama_worker_system_groups | default([]) | length > 0 %}
+SupplementaryGroups={{ llama_worker_system_groups | join(' ') }}
+{% endif %}
+{% endif %}
+WorkingDirectory={{ llama_worker_dir }}
+ExecStart={{ llama_swap_bin }} -config {{ llama_swap_config_path }} -listen {{ llama_worker_host }}:{{ llama_worker_port }}
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy={{ 'multi-user.target' if (llama_worker_system_service | bool) else 'default.target' }}
