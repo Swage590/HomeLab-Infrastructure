@@ -33,6 +33,7 @@ Every asset in **`expedition-crafted`** is 100% **non-AI generated**, determinis
 | `icons/backend-metallb.png` | homarr-labs/dashboard-icons — MetalLB (`dash:metallb`) |
 | `icons/backend-traefik.png` | homarr-labs/dashboard-icons — Traefik (`dash:traefik`) |
 | `icons/backend-watchtower.png` | homarr-labs/dashboard-icons — Watchtower (`dash:watchtower`) |
+| `icons/host-hermes.png` | NousResearch/hermes-agent — Official Hermes Agent Icon (Dark) (`url:https://raw.githubusercontent.com/NousResearch/hermes-agent/main/apps/bootstrap-installer/src-tauri/icons/icon.icon/Assets/art-dark.png`) |
 | `icons/host-ipa.png` | homarr-labs/dashboard-icons — FreeIPA (`dash:freeipa`) |
 | `icons/host-k3s-lb.png` | homarr-labs/dashboard-icons — Nginx (k3s API TCP LB) (`dash:nginx`) |
 | `icons/host-mariadb.png` | homarr-labs/dashboard-icons — MariaDB (`dash:mariadb`) |
@@ -50,7 +51,6 @@ Every asset in **`expedition-crafted`** is 100% **non-AI generated**, determinis
 | `icons/host-barbarian.png` | game-icons.net (CC BY 3.0) — warhammer (`iconify:game-icons/warhammer`) |
 | `icons/host-envy.png` | game-icons.net (CC BY 3.0) — emerald (`iconify:game-icons/emerald`) |
 | `icons/host-greed.png` | game-icons.net (CC BY 3.0) — dragon-head (`iconify:game-icons/dragon-head`) |
-| `icons/host-hermes.png` | game-icons.net (CC BY 3.0) — caduceus (`iconify:game-icons/caduceus`) |
 | `icons/host-knight.png` | game-icons.net (CC BY 3.0) — black-knight-helm (`iconify:game-icons/black-knight-helm`) |
 | `icons/host-lust.png` | game-icons.net (CC BY 3.0) — cauldron (`iconify:game-icons/cauldron`) |
 | `icons/host-paladin.png` | game-icons.net (CC BY 3.0) — winged-shield (`iconify:game-icons/winged-shield`) |

@@ -86,6 +86,7 @@ OFFICIAL_LOGOS: dict[str, tuple[str, str]] = {
     "backend-watchtower.png": ("dash:watchtower", "homarr-labs/dashboard-icons — Watchtower"),
     "backend-k3s.png": ("dash:k3s", "homarr-labs/dashboard-icons — k3s"),
     "host-vault.png": ("dash:hashicorp-vault", "homarr-labs/dashboard-icons — HashiCorp Vault"),
+    "host-hermes.png": ("url:https://raw.githubusercontent.com/NousResearch/hermes-agent/main/apps/bootstrap-installer/src-tauri/icons/icon.icon/Assets/art-dark.png", "NousResearch/hermes-agent — Official Hermes Agent Icon (Dark)"),
     "host-ipa.png": ("dash:freeipa", "homarr-labs/dashboard-icons — FreeIPA"),
     "host-op-connect.png": ("dash:1password", "homarr-labs/dashboard-icons — 1Password"),
     "host-k3s-lb.png": ("dash:nginx", "homarr-labs/dashboard-icons — Nginx (k3s API TCP LB)"),
@@ -113,7 +114,6 @@ MEDALLION_ICONS: dict[str, tuple[str, str, str]] = {
     "hw-switch-mini.png": ("lucide/network", "emerald", "Lucide Icons (ISC) — network"),
     "hw-switch-16.png": ("lucide/server", "gold", "Lucide Icons (ISC) — server"),
     # Named Expedition VMs, LXCs & Seven Deadly Sins workstations
-    "host-hermes.png": ("game-icons/caduceus", "gold", "game-icons.net (CC BY 3.0) — caduceus"),
     "host-smtp.png": ("game-icons/barn-owl", "gold", "game-icons.net (CC BY 3.0) — barn-owl"),
     "host-lust.png": ("game-icons/cauldron", "emerald-gold", "game-icons.net (CC BY 3.0) — cauldron"),
     "host-greed.png": ("game-icons/dragon-head", "gold", "game-icons.net (CC BY 3.0) — dragon-head"),
@@ -245,7 +245,21 @@ def source_spec_to_url(spec: str) -> str:
         return f"https://raw.githubusercontent.com/selfhst/icons/main/svg/{name}.svg"
     if kind == "iconify":
         return f"https://api.iconify.design/{name}.svg"
+    if kind == "url":
+        return name
     raise ValueError(f"Unknown icon source spec: {spec}")
+
+
+def fetch_binary_cached(cache_dir: Path, spec: str) -> Path:
+    url = source_spec_to_url(spec)
+    ext = Path(urllib.parse.urlparse(url).path).suffix.lower() or ".png"
+    safe_name = re.sub(r"[^a-zA-Z0-9._-]+", "_", spec)[:120] + ext
+    path = cache_dir / "assets" / safe_name
+    if path.exists():
+        return path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(http_get_bytes(url))
+    return path
 
 
 def fetch_svg_cached(cache_dir: Path, spec: str) -> str:
@@ -1057,9 +1071,12 @@ def main() -> int:
                 dst = out_dir / "icons" / fname
                 if dst.exists() and not args.force:
                     continue
-                svg = fetch_svg_cached(cache_dir, spec)
-                raw_png = td_path / fname
-                render_svg_to_png(svg, raw_png, 1024, 1024)
+                if spec.startswith("url:") and not spec.lower().endswith(".svg"):
+                    raw_png = fetch_binary_cached(cache_dir, spec)
+                else:
+                    svg = fetch_svg_cached(cache_dir, spec)
+                    raw_png = td_path / fname
+                    render_svg_to_png(svg, raw_png, 1024, 1024)
                 normalize_icon_to_square(raw_png, dst, size=1024, fill_pct=0.86)
 
             for fname, (icon_path, accent, _label) in MEDALLION_ICONS.items():
