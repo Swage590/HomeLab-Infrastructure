@@ -32,7 +32,7 @@ postgres_hba_networks:
 postgres_backup_dir: /mnt/backups/postgres
 postgres_backup_retention_days: 14
 postgres_backup_schedule: "*-*-* 02:15:00"
-# CephFS mp0 is owned by host uid/gid 1000 (idmap 1000->1000); backup output
-# is chowned so the homelab user identity can manage it.
-postgres_backup_owner_uid: 1000
-postgres_backup_owner_gid: 1000
+# CephFS mp0 is group-owned by FreeIPA smb-users (GID 10008) with 1:1
+# 10000-59999 lxc.idmap; backup output is owned by swage:smb-users (10000:10008).
+postgres_backup_owner_uid: 10000
+postgres_backup_owner_gid: 10008

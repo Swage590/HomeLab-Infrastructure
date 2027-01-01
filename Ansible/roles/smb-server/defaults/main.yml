@@ -12,6 +12,9 @@ smb_user_gid: null
 smb_share_name: "exampleshare"
 smb_share_comment: "Shared Storage"
 smb_share_path: "/mnt/sharedrive"
+smb_valid_users: "{{ smb_user_name }}"
+smb_force_group: ""
+smb_directory_mask: "0775"
 
 # Service / Package names (defaults to Debian/Ubuntu, adjusts for RHEL/CentOS)
 # Note: Ceph VFS module is no longer required with Kernel/FUSE mounts

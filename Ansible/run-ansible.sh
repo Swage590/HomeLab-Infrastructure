@@ -266,17 +266,50 @@ else
     echo "⏭️  Skipping python sync script (--skip-sync provided)..."
 fi
 
-# Ensure cleanup always removes the ephemeral private key on exit/interrupt
+# Ensure cleanup always removes the ephemeral RAM static key dir on exit/interrupt
+STATIC_KEY_DIR=""
 cleanup() {
-    if [ -f "${HOME}/private_key" ]; then
-        echo "🧹 Cleaning up SSH key..."
-        rm -f "${HOME}/private_key"
+    if [ -n "${STATIC_KEY_DIR:-}" ] && [ -d "$STATIC_KEY_DIR" ]; then
+        echo "🧹 Cleaning up ephemeral RAM static SSH key..."
+        rm -rf "$STATIC_KEY_DIR"
     fi
 }
 trap cleanup EXIT
 
-echo "🔑 Setting up SSH key..."
-ansible-playbook setup-ssh-key.yml
+if ! command -v vault >/dev/null 2>&1; then
+    echo "❌ HashiCorp 'vault' CLI is required for Vault SSH certificate authentication." >&2
+    exit 1
+fi
+
+VAULT_SSH_USER="${ANSIBLE_VAULT_SSH_USER:-swage}"
+echo "🔐 Ensuring RAM-only Vault SSH certificate for ${VAULT_SSH_USER}..."
+eval "$("$SCRIPT_DIR/scripts/vault/vault-ssh.sh" --ensure-env "$VAULT_SSH_USER")"
+
+if [[ -n "${XDG_RUNTIME_DIR:-}" && -d "$XDG_RUNTIME_DIR" && -w "$XDG_RUNTIME_DIR" ]]; then
+    STATIC_KEY_DIR="$(mktemp -d "$XDG_RUNTIME_DIR/ansible-ssh.XXXXXX")"
+elif [[ -d /dev/shm && -w /dev/shm ]]; then
+    STATIC_KEY_DIR="$(mktemp -d "/dev/shm/ansible-ssh-$(id -u).XXXXXX")"
+else
+    echo "❌ Neither XDG_RUNTIME_DIR nor /dev/shm is writable; refusing to write SSH key to disk." >&2
+    exit 1
+fi
+chmod 700 "$STATIC_KEY_DIR"
+STATIC_KEY_FILE="$STATIC_KEY_DIR/static_key"
+
+echo "🔑 Fetching ephemeral static SSH key into RAM (for pve_hosts & wrath)..."
+(
+    umask 077
+    _key_material="$(op read "op://Home Lab/Github SSH Key/private key?ssh-format=openssh")"
+    printf '%s\n' "$_key_material" > "$STATIC_KEY_FILE"
+    unset _key_material
+)
+chmod 600 "$STATIC_KEY_FILE"
 
 echo "🚀 Starting Ansible Playbook..."
-ansible-playbook "$PLAYBOOK" -i "$INVENTORY" --vault-password-file ./vault-password.sh --key-file "${HOME}/private_key" "${ANSIBLE_ARGS[@]}"
+ansible-playbook "$PLAYBOOK" \
+    -i "$INVENTORY" \
+    --vault-password-file ./vault-password.sh \
+    --private-key "$VAULT_SSH_KEY" \
+    -e "ansible_vault_ssh_cert_file=${VAULT_SSH_CERT}" \
+    -e "ansible_static_ssh_key_file=${STATIC_KEY_FILE}" \
+    "${ANSIBLE_ARGS[@]}"

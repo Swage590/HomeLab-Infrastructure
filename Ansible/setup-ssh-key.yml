@@ -1,17 +1,24 @@
 ---
-- name: Setup SSH Key for Ansible
+# Legacy/manual fallback playbook: fetches the static Github SSH Key from
+# 1Password into RAM-only tmpfs ($XDG_RUNTIME_DIR or /dev/shm).
+# Normal runs via ./run-ansible.sh handle this directly in RAM without
+# invoking this playbook.
+- name: Setup Ephemeral Static SSH Key for Ansible (RAM-only)
   hosts: localhost
   connection: local
   gather_facts: false
+  vars:
+    static_key_dest: >-
+      {{ lookup('env', 'XDG_RUNTIME_DIR') | default('/dev/shm', true) }}/ansible-static-key
   tasks:
     - name: Fetch private key from 1Password
       ansible.builtin.command: op read "op://Home Lab/Github SSH Key/private key?ssh-format=openssh"
       register: op_key
       no_log: true
 
-    - name: Write private key to file
+    - name: Write private key to RAM tmpfs
       ansible.builtin.copy:
         content: "{{ op_key.stdout }}\n"
-        dest: "{{ lookup('env', 'HOME') }}/private_key"
+        dest: "{{ static_key_dest }}"
         mode: '0600'
       no_log: true

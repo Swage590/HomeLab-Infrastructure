@@ -248,11 +248,10 @@
     - role: localadmin
       tags: localadmin
 
-# FreeIPA Phase 4A — client enrollment role for id.swages.net (built +
-# validated here; LIVE runs are gated to the Phase 4B+ pilot waves). Tagged
-# `never` so a full playbook run can never accidentally enroll the fleet —
-# invoke explicitly with `--tags freeipa-client [--limit <host>]`.
-- hosts: ubuntu
+# FreeIPA Phase 4A+ — client enrollment role for id.swages.net. Tagged `never`
+# so a full playbook run never accidentally enrolls hosts — invoke explicitly
+# with `--tags freeipa-client --limit <host>`.
+- hosts: ubuntu, lust
   become: true
   roles:
     - role: freeipa-client

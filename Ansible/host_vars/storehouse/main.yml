@@ -1,14 +1,12 @@
-# storehouse serves CephFS via a host mp0 bind-mount into an unprivileged LXC.
-# The container idmap maps container UID/GID 1000 <-> host 1000 (swage), so the
-# Samba user must be uid/gid 1000 to own /mnt/sharedrive content as the same
-# host identity that owns the CephFS data (host 1000:1000).
+# storehouse serves CephFS via a host mp0 bind-mount into an unprivileged LXC
+# with 1:1 FreeIPA lxc.idmap (10000-59999 <-> 10000-59999).
+# CephFS /mnt/sharedrive is group-owned by FreeIPA `smb-users` (GID 10008,
+# setgid 2775 + default POSIX ACL). Samba keeps NTLM passdb for `swage`
+# (Windows dual-boot + HAOS backups) while enforcing @smb-users group ownership.
 #
 # NOTE: this file lives inside host_vars/storehouse/ because ansible-core >= 2.19
 # ignores a sibling host_vars/storehouse.yml file when the host_vars/storehouse/
 # directory exists (directory wins). Keep host-specific vars inside the directory.
-#
-# NOTE: the `storage`/smb-server play runs BEFORE the `hermes-user` play in
-# main.yml, so swage claims UID/GID 1000 first; hermes gets the next free UID
-# (1001) on this host. Do not reorder those plays without re-checking this.
-smb_user_uid: 1000
-smb_user_gid: 1000
+smb_valid_users: "@smb-users"
+smb_force_group: "+smb-users"
+smb_directory_mask: "2775"

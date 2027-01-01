@@ -4,7 +4,7 @@ lxcs = {
     node_name = "warrior"
     cpu       = 1
     memory    = 512
-    disk_size = 4
+    disk_size = 6
     mac       = "02:00:00:0a:15:0c"
     ip        = "10.59.20.12"
   }
@@ -14,8 +14,8 @@ lxcs = {
     name      = "smtp"
     node_name = "knight"
     cpu       = 1
-    memory    = 256
-    disk_size = 2
+    memory    = 512
+    disk_size = 6
     mac       = "02:00:00:0a:15:10"
     ip        = "10.59.20.15"
   }
@@ -24,8 +24,8 @@ lxcs = {
     name      = "k3s-lb"
     node_name = "warrior"
     cpu       = 1
-    memory    = 256
-    disk_size = 2
+    memory    = 512
+    disk_size = 6
     mac       = "02:00:00:0a:15:0d"
     ip        = "10.59.20.10"
   }

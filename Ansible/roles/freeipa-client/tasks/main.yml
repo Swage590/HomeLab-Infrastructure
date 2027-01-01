@@ -25,6 +25,16 @@
     fail_msg: "roles/freeipa-client supports Debian/Ubuntu only (os_family={{ ansible_facts['os_family'] }})"
     success_msg: "Debian-family host — freeipa-client role applicable"
 
+- name: Resolve 1Password CLI binary on control node (op-hermes on hermes, op elsewhere)
+  ansible.builtin.shell:
+    cmd: command -v op-hermes || command -v op
+  delegate_to: localhost
+  become: false
+  register: _ipa_client_op_cli
+  changed_when: false
+  check_mode: false
+  run_once: true
+
 - name: Inspect existing IPA enrollment
   ansible.builtin.stat:
     path: /etc/ipa/default.conf
@@ -55,7 +65,7 @@
     - name: Fetch ipa-enroll password from 1Password (control node)
       ansible.builtin.command:
         cmd: >-
-          op-hermes item get 'FreeIPA Host Enrollment'
+          {{ _ipa_client_op_cli.stdout | trim }} item get 'FreeIPA Host Enrollment'
           --vault Hermes --fields password --reveal
       environment:
         HERMES_HOME: "{{ freeipa_client_hermes_home }}"
@@ -103,6 +113,12 @@
               --principal={{ freeipa_client_enroll_principal }}
         executable: /bin/bash
         creates: /etc/ipa/default.conf
+      vars:
+        # Once apt installs libsss-sudo, /etc/nsswitch.conf gains `sudoers: files sss`
+        # before sssd.conf exists, causing sudo.ws to abort with
+        # "error initializing audit plugin sudoers_audit / unable to get defaults from sss".
+        # Use /usr/bin/sudo (sudo-rs on Ubuntu 26.04) until sssd sudo responder is active.
+        ansible_become_exe: /usr/bin/sudo
       become: true
       no_log: true
 
@@ -119,6 +135,8 @@
 # ---------------------------------------------------------------------------
 - name: Configure Kerberos client
   when: _ipa_config_phase_applies
+  vars:
+    ansible_become_exe: "{{ '/usr/bin/sudo' if _ipa_enroll_needed else ('/usr/bin/sudo.ws' if ansible_facts['distribution_version'] is version('26.04', '>=') else '/usr/bin/sudo') }}"
   block:
     - name: Ensure LXC-safe Kerberos credential cache location
       ansible.builtin.lineinfile:
@@ -174,6 +192,8 @@
 # ---------------------------------------------------------------------------
 - name: Configure SSSD sudo integration
   when: _ipa_config_phase_applies
+  vars:
+    ansible_become_exe: "{{ '/usr/bin/sudo' if _ipa_enroll_needed else ('/usr/bin/sudo.ws' if ansible_facts['distribution_version'] is version('26.04', '>=') else '/usr/bin/sudo') }}"
   block:
     - name: Enable sssd sudo responder (services = nss, pam, sudo)
       ansible.builtin.lineinfile:

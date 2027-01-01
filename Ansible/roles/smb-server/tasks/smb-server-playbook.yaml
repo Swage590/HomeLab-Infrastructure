@@ -49,14 +49,21 @@
     - smb_mountpoint_check.rc != 0
     - smb_mountpoint_recheck is defined and smb_mountpoint_recheck.rc != 0
 
-- name: Ensure SMB user group exists (pinned gid on idmap LXCs)
+- name: Detect FreeIPA enrollment (skip local user/group creation when IPA-managed)
+  ansible.builtin.stat:
+    path: /etc/ipa/default.conf
+  register: _smb_ipa_stat
+  check_mode: false
+
+- name: Ensure SMB user group exists (pinned gid on non-IPA idmap LXCs)
   become: true
   ansible.builtin.group:
     name: "{{ smb_user_name }}"
     gid: "{{ smb_user_gid | default(omit, true) }}"
     state: present
+  when: not _smb_ipa_stat.stat.exists
 
-- name: Ensure user exists in passwd without overriding login shell
+- name: Ensure user exists in passwd without overriding login shell (non-IPA hosts)
   become: true
   ansible.builtin.user:
     name: "{{ smb_user_name }}"
@@ -64,6 +71,7 @@
     uid: "{{ smb_user_uid | default(omit, true) }}"
     shell: /bin/bash
     state: present
+  when: not _smb_ipa_stat.stat.exists
 
 - name: Check if user exists in Samba passdb
   become: true
@@ -115,9 +123,9 @@
     - { key: "read only", value: "no" }
     - { key: "writable", value: "yes" }
     - { key: "guest ok", value: "no" }
-    - { key: "valid users", value: "{{ smb_user_name }}" }
+    - { key: "valid users", value: "{{ smb_valid_users }}" }
     - { key: "create mask", value: "0664" }
-    - { key: "directory mask", value: "0775" }
+    - { key: "directory mask", value: "{{ smb_directory_mask }}" }
     # Samba Lock Bypasses for Kernel / FUSE CephFS Mount
     - { key: "kernel share modes", value: "no" }
     - { key: "posix locking", value: "no" }
@@ -125,6 +133,17 @@
     - { key: "strict locking", value: "no" }
     - { key: "oplocks", value: "no" }
     - { key: "level2 oplocks", value: "no" }
+  notify: Restart Samba
+
+- name: Configure SMB share force group (FreeIPA smb-users CephFS group ownership)
+  become: true
+  ansible.builtin.ini_file:
+    path: /etc/samba/smb.conf
+    section: "{{ smb_share_name }}"
+    option: "force group"
+    value: "{{ smb_force_group }}"
+    mode: "0644"
+  when: smb_force_group | default('') | length > 0
   notify: Restart Samba
 
 - name: Ensure Samba service is started and enabled

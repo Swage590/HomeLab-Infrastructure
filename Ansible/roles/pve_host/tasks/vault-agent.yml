@@ -54,6 +54,7 @@
     validate_certs: true
   delegate_to: localhost
   run_once: true
+  check_mode: false
   register: _pve_vault_ca_int
 
 - name: Fetch Swage root CA cert from Vault PKI (control node)
@@ -63,6 +64,7 @@
     validate_certs: true
   delegate_to: localhost
   run_once: true
+  check_mode: false
   register: _pve_vault_ca_root
 
 - name: Install full Swage CA chain on Proxmox host

@@ -3,13 +3,20 @@
 # the `obsidian-sync` Proxmox HA LXC, writing to CephFS bind-mounted at
 # `/mnt/obsidian` (backed by `/mnt/pve/cephfs/sharedrive/Lab/obsidian`).
 
-- name: Ensure obsidian-sync user group exists (UID/GID aligned with CephFS)
+- name: Detect FreeIPA enrollment (skip local user/group creation when IPA-managed)
+  ansible.builtin.stat:
+    path: /etc/ipa/default.conf
+  register: _obsidian_ipa_stat
+  check_mode: false
+
+- name: Ensure obsidian-sync user group exists (non-IPA hosts only)
   ansible.builtin.group:
     name: "{{ obsidian_sync_user }}"
     gid: "{{ obsidian_sync_gid }}"
     state: present
+  when: not _obsidian_ipa_stat.stat.exists
 
-- name: Ensure obsidian-sync user exists
+- name: Ensure obsidian-sync user exists (non-IPA hosts only)
   ansible.builtin.user:
     name: "{{ obsidian_sync_user }}"
     uid: "{{ obsidian_sync_uid }}"
@@ -19,6 +26,7 @@
     shell: /bin/bash
     create_home: true
     state: present
+  when: not _obsidian_ipa_stat.stat.exists
 
 - name: Install base packages for NodeSource and Obsidian Sync
   ansible.builtin.apt:
@@ -75,7 +83,7 @@
     path: "{{ obsidian_sync_dir }}"
     state: directory
     owner: "{{ obsidian_sync_user }}"
-    group: "{{ obsidian_sync_user }}"
+    group: "{{ 'smb-users' if _obsidian_ipa_stat.stat.exists else obsidian_sync_user }}"
     mode: "2775"
 
 - name: Check whether obsidian-sync has been authenticated (`ob login`) and linked

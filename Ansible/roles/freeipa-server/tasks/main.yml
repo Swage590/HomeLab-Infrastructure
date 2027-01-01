@@ -16,10 +16,34 @@
     name:
       - ipa-server
       - ipa-server-dns
+      - oddjob-mkhomedir
       - chrony
       - firewalld
       - rsync
     state: present
+
+- name: Ensure oddjobd is enabled and running (mkhomedir for FreeIPA logins)
+  ansible.builtin.systemd:
+    name: oddjobd
+    state: started
+    enabled: true
+  when: not ansible_check_mode
+
+- name: Check authselect current features
+  ansible.builtin.command:
+    cmd: authselect current
+  register: _authselect_current
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Enable authselect with-mkhomedir feature
+  ansible.builtin.command:
+    cmd: authselect enable-feature with-mkhomedir
+  when:
+    - not ansible_check_mode
+    - _authselect_current.rc == 0
+    - "'with-mkhomedir' not in _authselect_current.stdout"
 
 # --- Swap ---------------------------------------------------------------------
 - name: Check for existing swapfile

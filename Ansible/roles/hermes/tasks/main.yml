@@ -188,6 +188,7 @@
     return_content: true
   register: _vault_ssh_host_ca
   failed_when: false
+  check_mode: false
   tags: vault-host-ca-trust
 
 - name: Trust Vault SSH Host CA for *.swage + *.swages.net in ~/.ssh/known_hosts

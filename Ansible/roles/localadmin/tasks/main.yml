@@ -12,10 +12,20 @@
 #
 # Idempotent: fixed-salt password_hash => stable hash => no drift on re-runs.
 
+- name: Resolve 1Password CLI binary on control node (op-hermes on hermes, op elsewhere)
+  ansible.builtin.shell:
+    cmd: command -v op-hermes || command -v op
+  delegate_to: localhost
+  become: false
+  register: _localadmin_op_cli
+  changed_when: false
+  check_mode: false
+  run_once: true
+
 - name: Fetch break-glass password from 1Password (control node)
   ansible.builtin.command:
     cmd: >-
-      op-hermes item get '{{ localadmin_1p_item }}'
+      {{ _localadmin_op_cli.stdout | trim }} item get '{{ localadmin_1p_item }}'
       --vault '{{ localadmin_1p_vault }}'
       --fields {{ localadmin_1p_field }} --reveal
   environment:
@@ -26,6 +36,7 @@
   changed_when: false
   no_log: true
   check_mode: false
+  run_once: true
 
 - name: Ensure break-glass localadmin primary group
   # Required before the user task: ansible.builtin.user with group:

@@ -11,7 +11,7 @@
 - name: Fetch FreeIPA admin password from 1Password (control node)
   ansible.builtin.command:
     cmd: >-
-      op-hermes item get '{{ freeipa_client_admin_1p_item }}'
+      {{ _ipa_client_op_cli.stdout | trim }} item get '{{ freeipa_client_admin_1p_item }}'
       --vault {{ freeipa_client_admin_1p_vault }} --fields password --reveal
   environment:
     HERMES_HOME: "{{ freeipa_client_hermes_home }}"

@@ -6,7 +6,7 @@
 # control node (hermes / greed):
 #   1. Probe each target host: current cert expiry + which CA signed it
 #      (marker file /etc/ssh/.vault-host-cert-ca, written on install)
-#   2. Re-sign ONLY hosts whose cert is missing, step-CA-signed (migration),
+#   2. Re-sign ONLY hosts whose cert is missing, signed by a different CA,
 #      or expires within renew_before_days — idempotent, cheap monthly runs
 #   3. Distribute + activate the signed certs (sshd -t validated reload)
 #   4. Point the control user's known_hosts at the Vault host CA
@@ -259,13 +259,6 @@
             owner: "{{ control_ssh_user }}"
             group: "{{ control_ssh_user }}"
             mode: "0700"
-
-        - name: Remove legacy step-CA @cert-authority line
-          ansible.builtin.lineinfile:
-            path: "{{ control_ssh_home }}/.ssh/known_hosts"
-            state: absent
-            regexp: '^@cert-authority \* ecdsa-sha2-nistp256 '
-            create: false
 
         - name: Add Vault host CA @cert-authority line
           ansible.builtin.lineinfile:

@@ -84,7 +84,7 @@
     state: directory
     owner: "{{ postgres_backup_owner_uid }}"
     group: "{{ postgres_backup_owner_gid }}"
-    mode: "0755"
+    mode: "2775"
 
 - name: Deploy pg_dumpall backup script
   ansible.builtin.template:

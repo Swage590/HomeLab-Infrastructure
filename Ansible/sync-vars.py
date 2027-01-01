@@ -73,6 +73,20 @@ def fetch_op_item(uri: str, retries: int = 2, retry_delay: float = 1.0) -> str:
             raise ValueError(f"Invalid op-doc URI '{uri}' (expected op-doc://<vault>/<title>)")
         vault_name, doc_title = parts
         cmd = ["op", "document", "get", doc_title, "--vault", vault_name]
+    elif uri.startswith("op://"):
+        # `op read` rejects ':' in item titles (e.g. "FreeIPA User: swage");
+        # fall back to `op item get` when the item segment contains ':'.
+        ref_parts = uri[len("op://"):].split("/")
+        if len(ref_parts) == 3 and ":" in ref_parts[1]:
+            vault_name, item_title, field_name = ref_parts
+            cmd = [
+                "op", "item", "get", item_title,
+                "--vault", vault_name,
+                "--fields", field_name,
+                "--reveal",
+            ]
+        else:
+            cmd = ["op", "read", uri]
     else:
         cmd = ["op", "read", uri]
 
@@ -416,6 +430,11 @@ def sync_host_vars(
             f"⏭️  Skipping {len(skipped_hosts)} host(s) already satisfied by inventory vars "
             f"(e.g. ansible_user + ansible_become=false): {', '.join(skipped_hosts)}"
         )
+        for h in skipped_hosts:
+            stale_vault = ANSIBLE_DIR / "host_vars" / h / "vault.yml"
+            if stale_vault.exists():
+                stale_vault.unlink()
+                print(f"🧹 Removed stale {stale_vault}")
 
     if not host_needed_vars:
         print("ℹ️  No hosts require 1Password host_vars synchronization.")
@@ -501,16 +520,7 @@ def main():
         # 3. Sync Host Variables (unless --groups-only is passed)
         if not args.groups_only:
             hosts, resolved_groups, host_inv_vars = parse_inventory_groups(args.inventory)
-            exclude_groups = manifest.get("hosts", {}).get("exclude_groups", []) or []
-            excluded_hosts: set[str] = set()
-            for grp in exclude_groups:
-                excluded_hosts.update(resolved_groups.get(grp, set()))
-            if excluded_hosts:
-                skipped = [h for h in hosts if h in excluded_hosts]
-                if skipped:
-                    print(f"⏭️  Skipping {len(skipped)} host(s) in excluded group(s) {exclude_groups}: {', '.join(skipped)}")
-                hosts = [h for h in hosts if h not in excluded_hosts]
-
+            limit_set: set[str] | None = None
             if args.limit:
                 limit_tokens = [h.strip() for h in args.limit.split(",") if h.strip()]
                 expanded_limit: set[str] = set()
@@ -519,7 +529,25 @@ def main():
                         expanded_limit.update(resolved_groups[tok])
                     else:
                         expanded_limit.add(tok)
-                hosts = [h for h in hosts if h in expanded_limit]
+                limit_set = expanded_limit
+
+            exclude_groups = manifest.get("hosts", {}).get("exclude_groups", []) or []
+            excluded_hosts: set[str] = set()
+            for grp in exclude_groups:
+                excluded_hosts.update(resolved_groups.get(grp, set()))
+            if excluded_hosts:
+                skipped = [h for h in hosts if h in excluded_hosts and (limit_set is None or h in limit_set)]
+                if skipped:
+                    print(f"⏭️  Skipping {len(skipped)} host(s) in excluded group(s) {exclude_groups}: {', '.join(skipped)}")
+                    for h in skipped:
+                        stale_vault = ANSIBLE_DIR / "host_vars" / h / "vault.yml"
+                        if stale_vault.exists():
+                            stale_vault.unlink()
+                            print(f"🧹 Removed stale {stale_vault} (superseded by group_vars)")
+                hosts = [h for h in hosts if h not in excluded_hosts]
+
+            if limit_set is not None:
+                hosts = [h for h in hosts if h in limit_set]
                 print(f"🎯 Filtered hosts with limit '{args.limit}': {hosts}")
             sync_host_vars(
                 hosts,

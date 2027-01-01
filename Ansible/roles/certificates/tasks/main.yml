@@ -1,13 +1,11 @@
 ---
 # ============================================================================
-# Phase 3: Vault-based certificate management
+# Vault-based certificate management
 # ============================================================================
-# Replaces the step-ca provisioner model:
 #   * Trust anchors (root + intermediate) are distributed from Vault PKI
 #   * Host SSH certificates are signed on the CONTROL NODE by the playbook
 #     `playbooks/vault-host-certs.yml` (hosts never hold signing credentials)
 #   * TrustedUserCAKeys enables short-lived user certs from the client CA
-#   * step-ca artifacts (provisioner password, renewal timer) are removed
 #
 # Requires: control node can reach `vault_pki_addr` over HTTPS. All three CA
 # trust anchors are public and fetched via Vault's unauthenticated HTTP API
@@ -234,13 +232,6 @@
         mode: "0644"
       when: _termux_storage.stat.exists and _termux_storage.stat.isdir
 
-    - name: Remove legacy step-CA @cert-authority line (Termux known_hosts)
-      ansible.builtin.lineinfile:
-        path: "{{ termux_prefix }}/etc/ssh/ssh_known_hosts"
-        state: absent
-        regexp: '^@cert-authority \* ecdsa-sha2-nistp256 '
-        create: false
-
     - name: Trust Vault SSH Host CA in Termux known_hosts
       ansible.builtin.lineinfile:
         path: "{{ termux_prefix }}/etc/ssh/ssh_known_hosts"
@@ -312,13 +303,6 @@
 - name: Configure system-wide Vault SSH Host CA trust
   when: ansible_facts['os_family'] in ["Debian", "Archlinux", "RedHat"]
   block:
-    - name: Remove legacy step-CA @cert-authority line from /etc/ssh/ssh_known_hosts
-      ansible.builtin.lineinfile:
-        path: /etc/ssh/ssh_known_hosts
-        state: absent
-        regexp: '^@cert-authority \* ecdsa-sha2-nistp256 '
-        create: false
-
     - name: Trust Vault SSH Host CA in /etc/ssh/ssh_known_hosts (all users)
       ansible.builtin.lineinfile:
         path: /etc/ssh/ssh_known_hosts
@@ -329,66 +313,3 @@
         owner: root
         group: root
         mode: "0644"
-
-    - name: Remove legacy step-CA @cert-authority line from /root/.ssh/known_hosts
-      ansible.builtin.lineinfile:
-        path: /root/.ssh/known_hosts
-        state: absent
-        regexp: '^@cert-authority \* ecdsa-sha2-nistp256 '
-        create: false
-
-# --- step-ca cleanup (provisioner model retired) ----------------------------
-- name: Remove step-ca and smallstep artifacts
-  when: ansible_facts['os_family'] in ["Debian", "Archlinux", "RedHat"]
-  tags: [step_cleanup]
-  block:
-    - name: Remove legacy step-ca files and directories
-      ansible.builtin.file:
-        path: "{{ item }}"
-        state: absent
-      loop:
-        - /root/.provisioner-password
-        - /root/.swage-jwk-provisioner-password
-        - /root/setup-step.sh
-        - /root/.step
-        - /etc/apt/sources.list.d/smallstep.list
-        - /etc/apt/sources.list.d/smallstep.sources
-        - /etc/apt/keyrings/smallstep.asc
-        - /etc/apt/trusted.gpg.d/smallstep.asc
-
-    - name: Purge step-cli package (Debian/Ubuntu)
-      ansible.builtin.apt:
-        name: step-cli
-        state: absent
-        purge: true
-      when: ansible_facts['os_family'] == "Debian"
-
-    - name: Remove step-cli package (RedHat/Arch)
-      ansible.builtin.package:
-        name: step-cli
-        state: absent
-      when: ansible_facts['os_family'] in ["RedHat", "Archlinux"]
-
-    - name: Check if legacy step-ssh-renew units exist
-      ansible.builtin.stat:
-        path: "/etc/systemd/system/{{ item }}"
-      loop:
-        - step-ssh-renew.timer
-        - step-ssh-renew.service
-      register: _step_renew_units
-
-    - name: Stop and disable legacy step-ssh-renew units if present
-      ansible.builtin.systemd:
-        name: "{{ item.item }}"
-        state: stopped
-        enabled: "{{ false if item.item.endswith('.timer') else omit }}"
-      loop: "{{ _step_renew_units.results }}"
-      when: item.stat.exists
-
-    - name: Remove legacy step-ssh-renew unit files
-      ansible.builtin.file:
-        path: "/etc/systemd/system/{{ item.item }}"
-        state: absent
-      loop: "{{ _step_renew_units.results }}"
-      when: item.stat.exists
-      notify: reload systemd

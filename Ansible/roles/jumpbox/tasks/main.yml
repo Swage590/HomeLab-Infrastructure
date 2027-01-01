@@ -44,12 +44,6 @@
   tags:
     - git
 
-- name: Configure SSH Known Hosts
-  ansible.builtin.include_tasks: configure-ssh.yaml
-  args:
-    apply:
-      become: false
-
 - name: Configure Kubeconfig
   ansible.builtin.include_tasks:
     file: configure-kubeconfig.yaml

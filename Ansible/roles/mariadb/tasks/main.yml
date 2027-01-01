@@ -33,9 +33,9 @@
   ansible.builtin.file:
     path: "{{ mariadb_backup_dir }}"
     state: directory
-    owner: root
-    group: root
-    mode: "0755"
+    owner: "{{ mariadb_backup_owner_uid | default(10000) }}"
+    group: "{{ mariadb_backup_owner_gid | default(10008) }}"
+    mode: "2775"
 
 - name: Deploy MariaDB backup script
   ansible.builtin.template:

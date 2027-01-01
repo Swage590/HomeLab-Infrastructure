@@ -50,6 +50,15 @@
     mode: "0644"
   when: ansible_facts['os_family'] in ["Debian", "Archlinux"]
 
+- name: Install vault-ssh helper to /usr/local/bin/vault-ssh
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/scripts/vault/vault-ssh.sh"
+    dest: /usr/local/bin/vault-ssh
+    owner: root
+    group: root
+    mode: "0755"
+  when: ansible_facts['os_family'] in ["Debian", "Archlinux"]
+
 # --- Termux (Android, unrooted single-user) ---------------------------------
 # Statically linked linux_arm64 Vault CLI + profile.d exports. Android lacks
 # /etc/resolv.conf, so Go binaries cannot resolve vault.swage; VAULT_ADDR

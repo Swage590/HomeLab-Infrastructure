@@ -56,9 +56,16 @@
   loop_control:
     label: "{{ item.item }}"
 
+# Use SSSD-aware sudo.ws on Ubuntu 24.04+/26.04 (bare `sudo` is sudo-rs, which
+# ignores `sudoers: files sss` and would falsely reject the IPA sudo rule).
 - name: Inspect sudo policy for hermes via SSSD (IPA sudo rule)
-  ansible.builtin.command:
-    cmd: sudo -l -U hermes
+  ansible.builtin.shell:
+    cmd: |
+      if [ -x /usr/bin/sudo.ws ]; then
+        /usr/bin/sudo.ws -l -U hermes
+      else
+        sudo -l -U hermes
+      fi
   register: _sudo_l_hermes
   changed_when: false
   failed_when: false
@@ -73,16 +80,21 @@
     fail_msg: "sudo -l -U hermes did not resolve the IPA automation rule — keep local sudoers drop-in and investigate"
     success_msg: "hermes sudo policy resolves via IPA"
 
-# Inspect running processes of legacy users. The Ansible SSH session itself
-# runs as the connecting user (hermes), so transient session processes
-# (sshd/sshd-session, shells, sudo, ps, the user systemd manager and its
-# sd-pam helper) are excluded; any OTHER process (e.g. hermes-gateway) still
-# fails the assert below and must be stopped first.
-- name: Inspect running processes of legacy users (excluding transient session procs)
+# Inspect running processes of legacy users. Exclude:
+#   - Transient Ansible SSH session processes (sshd, shells, sudo, ps, user
+#     systemd manager / sd-pam).
+#   - Containerized workloads (Kubernetes kubepods.slice / Docker cgroups),
+#     which run with numeric UIDs inside containers and are unaffected by
+#     retiring host /etc/passwd entries.
+# Any real host-level service (e.g. hermes-gateway, llama-server) still fails
+# the assert below and must be stopped before retiring.
+- name: Inspect running processes of legacy users (excluding transient session & container procs)
   ansible.builtin.shell:
     cmd: >-
-      ps -u {{ item }} -o pid=,comm=
-      | grep -vE '^[[:space:]]*[0-9]+[[:space:]]+(sshd|sshd-session|bash|sh|sudo|ps|systemd|\(sd-pam\))[[:space:]]*$'
+      ps -u {{ item }} -o pid=,comm=,cgroup=
+      | grep -vE '(/kubepods\.slice/|/system\.slice/docker-|/docker/)'
+      | awk '{print $1, $2}'
+      | grep -vE '^[[:space:]]*[0-9]+[[:space:]]+(sshd|sshd-session|bash|sh|sudo|sudo\.ws|ps|awk|grep|systemd|\(sd-pam\))[[:space:]]*$'
       || true
   loop: "{{ freeipa_client_legacy_users }}"
   register: _legacy_procs
@@ -100,36 +112,83 @@
   loop_control:
     label: "{{ item.item }}"
 
-# --- Line surgery (NEVER userdel; homes untouched) ---------------------------
-# /etc/passwd, /etc/shadow, /etc/group and /etc/sudoers.d are root-owned, so
-# the line surgery must run with become (the wrapper does NOT set a global
-# ansible_become; the role escalates per-task).
-- name: Remove local passwd entries for legacy users
-  ansible.builtin.lineinfile:
-    path: /etc/passwd
-    regexp: "^{{ item }}:"
-    state: absent
-  loop: "{{ freeipa_client_legacy_users }}"
-  become: true
+# --- Atomic line surgery (NEVER userdel) -------------------------------------
+# Executes all passwd/shadow/group line removals, /etc/sudoers.d/hermes removal,
+# and optional home-dir chown inside a SINGLE `become: true` task. This is
+# critical when running interactively as `swage` (password-required sudo): once
+# `swage` leaves /etc/passwd & /etc/shadow, PAM immediately switches to the
+# FreeIPA password, so separate become tasks in the same play would fail mid-way
+# with "Incorrect sudo password". Preserves exact file ownership & mode (e.g.
+# root:shadow 0640 on /etc/shadow) via in-place atomic replace.
+- name: Atomically retire local legacy users, drop-in, and optionally chown homes
+  ansible.builtin.shell:
+    cmd: |
+      python3 - <<'PY'
+      import json, os, subprocess, sys, tempfile
 
-- name: Remove local shadow entries for legacy users
-  ansible.builtin.lineinfile:
-    path: /etc/shadow
-    regexp: "^{{ item }}:"
-    state: absent
-  loop: "{{ freeipa_client_legacy_users }}"
-  become: true
+      users = json.loads(os.environ["LEGACY_USERS"])
+      expected_uids = json.loads(os.environ["EXPECTED_UIDS"])
+      chown_homes = os.environ["CHOWN_HOMES"].lower() == "true"
+      check_mode = os.environ["CHECK_MODE"].lower() == "true"
 
-- name: Remove local group entries for legacy users
-  ansible.builtin.lineinfile:
-    path: /etc/group
-    regexp: "^{{ item }}:"
-    state: absent
-  loop: "{{ freeipa_client_legacy_users }}"
-  become: true
+      prefixes = tuple(f"{u}:" for u in users)
+      changed = False
 
-- name: Remove local hermes NOPASSWD sudoers drop-in (IPA rule supersedes)
-  ansible.builtin.file:
-    path: /etc/sudoers.d/hermes
-    state: absent
+      for path in ("/etc/passwd", "/etc/shadow", "/etc/group"):
+          st = os.stat(path)
+          with open(path, "r", encoding="utf-8") as f:
+              lines = f.readlines()
+          kept = [ln for ln in lines if not ln.startswith(prefixes)]
+          if len(kept) != len(lines):
+              changed = True
+              if not check_mode:
+                  fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".ansible-retire-")
+                  try:
+                      with os.fdopen(fd, "w", encoding="utf-8") as out:
+                          out.writelines(kept)
+                      os.chown(tmp, st.st_uid, st.st_gid)
+                      os.chmod(tmp, st.st_mode & 0o7777)
+                      os.replace(tmp, path)
+                  except Exception:
+                      if os.path.exists(tmp):
+                          os.unlink(tmp)
+                      raise
+
+      dropin = "/etc/sudoers.d/hermes"
+      if os.path.exists(dropin):
+          changed = True
+          if not check_mode:
+              os.unlink(dropin)
+
+      if chown_homes:
+          for u in users:
+              home = f"/home/{u}"
+              if not os.path.isdir(home):
+                  continue
+              uid_s, gid_s = expected_uids[u].split(":")
+              want_uid, want_gid = int(uid_s), int(gid_s)
+              st = os.lstat(home)
+              needs_chown = (st.st_uid != want_uid or st.st_gid != want_gid)
+              if not needs_chown:
+                  # Also check immediate children in case top-level was already chowned
+                  for entry in os.scandir(home):
+                      est = entry.stat(follow_symlinks=False)
+                      if est.st_uid != want_uid or est.st_gid != want_gid:
+                          needs_chown = True
+                          break
+              if needs_chown:
+                  changed = True
+                  if not check_mode:
+                      subprocess.run(["chown", "-Rh", f"{want_uid}:{want_gid}", home], check=True)
+
+      print("CHANGED" if changed else "OK")
+      PY
+  environment:
+    LEGACY_USERS: "{{ freeipa_client_legacy_users | to_json }}"
+    EXPECTED_UIDS: "{{ freeipa_client_expected_uids | to_json }}"
+    CHOWN_HOMES: "{{ freeipa_client_chown_homes | default(false) | bool }}"
+    CHECK_MODE: "{{ ansible_check_mode | bool }}"
+  register: _retire_atomic
+  changed_when: "'CHANGED' in _retire_atomic.stdout"
+  check_mode: false
   become: true

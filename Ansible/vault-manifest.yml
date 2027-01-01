@@ -58,15 +58,22 @@ groups:
     gatus_discord_webhook_url: "op://Home Lab/Lookout Gatus Secrets/discord_webhook_url"
     gatus_heartbeat_token: "op://Home Lab/Lookout Gatus Secrets/heartbeat_token"
 
+  # FreeIPA-enrolled hosts authenticate swage sudo against FreeIPA rather than
+  # legacy per-host 1Password Ansible/<host> entries.
+  ipa_enrolled:
+    ansible_become_password: "op://Hermes/FreeIPA User: swage/password"
+
 # Host variables template: applied to each host discovered in the inventory.
-# sync-vars.py automatically skips ansible_become_password when inventory sets
-# ansible_become=false (e.g. [termux], [pve_hosts]) and skips any var already
-# defined in inventory (e.g. ansible_user on [pve_hosts]/[freeipa]).
+# sync-vars.py automatically skips hosts in exclude_groups (e.g. ipa_enrolled,
+# whose swage sudo password comes from group_vars/ipa_enrolled/vault.yml),
+# skips ansible_become_password when inventory sets ansible_become=false, and
+# removes any stale host_vars/<host>/vault.yml for excluded/skipped hosts so
+# host-level files cannot shadow group_vars.
 hosts:
   vault: "Ansible"
-  exclude_groups: []
-  static_vars:
-    ansible_ssh_private_key_file: "/home/swage/private_key"
+  exclude_groups:
+    - ipa_enrolled
+  static_vars: {}
   dynamic_vars:
     ansible_user: "username"
     ansible_become_password: "password"

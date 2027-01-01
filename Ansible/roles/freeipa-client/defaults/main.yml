@@ -39,6 +39,9 @@ freeipa_client_hostgroup: managed-fleet
 # NEVER userdel -r: only /etc/passwd, /etc/shadow, /etc/group line surgery.
 # /home/swage and /home/hermes are never touched or chowned by this role.
 freeipa_client_retire_local_users: false
+# Opt-in home directory re-ownership (chown -Rh to FreeIPA uid:gid after
+# retiring local entries). Default false so callers must opt in explicitly.
+freeipa_client_chown_homes: false
 freeipa_client_legacy_users:
   - swage
   - hermes
