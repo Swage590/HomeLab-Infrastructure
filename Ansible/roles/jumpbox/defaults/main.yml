@@ -19,6 +19,7 @@ jumpbox_git_ssh_repos:
 # Optional version pins for Ubuntu/Debian installs (leave empty for latest stable)
 jumpbox_kubectl_minor_version: ""
 jumpbox_k9s_version: ""
+jumpbox_kubelogin_version: ""
 
 # Target user for kubeconfig installation (~/.kube/config)
 jumpbox_kubeconfig_user: "swage"

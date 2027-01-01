@@ -5,7 +5,7 @@
 
     - name: Install k3s if not installed
       ansible.builtin.shell: |
-        curl -sfL https://get.k3s.io | sh -s - server --token={{ k3s_token }}{% for san in k3s_master_tls_sans %} --tls-san {{ san }}{% endfor %}{% for component in k3s_master_disable_components | default([]) %} --disable {{ component }}{% endfor %}
+        curl -sfL https://get.k3s.io | sh -s - server --token={{ k3s_token }}{% for san in k3s_master_tls_sans %} --tls-san {{ san }}{% endfor %}{% for component in k3s_master_disable_components | default([]) %} --disable {{ component }}{% endfor %}{% for arg in k3s_master_apiserver_args | default([]) %} --kube-apiserver-arg={{ arg }}{% endfor %}
       environment:
         K3S_DATASTORE_ENDPOINT: "{{ k3s_datastore_endpoint }}"
       when: not k3s_binary.stat.exists

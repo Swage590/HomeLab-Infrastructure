@@ -22,6 +22,17 @@ k3s_master_disable_components:
   - traefik
   - servicelb
 
+# FreeIPA Phase 5B: Authentik OIDC flags for human `kubectl` auth (`k8s-admins`
+# -> `oidc:k8s-admins` ClusterRoleBinding). Leaves `hermes-system:hermes` SA
+# and break-glass static cert untouched.
+k3s_master_apiserver_args:
+  - "oidc-issuer-url=https://auth.swages.net/application/o/k3s/"
+  - "oidc-client-id=k3s-oidc"
+  - "oidc-username-claim=preferred_username"
+  - "oidc-username-prefix=oidc:"
+  - "oidc-groups-claim=groups"
+  - "oidc-groups-prefix=oidc:"
+
 # K3S_URL host for agents (Shadow-Barbarian): the new dedicated LB.
 k3s_api_endpoint: k3s-lb.swage
 

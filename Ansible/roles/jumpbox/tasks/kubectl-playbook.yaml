@@ -50,3 +50,77 @@
     name: kubectl
     state: present
   when: ansible_facts['os_family'] == "Archlinux"
+
+# int128/kubelogin (`kubectl oidc-login`) for Authentik OIDC kubectl auth (Phase 5B).
+- name: Install kubelogin (kubectl-oidc_login) on Linux jumpboxes
+  when: ansible_facts['os_family'] in ["Debian", "Archlinux"]
+  block:
+    - name: Resolve latest kubelogin release version
+      ansible.builtin.uri:
+        url: https://github.com/int128/kubelogin/releases/latest
+        follow_redirects: none
+        status_code: 302
+      register: _kubelogin_latest
+      delegate_to: localhost
+      become: false
+      check_mode: false
+      when: jumpbox_kubelogin_version | default('') | length == 0
+
+    - name: Determine target kubelogin version and arch
+      ansible.builtin.set_fact:
+        _kubelogin_version: >-
+          {{
+            jumpbox_kubelogin_version | regex_replace('^v', '')
+            if (jumpbox_kubelogin_version | default('') | length > 0)
+            else (_kubelogin_latest.location | regex_replace('^.*/tag/v?', ''))
+          }}
+        _kubelogin_arch: >-
+          {{
+            {
+              'x86_64': 'amd64',
+              'aarch64': 'arm64'
+            }[ansible_facts['architecture']] | default(ansible_facts['architecture'])
+          }}
+
+    - name: Check installed kubelogin version
+      ansible.builtin.command:
+        argv:
+          - /usr/local/bin/kubectl-oidc_login
+          - --version
+      register: _kubelogin_installed
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Set kubelogin install requirement
+      ansible.builtin.set_fact:
+        _kubelogin_needs_install: >-
+          {{ _kubelogin_installed.rc != 0
+             or ('v' ~ _kubelogin_version) not in (_kubelogin_installed.stdout | default('')) }}
+
+    - name: Download kubelogin release archive
+      ansible.builtin.get_url:
+        url: "https://github.com/int128/kubelogin/releases/download/v{{ _kubelogin_version }}/kubelogin_linux_{{ _kubelogin_arch }}.zip"
+        dest: "/tmp/kubelogin_{{ _kubelogin_version }}.zip"
+        mode: "0644"
+      when: _kubelogin_needs_install | bool and not ansible_check_mode
+
+    - name: Extract kubelogin binary to /usr/local/bin/kubectl-oidc_login
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - |
+            import os, zipfile
+            with zipfile.ZipFile("/tmp/kubelogin_{{ _kubelogin_version }}.zip") as zf:
+                with zf.open("kubelogin") as src, open("/usr/local/bin/kubectl-oidc_login.tmp", "wb") as dst:
+                    dst.write(src.read())
+            os.chmod("/usr/local/bin/kubectl-oidc_login.tmp", 0o755)
+            os.replace("/usr/local/bin/kubectl-oidc_login.tmp", "/usr/local/bin/kubectl-oidc_login")
+      when: _kubelogin_needs_install | bool and not ansible_check_mode
+
+    - name: Remove downloaded kubelogin archive
+      ansible.builtin.file:
+        path: "/tmp/kubelogin_{{ _kubelogin_version }}.zip"
+        state: absent
+      when: _kubelogin_needs_install | bool and not ansible_check_mode
