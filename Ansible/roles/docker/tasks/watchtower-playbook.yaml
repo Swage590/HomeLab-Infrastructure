@@ -1,4 +1,5 @@
 - name: Run Watchtower container with notifications
+  no_log: true
   community.docker.docker_container:
     name: watchtower
     hostname: "{{ ansible_facts['hostname'] }}-watchtower"
@@ -10,7 +11,7 @@
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     env:
-      WATCHTOWER_NOTIFICATION_URL: "discord://{{ DISCORD_CHANNEL_ID_TOKEN }}"
+      WATCHTOWER_NOTIFICATION_URL: "{{ watchtower_webhook_url | regex_replace('^https://', 'generic://') }}?template=json&titlekey=username&messagekey=content"
       DOCKER_API_VERSION: "1.52"
       WATCHTOWER_SCHEDULE: "0 0 4 * * *"
       TZ: "America/New_York"

@@ -72,6 +72,10 @@ deploy_script "f/homelab/fluxer_wan_ip_watchdog" \
   "Restart Fluxer StatefulSet on outer WAN IPv4 change so bundled LiveKit refreshes STUN" \
   "${SCRIPT_DIR}/fluxer_wan_ip_watchdog.py"
 
+deploy_script "f/homelab/windmill_error_notify" \
+  "Workspace error handler: forward failed Windmill jobs to Fluxer webhook" \
+  "${SCRIPT_DIR}/windmill_error_notify.py"
+
 echo "=== [3/3] Creating/updating schedules ==="
 upsert_schedule "f/homelab/fluxer_wan_ip_watchdog_sched" \
   "f/homelab/fluxer_wan_ip_watchdog" \

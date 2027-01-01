@@ -1,0 +1,59 @@
+---
+# Configure Fluxer Desktop user settings (~/.config/fluxer/settings.json)
+# idempotently, preserving any additional keys the user configures in the app.
+# Note: Packaged Fluxer builds intentionally block pre-seeding a custom instance
+# via CLI/config (anti-phishing); select `chat.swages.net` once on first launch.
+
+- name: Configure Fluxer Desktop user settings
+  when: omarchy_client_fluxer_enabled | bool
+  block:
+    - name: Ensure ~/.config/fluxer directory exists
+      ansible.builtin.file:
+        path: "{{ _omarchy_home }}/.config/fluxer"
+        state: directory
+        owner: "{{ omarchy_client_user }}"
+        group: "{{ omarchy_client_user }}"
+        mode: "0700"
+      become: true
+
+    - name: Check whether ~/.config/fluxer/settings.json exists
+      ansible.builtin.stat:
+        path: "{{ _omarchy_home }}/.config/fluxer/settings.json"
+      register: _omarchy_fluxer_settings_stat
+      become: true
+      check_mode: false
+
+    - name: Read existing ~/.config/fluxer/settings.json if present
+      ansible.builtin.slurp:
+        src: "{{ _omarchy_home }}/.config/fluxer/settings.json"
+      register: _omarchy_fluxer_settings_raw
+      become: true
+      check_mode: false
+      when: _omarchy_fluxer_settings_stat.stat.exists
+
+    - name: Merge managed Fluxer Desktop settings with existing user settings
+      ansible.builtin.set_fact:
+        _omarchy_fluxer_settings_merged: >-
+          {{
+            (
+              (_omarchy_fluxer_settings_raw.content | b64decode | from_json)
+              if (_omarchy_fluxer_settings_stat.stat.exists and (_omarchy_fluxer_settings_raw.content | b64decode | trim | length > 0))
+              else {}
+            )
+            | combine({
+                'preboot_theme': omarchy_client_fluxer_preboot_theme,
+                'window_behavior': {
+                  'showTrayIcon': omarchy_client_fluxer_show_tray_icon | bool,
+                  'closeToTrayV2': omarchy_client_fluxer_close_to_tray | bool
+                }
+              }, recursive=True)
+          }}
+
+    - name: Write merged ~/.config/fluxer/settings.json
+      ansible.builtin.copy:
+        content: "{{ _omarchy_fluxer_settings_merged | to_nice_json(indent=2) }}\n"
+        dest: "{{ _omarchy_home }}/.config/fluxer/settings.json"
+        owner: "{{ omarchy_client_user }}"
+        group: "{{ omarchy_client_user }}"
+        mode: "0600"
+      become: true

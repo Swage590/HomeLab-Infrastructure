@@ -8,11 +8,13 @@ groups:
   all:
     MARIADB_ROOT_PASSWORD: "op://Home Lab/MARIADB_ROOT_PASSWORD/password"
     AUTHENTIK_PG_PASSWORD: "op://Home Lab/Authentik/pg_password"
-    DISCORD_CHANNEL_ID_TOKEN: "op://Home Lab/Watchtower_Discord_Webhook_Token/password"
+    # 1Password item "Notification Webhook: Watchtower" (UUID required because op:// rejects ':')
+    watchtower_webhook_url: "op://Home Lab/cqufwq4ze6q6uvaocsd6zpns3y/credential"
     k3s_datastore_endpoint: "op://Home Lab/K3s/password"
     k3s_token: "op://Home Lab/K3s Node Token/password"
     k3s_tls_san: "op://Home Lab/k3s/url"
-    discord_webhook_url: "op://Home Lab/SMTP_discord_webhook_url/password"
+    # 1Password item "Notification Webhook: SMTP" (UUID required because op:// rejects ':')
+    discord_webhook_url: "op://Home Lab/5pjs3qads5isb5pnqk7yb6xf4a/credential"
     jumpbox_git_email: "op://Home Lab/Jumpbox-Git/email"
     jumpbox_git_name: "op://Home Lab/Jumpbox-Git/username"
     nordvpn_wg_private_key: "op://Home Lab/NordVPN_WG/wg_private_key"
@@ -55,7 +57,7 @@ groups:
 
   # Scoped to GCP external outage monitor (`lookout.swage`)
   cloud_monitor:
-    gatus_discord_webhook_url: "op://Home Lab/Lookout Gatus Secrets/discord_webhook_url"
+    gatus_discord_webhook_url: "op://Home Lab/Lookout Gatus Secrets/webhook_url"
     gatus_heartbeat_token: "op://Home Lab/Lookout Gatus Secrets/heartbeat_token"
 
   # FreeIPA-enrolled hosts authenticate swage sudo against FreeIPA rather than

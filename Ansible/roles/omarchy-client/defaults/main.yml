@@ -19,6 +19,15 @@ omarchy_client_pacman_packages:
 omarchy_client_aur_packages:
   - { name: antigravity-ide, provides: antigravity-ide }
   - { name: orca-slicer-bin, provides: orca-slicer }
+  - { name: fluxer-bin, provides: fluxer }
+
+# Fluxer Desktop client configuration (~/.config/fluxer/settings.json).
+# Note: Packaged Fluxer builds intentionally block pre-seeding a custom instance
+# via CLI/config (anti-phishing); select `chat.swages.net` once on first launch.
+omarchy_client_fluxer_enabled: true
+omarchy_client_fluxer_preboot_theme: "coal"
+omarchy_client_fluxer_show_tray_icon: true
+omarchy_client_fluxer_close_to_tray: true
 
 # Steam is installed after `omarchy-install-gaming-gpu-lib32` so each host gets
 # its own GPU's 32-bit Vulkan driver (e.g. lib32-vulkan-intel on envy vs.

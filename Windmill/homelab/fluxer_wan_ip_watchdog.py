@@ -29,6 +29,61 @@ except ImportError:
 
 FLUXER_NAMESPACE = "fluxer"
 FLUXER_STATEFULSET = "fluxer"
+VAULT_ADDR = os.environ.get("VAULT_ADDR", "https://vault.swage:8200")
+VAULT_K8S_ROLE = "windmill-worker"
+VAULT_NOTIFY_PATH = "homelab/windmill-workflows/notifications"
+
+
+def _notify_fluxer(title: str, description: str, color: int = 0xD8A657) -> None:
+    """Best-effort Fluxer notification via Vault KV (silent on failure)."""
+    try:
+        jwt_path = Path("/var/run/secrets/kubernetes.io/serviceaccount/token")
+        if not jwt_path.exists():
+            return
+        verify: str | bool = True
+        env_ca = os.environ.get("VAULT_CACERT")
+        for ca in (env_ca, "/etc/ssl/swage/ca.crt", "/certs/vault-ca/ca.crt", "/etc/ssl/certs/ca-certificates.crt"):
+            if ca and Path(ca).exists():
+                verify = ca
+                break
+        jwt = jwt_path.read_text(encoding="utf-8").strip()
+        login = requests.post(
+            f"{VAULT_ADDR}/v1/auth/kubernetes/login",
+            json={"role": VAULT_K8S_ROLE, "jwt": jwt},
+            verify=verify,
+            timeout=8,
+        )
+        if login.status_code != 200:
+            return
+        token = login.json()["auth"]["client_token"]
+        kv = requests.get(
+            f"{VAULT_ADDR}/v1/kv/data/{VAULT_NOTIFY_PATH}",
+            headers={"X-Vault-Token": token},
+            verify=verify,
+            timeout=8,
+        )
+        if kv.status_code != 200:
+            return
+        url = kv.json().get("data", {}).get("data", {}).get("webhook_url", "")
+        if not url:
+            return
+        requests.post(
+            url,
+            json={
+                "username": "Windmill",
+                "embeds": [
+                    {
+                        "title": title,
+                        "description": description,
+                        "color": color,
+                        "footer": {"text": "f/homelab/fluxer_wan_ip_watchdog"},
+                    }
+                ],
+            },
+            timeout=8,
+        )
+    except Exception:
+        pass
 
 
 def _discover_public_ipv4() -> str:
@@ -143,6 +198,13 @@ def main(dry_run: bool = False, force_restart: bool = False) -> dict[str, Any]:
                 "previous_ipv4": last_ip,
                 "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
             }
+        )
+    if not dry_run:
+        _notify_fluxer(
+            "🌐 WAN IP Changed — Restarted Fluxer LiveKit",
+            f"Outer public IPv4 changed from `{last_ip}` → `{current_ip}`.\n"
+            f"Triggered rollout restart of `fluxer/statefulset/fluxer` so bundled LiveKit refreshes STUN.",
+            color=0xD8A657,
         )
     return {
         "action": "restarted" if not dry_run else "would_restart",

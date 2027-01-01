@@ -8,12 +8,36 @@
     that:
       - ansible_facts['os_family'] == 'Archlinux'
     fail_msg: "roles/omarchy-client only supports Arch/Omarchy workstations."
+  tags:
+    - omarchy-client
+    - omarchy-packages
+    - omarchy-defaults
+    - omarchy-browser
+    - omarchy-fluxer
+    - omarchy-webapps
+    - omarchy-hyprland
+    - omarchy-theme
+    - omarchy-env
+    - omarchy-reboot-windows
+    - omarchy-howdy
 
 - name: Resolve target Omarchy user passwd entry
   ansible.builtin.getent:
     database: passwd
     key: "{{ omarchy_client_user }}"
   become: false
+  tags:
+    - omarchy-client
+    - omarchy-packages
+    - omarchy-defaults
+    - omarchy-browser
+    - omarchy-fluxer
+    - omarchy-webapps
+    - omarchy-hyprland
+    - omarchy-theme
+    - omarchy-env
+    - omarchy-reboot-windows
+    - omarchy-howdy
 
 - name: Set Omarchy user path facts
   ansible.builtin.set_fact:
@@ -26,6 +50,18 @@
       XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.getent_passwd[omarchy_client_user][1] }}"
       OMARCHY_PATH: "/usr/share/omarchy"
       PATH: "/usr/share/omarchy/bin:/usr/local/bin:/usr/bin:/bin"
+  tags:
+    - omarchy-client
+    - omarchy-packages
+    - omarchy-defaults
+    - omarchy-browser
+    - omarchy-fluxer
+    - omarchy-webapps
+    - omarchy-hyprland
+    - omarchy-theme
+    - omarchy-env
+    - omarchy-reboot-windows
+    - omarchy-howdy
 
 - name: Install Omarchy client packages (pacman, Steam lib32, AUR)
   ansible.builtin.include_tasks:
@@ -47,6 +83,13 @@
     apply:
       tags: [omarchy-client, omarchy-browser]
   tags: [omarchy-client, omarchy-browser]
+
+- name: Configure Fluxer Desktop settings
+  ansible.builtin.include_tasks:
+    file: fluxer.yml
+    apply:
+      tags: [omarchy-client, omarchy-fluxer]
+  tags: [omarchy-client, omarchy-fluxer]
 
 - name: Deploy custom Omarchy web apps and icons
   ansible.builtin.include_tasks:
