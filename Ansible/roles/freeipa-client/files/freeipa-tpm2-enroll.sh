@@ -30,8 +30,12 @@ fi
 
 fix_perms() {
   chown -R root:tss "$STORE"
-  chmod 2775 "$STORE"
-  find "$STORE" -type f -exec chmod 0664 {} +
+  chmod 2770 "$STORE"
+  find "$STORE" -type f -exec chmod 0660 {} +
+  if command -v setfacl >/dev/null 2>&1 && id "$USER_NAME" >/dev/null 2>&1; then
+    setfacl -m "g:tss:rwX,d:g:tss:rwX,u:${USER_NAME}:rwX,d:u:${USER_NAME}:rwX" "$STORE"
+    find "$STORE" -type f -exec setfacl -m "g:tss:rw,u:${USER_NAME}:rw" {} +
+  fi
 }
 
 case "$CMD" in

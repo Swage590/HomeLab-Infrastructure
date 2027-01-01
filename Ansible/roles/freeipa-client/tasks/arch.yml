@@ -36,15 +36,23 @@
     state: directory
     owner: root
     group: tss
-    mode: "2775"
+    mode: "2770"
 
-- name: Ensure TPM2 PKCS#11 SQLite store is readable by krb5_child (0664 root:tss)
-  ansible.builtin.file:
-    path: "{{ freeipa_client_tpm2_store }}/tpm2_pkcs11.sqlite3"
-    owner: root
-    group: tss
-    mode: "0664"
-  failed_when: false
+- name: Grant krb5_child user ACL on /etc/tpm2_pkcs11 (for sqlite3.lock after supplementary group drop)
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      setfacl -m "g:tss:rwX,d:g:tss:rwX,u:{{ item }}:rwX,d:u:{{ item }}:rwX" "{{ freeipa_client_tpm2_store }}"
+      if [[ -f "{{ freeipa_client_tpm2_store }}/tpm2_pkcs11.sqlite3" ]]; then
+        setfacl -m "g:tss:rw,u:{{ item }}:rw" "{{ freeipa_client_tpm2_store }}/tpm2_pkcs11.sqlite3"
+      fi
+      if [[ -f "{{ freeipa_client_tpm2_store }}/tpm2_pkcs11.sqlite3.lock" ]]; then
+        setfacl -m "g:tss:rw,u:{{ item }}:rw" "{{ freeipa_client_tpm2_store }}/tpm2_pkcs11.sqlite3.lock"
+      fi
+    executable: /bin/bash
+  loop: "{{ freeipa_client_tpm2_extra_users | default([]) }}"
+  when: not ansible_check_mode
+  changed_when: false
 
 - name: Allow kernel-isolated TPM2 resource manager access for krb5_child PKINIT
   ansible.builtin.copy:
