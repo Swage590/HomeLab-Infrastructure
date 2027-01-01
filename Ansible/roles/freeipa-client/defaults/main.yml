@@ -62,9 +62,11 @@ freeipa_client_arch_packages:
   - sssd
   - krb5
   - tpm2-pkcs11
+  - tpm2-pkcs11-tools
   - tpm2-tools
   - opensc
   - p11-kit
+  - pkcs11-provider
 
 # Shared TPM2 PKCS#11 token store readable by sssd (p11_child) and tss members
 freeipa_client_tpm2_store: /etc/tpm2_pkcs11

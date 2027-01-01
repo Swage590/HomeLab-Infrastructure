@@ -38,16 +38,27 @@
     group: tss
     mode: "2770"
 
-- name: Export TPM2_PKCS11_STORE globally in /etc/environment
+- name: Export TPM2_PKCS11_STORE and backend globally in /etc/environment
   ansible.builtin.lineinfile:
     path: /etc/environment
-    regexp: '^TPM2_PKCS11_STORE='
-    line: "TPM2_PKCS11_STORE={{ freeipa_client_tpm2_store }}"
+    regexp: '^{{ item.key }}='
+    line: "{{ item.key }}={{ item.value }}"
     create: true
     owner: root
     group: root
     mode: "0644"
     state: present
+  loop:
+    - { key: "TPM2_PKCS11_STORE", value: "{{ freeipa_client_tpm2_store }}" }
+    - { key: "TPM2_PKCS11_BACKEND", value: "esysdb" }
+
+- name: Install freeipa-tpm2-enroll interactive TPM2 PIN & PKINIT CSR helper
+  ansible.builtin.copy:
+    src: freeipa-tpm2-enroll.sh
+    dest: /usr/local/sbin/freeipa-tpm2-enroll
+    owner: root
+    group: root
+    mode: "0755"
 
 - name: Ensure sssd.service drop-in directory exists
   ansible.builtin.file:
@@ -66,6 +77,7 @@
     content: |
       [Service]
       Environment=TPM2_PKCS11_STORE={{ freeipa_client_tpm2_store }}
+      Environment=TPM2_PKCS11_BACKEND=esysdb
       SupplementaryGroups=tss
   register: _arch_sssd_dropin
 
