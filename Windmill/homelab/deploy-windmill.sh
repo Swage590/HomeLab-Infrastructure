@@ -76,6 +76,10 @@ deploy_script "f/homelab/windmill_error_notify" \
   "Workspace error handler: forward failed Windmill jobs to Fluxer webhook" \
   "${SCRIPT_DIR}/windmill_error_notify.py"
 
+deploy_script "f/homelab/flux_to_fluxer" \
+  "Webhook bridge: format Flux CD generic events into Fluxer embeds" \
+  "${SCRIPT_DIR}/flux_to_fluxer.py"
+
 echo "=== [3/3] Creating/updating schedules ==="
 upsert_schedule "f/homelab/fluxer_wan_ip_watchdog_sched" \
   "f/homelab/fluxer_wan_ip_watchdog" \
