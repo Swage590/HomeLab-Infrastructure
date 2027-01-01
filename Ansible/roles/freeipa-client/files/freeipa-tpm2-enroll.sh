@@ -91,10 +91,35 @@ case "$CMD" in
 
     fix_perms
 
-    # Build OpenSSL PKINIT CSR config (id-pkinit-san 1.3.6.1.5.2.2 + EKU)
+    # Build OpenSSL config with explicit pkcs11-provider pointing directly at
+    # libtpm2_pkcs11.so (avoids p11-kit-proxy/gnome-keyring hangs) and RAM-only
+    # PIN file (never exposes PIN in ps argv).
     CNF="$(mktemp /tmp/pkinit-csr.XXXXXX.cnf)"
-    trap 'rm -f "$CNF"' EXIT
+    PIN_FILE="$(mktemp /dev/shm/tpm2-pin.XXXXXX)"
+    chmod 0600 "$PIN_FILE"
+    trap 'rm -f "$CNF" "$PIN_FILE"' EXIT
+    printf '%s' "$PIN1" > "$PIN_FILE"
+    unset PIN1
+
     cat > "$CNF" <<EOF
+openssl_conf = openssl_init
+
+[openssl_init]
+providers = provider_sect
+
+[provider_sect]
+default = default_sect
+pkcs11 = pkcs11_sect
+
+[default_sect]
+activate = 1
+
+[pkcs11_sect]
+module = /usr/lib/ossl-modules/pkcs11.so
+pkcs11-module-path = ${MODULE}
+pkcs11-module-token-pin = file:${PIN_FILE}
+activate = 1
+
 [req]
 distinguished_name = req_dn
 req_extensions = v3_req
@@ -121,14 +146,15 @@ name_string = EXP:1, SEQUENCE:principals
 princ1 = GeneralString:${USER_NAME}
 EOF
 
-    KEY_URI="pkcs11:token=${TOKEN_LABEL};object=${KEY_LABEL};type=private?pin-value=${PIN1}"
+    KEY_URI="pkcs11:token=${TOKEN_LABEL};object=${KEY_LABEL};type=private"
     echo "Generating PKINIT CSR at ${CSR_OUT} (signing inside TPM2)..."
-    PKCS11_MODULE_PATH="$MODULE" \
+    OPENSSL_CONF="$CNF" \
       openssl req -new -provider pkcs11 -provider default \
         -key "$KEY_URI" \
         -config "$CNF" \
         -out "$CSR_OUT"
-    unset PIN1 KEY_URI
+    rm -f "$PIN_FILE"
+    unset KEY_URI
     chmod 0644 "$CSR_OUT"
     fix_perms
     echo "✅ CSR ready at ${CSR_OUT}"
