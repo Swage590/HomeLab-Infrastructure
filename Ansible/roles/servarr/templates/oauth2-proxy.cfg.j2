@@ -20,6 +20,7 @@ cookie_secure = true
 cookie_name = "_oauth2_proxy_emby"
 
 email_domains = ["*"]
+insecure_oidc_allow_unverified_email = true
 redirect_url = "https://{{ emby_domain }}/oauth2/callback"
 scope = "openid email profile"
 skip_provider_button = true
