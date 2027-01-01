@@ -2,7 +2,7 @@
 """Expand a short theme.yaml style brief + Themes/slots.yaml into a complete
 101-slot prompts.yaml using your local Qwen4 LLM (`http://llm.swage/v1`).
 
-Run BEFORE `generate-theme.py` so Qwen4 runs while greed is still serving
+Run BEFORE `generate-theme.py` so Qwen4 runs while witch is still serving
 llama-server, then `generate-theme.py` takes the GPU lease to render all 101 images.
 """
 

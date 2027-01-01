@@ -45,7 +45,7 @@ groups:
   onepassword_connect:
     op_connect_credentials_json: "op://Hermes/Homelab Credentials File/1password-credentials.json"
 
-  # Scoped to jumpbox hosts (hermes, lust, greed, envy, wrath)
+  # Scoped to jumpbox hosts (hermes, mage, witch, wizard, ranger)
   jumpbox:
     jumpbox_kubeconfig: "op-doc://Home Lab/Kubeconfig: Swage"
 

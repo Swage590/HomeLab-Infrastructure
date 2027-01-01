@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cooperative GPU lease manager for greed (llama-swap edition).
+# Cooperative GPU lease manager for witch (llama-swap edition).
 # Coordinates local batch jobs (e.g., stable-diffusion.cpp theme generation) with
 # llama-swap.service (Hermes on-demand worker) and interactive gaming/desktop apps.
 # Managed by Ansible (HomeLab-Infrastructure/Ansible/roles/llama-worker).
@@ -103,9 +103,9 @@ case "$cmd" in
       EFFECTIVE_QUIET="$QUIET_SECS"
       if failover_healthy; then
         EFFECTIVE_QUIET=0
-        echo "gpu-lease: failover lust is UP — draining active slot only (quiet=0s)"
+        echo "gpu-lease: failover mage is UP — draining active slot only (quiet=0s)"
       else
-        echo "gpu-lease: greed is solo LLM host — waiting for ${EFFECTIVE_QUIET}s continuous idle on /slots"
+        echo "gpu-lease: witch is solo LLM host — waiting for ${EFFECTIVE_QUIET}s continuous idle on /slots"
       fi
 
       START_TS="$(date +%s)"
@@ -206,7 +206,7 @@ case "$cmd" in
     else
       echo "llama slots  : idle"
     fi
-    echo "lust         : $(failover_healthy && echo UP || echo offline)"
+    echo "mage         : $(failover_healthy && echo UP || echo offline)"
     if command -v nvidia-smi >/dev/null 2>&1; then
       echo "gpu vram     : $(nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader 2>/dev/null | head -n1)"
     fi

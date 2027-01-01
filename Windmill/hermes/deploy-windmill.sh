@@ -101,7 +101,7 @@ upsert_schedule "f/hermes/kanban_to_obsidian_sched" \
 upsert_schedule "f/hermes/gpu_pool_controller_sched" \
   "f/hermes/gpu_pool_controller" \
   "*/30 * * * * *" \
-  "Probe lust + greed every 30s and scale Hermes local-pool concurrency"
+  "Probe mage + witch every 30s and scale Hermes local-pool concurrency"
 
 upsert_schedule "f/hermes/hermes_auto_update_sched" \
   "f/hermes/hermes_auto_update" \

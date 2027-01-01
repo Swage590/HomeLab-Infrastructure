@@ -4,7 +4,7 @@
 #
 # The dpkg-query probes run with check_mode: false so the missing-package list
 # is still computed during --check dry-runs; the pkg install task is a command
-# task, which Ansible skips in check mode, so dry-runs never mutate wrath.
+# task, which Ansible skips in check mode, so dry-runs never mutate ranger.
 - name: Check Termux package installation status
   ansible.builtin.command:
     argv:

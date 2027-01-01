@@ -316,3 +316,24 @@ moved {
   from = htpasswd_password.vm_password["IPA-2"]
   to   = htpasswd_password.vm_password["ipa-2"]
 }
+
+# ============================================================================
+# Functional service naming: storehouse -> smb LXC (2027-01-01)
+# Re-key the HA LXC in-place with zero CT/mp0/idmap/1P/UniFi destruction.
+# ============================================================================
+moved {
+  from = proxmox_virtual_environment_container.ubuntu_lxc["storehouse"]
+  to   = proxmox_virtual_environment_container.ubuntu_lxc["smb"]
+}
+moved {
+  from = proxmox_virtual_environment_haresource.lxc_ha["storehouse"]
+  to   = proxmox_virtual_environment_haresource.lxc_ha["smb"]
+}
+moved {
+  from = unifi_user.lxc_client["storehouse"]
+  to   = unifi_user.lxc_client["smb"]
+}
+moved {
+  from = onepassword_item._1pass_lxc_entry["storehouse"]
+  to   = onepassword_item._1pass_lxc_entry["smb"]
+}

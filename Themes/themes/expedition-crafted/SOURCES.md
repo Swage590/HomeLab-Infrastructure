@@ -40,7 +40,7 @@ Every asset in **`expedition-crafted`** is 100% **non-AI generated**, determinis
 | `icons/host-obsidian-sync.png` | homarr-labs/dashboard-icons — Obsidian (`dash:obsidian`) |
 | `icons/host-op-connect.png` | homarr-labs/dashboard-icons — 1Password (`dash:1password`) |
 | `icons/host-postgres.png` | homarr-labs/dashboard-icons — PostgreSQL (`dash:postgres`) |
-| `icons/host-storehouse.png` | homarr-labs/dashboard-icons — Samba Server (Storehouse) (`dash:samba-server`) |
+| `icons/host-smb.png` | homarr-labs/dashboard-icons — Samba Server (SMB) (`dash:samba-server`) |
 | `icons/host-vault.png` | homarr-labs/dashboard-icons — HashiCorp Vault (`dash:hashicorp-vault`) |
 | `icons/hw-ucg-max.png` | homarr-labs/dashboard-icons — Ubiquiti UniFi (`dash:unifi`) |
 
@@ -49,14 +49,14 @@ Every asset in **`expedition-crafted`** is 100% **non-AI generated**, determinis
 |---|---|
 | `icons/app-blog.png` | game-icons.net (CC BY 3.0) — quill-ink (`iconify:game-icons/quill-ink`) |
 | `icons/host-barbarian.png` | game-icons.net (CC BY 3.0) — warhammer (`iconify:game-icons/warhammer`) |
-| `icons/host-envy.png` | game-icons.net (CC BY 3.0) — emerald (`iconify:game-icons/emerald`) |
-| `icons/host-greed.png` | game-icons.net (CC BY 3.0) — dragon-head (`iconify:game-icons/dragon-head`) |
 | `icons/host-knight.png` | game-icons.net (CC BY 3.0) — black-knight-helm (`iconify:game-icons/black-knight-helm`) |
-| `icons/host-lust.png` | game-icons.net (CC BY 3.0) — cauldron (`iconify:game-icons/cauldron`) |
+| `icons/host-mage.png` | game-icons.net (CC BY 3.0) — spell-book (`iconify:game-icons/spell-book`) |
 | `icons/host-paladin.png` | game-icons.net (CC BY 3.0) — winged-shield (`iconify:game-icons/winged-shield`) |
+| `icons/host-ranger.png` | game-icons.net (CC BY 3.0) — bow-arrow (`iconify:game-icons/bow-arrow`) |
 | `icons/host-smtp.png` | game-icons.net (CC BY 3.0) — barn-owl (`iconify:game-icons/barn-owl`) |
 | `icons/host-warrior.png` | game-icons.net (CC BY 3.0) — battle-axe (`iconify:game-icons/battle-axe`) |
-| `icons/host-wrath.png` | game-icons.net (CC BY 3.0) — flame (`iconify:game-icons/flame`) |
+| `icons/host-witch.png` | game-icons.net (CC BY 3.0) — cauldron (`iconify:game-icons/cauldron`) |
+| `icons/host-wizard.png` | game-icons.net (CC BY 3.0) — wizard-staff (`iconify:game-icons/wizard-staff`) |
 | `icons/hw-ha-host.png` | game-icons.net (CC BY 3.0) — lantern-flame (`iconify:game-icons/lantern-flame`) |
 | `icons/hw-switch-16.png` | Lucide Icons (ISC) — server (`iconify:lucide/server`) |
 | `icons/hw-switch-mini.png` | Lucide Icons (ISC) — network (`iconify:lucide/network`) |

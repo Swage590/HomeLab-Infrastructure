@@ -1,5 +1,5 @@
 ---
-# lust (RTX 3060 12 GB, Ubuntu) — stateless always-on llama-worker node.
+# mage (RTX 3060 12 GB, Ubuntu) — stateless always-on llama-worker node.
 # Runs as a dedicated local system account (`llama`) under /opt/llama-worker
 # (decoupled from human `swage` FreeIPA identity, Phase 6B).
 
@@ -8,7 +8,7 @@ llama_worker_owner: llama
 llama_worker_dir: "/opt/llama-worker"
 llama_worker_migrate_from_user: swage
 llama_worker_migrate_from_dir: "/home/swage/hermes-homelab"
-llama_worker_description: "llama.cpp Server - Qwen4-35B-A3B (lust RTX 3060 12GB, NVMe Engram Offload + MTP)"
+llama_worker_description: "llama.cpp Server - Qwen4-35B-A3B (mage RTX 3060 12GB, NVMe Engram Offload + MTP)"
 llama_worker_ncmoe: 30
 llama_worker_moe_cache_mib: 2048
 llama_worker_lazy_mode: true

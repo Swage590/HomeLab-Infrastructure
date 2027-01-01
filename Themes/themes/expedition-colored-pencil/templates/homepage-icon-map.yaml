@@ -43,12 +43,12 @@
 #   mariadb                    -> /theme/icons/host-mariadb.png
 #   smtp                       -> /theme/icons/host-smtp.png
 #   op-connect                 -> /theme/icons/host-op-connect.png
-#   Storehouse                 -> /theme/icons/host-storehouse.png
+#   SMB                        -> /theme/icons/host-smb.png
 #   Knight                     -> /theme/icons/host-knight.png
 #   Warrior                    -> /theme/icons/host-warrior.png
 #   Paladin                    -> /theme/icons/host-paladin.png
 #   Barbarian                  -> /theme/icons/host-barbarian.png
-#   lust                       -> /theme/icons/host-lust.png
+#   mage                       -> /theme/icons/host-mage.png
 #   Home Assistant Host        -> /theme/icons/hw-ha-host.png
 #   Ubiquiti Cloud Gateway Max -> /theme/icons/hw-ucg-max.png
 #   Ubiquiti Switch Flex Mini  -> /theme/icons/hw-switch-mini.png

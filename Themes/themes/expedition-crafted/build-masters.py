@@ -93,7 +93,7 @@ OFFICIAL_LOGOS: dict[str, tuple[str, str]] = {
     "host-postgres.png": ("dash:postgres", "homarr-labs/dashboard-icons — PostgreSQL"),
     "host-mariadb.png": ("dash:mariadb", "homarr-labs/dashboard-icons — MariaDB"),
     "host-obsidian-sync.png": ("dash:obsidian", "homarr-labs/dashboard-icons — Obsidian"),
-    "host-storehouse.png": ("dash:samba-server", "homarr-labs/dashboard-icons — Samba Server (Storehouse)"),
+    "host-smb.png": ("dash:samba-server", "homarr-labs/dashboard-icons — Samba Server (SMB)"),
     "hw-ucg-max.png": ("dash:unifi", "homarr-labs/dashboard-icons — Ubiquiti UniFi"),
 }
 
@@ -113,12 +113,12 @@ MEDALLION_ICONS: dict[str, tuple[str, str, str]] = {
     "hw-ha-host.png": ("game-icons/lantern-flame", "emerald-gold", "game-icons.net (CC BY 3.0) — lantern-flame"),
     "hw-switch-mini.png": ("lucide/network", "emerald", "Lucide Icons (ISC) — network"),
     "hw-switch-16.png": ("lucide/server", "gold", "Lucide Icons (ISC) — server"),
-    # Named Expedition VMs, LXCs & Seven Deadly Sins workstations
+    # Named Expedition VMs, LXCs & ranged-class client devices
     "host-smtp.png": ("game-icons/barn-owl", "gold", "game-icons.net (CC BY 3.0) — barn-owl"),
-    "host-lust.png": ("game-icons/cauldron", "emerald-gold", "game-icons.net (CC BY 3.0) — cauldron"),
-    "host-greed.png": ("game-icons/dragon-head", "gold", "game-icons.net (CC BY 3.0) — dragon-head"),
-    "host-envy.png": ("game-icons/emerald", "emerald", "game-icons.net (CC BY 3.0) — emerald"),
-    "host-wrath.png": ("game-icons/flame", "crimson-gold", "game-icons.net (CC BY 3.0) — flame"),
+    "host-mage.png": ("game-icons/spell-book", "gold", "game-icons.net (CC BY 3.0) — spell-book"),
+    "host-witch.png": ("game-icons/cauldron", "emerald-gold", "game-icons.net (CC BY 3.0) — cauldron"),
+    "host-wizard.png": ("game-icons/wizard-staff", "emerald", "game-icons.net (CC BY 3.0) — wizard-staff"),
+    "host-ranger.png": ("game-icons/bow-arrow", "crimson-gold", "game-icons.net (CC BY 3.0) — bow-arrow"),
 }
 
 # ---------------------------------------------------------------------------
@@ -181,12 +181,12 @@ BACKDROP_RECIPES: dict[str, tuple[str, int, int, str, float]] = {
 
 # Devices: slot -> (photo_key, width, height, scrim_mode, tint_strength)
 DEVICE_RECIPES: dict[str, tuple[str, int, int, str, float]] = {
-    "greed-wallpaper.png": ("lakelouise", 3840, 2160, "subtle_vignette", 0.28),
-    "greed-lockscreen.png": ("mt_bromo", 3840, 2160, "center_calm", 0.35),
-    "envy-wallpaper.png": ("perseids", 3840, 2400, "subtle_vignette", 0.25),
-    "envy-lockscreen.png": ("misty_trees", 3840, 2400, "right_calm", 0.32),
-    "wrath-wallpaper.png": ("milkyway_v1", 1440, 3120, "top_calm", 0.24),
-    "wrath-lockscreen.png": ("milkyway_v2", 1440, 3120, "top_calm", 0.30),
+    "witch-wallpaper.png": ("lakelouise", 3840, 2160, "subtle_vignette", 0.28),
+    "witch-lockscreen.png": ("mt_bromo", 3840, 2160, "center_calm", 0.35),
+    "wizard-wallpaper.png": ("perseids", 3840, 2400, "subtle_vignette", 0.25),
+    "wizard-lockscreen.png": ("misty_trees", 3840, 2400, "right_calm", 0.32),
+    "ranger-wallpaper.png": ("milkyway_v1", 1440, 3120, "top_calm", 0.24),
+    "ranger-lockscreen.png": ("milkyway_v2", 1440, 3120, "top_calm", 0.30),
 }
 
 # SSH Banners (18 canonical masters; shadow-* derived automatically in greyscale by build-and-sync.sh)
@@ -205,11 +205,11 @@ SSH_BANNER_RECIPES: dict[str, tuple[str, str]] = {
     "mariadb.png": ("lakelouise", "host-mariadb.png"),
     "obsidian-sync.png": ("mt_bromo", "host-obsidian-sync.png"),
     "smtp.png": ("norway_lighthouse", "host-smtp.png"),
-    "storehouse.png": ("rhodes_ruins", "host-storehouse.png"),
-    "lust.png": ("naica_crystals", "host-lust.png"),
-    "greed.png": ("mt_bromo", "host-greed.png"),
-    "envy.png": ("zhangjiajie", "host-envy.png"),
-    "wrath.png": ("perseids", "host-wrath.png"),
+    "smb.png": ("rhodes_ruins", "host-smb.png"),
+    "mage.png": ("naica_crystals", "host-mage.png"),
+    "witch.png": ("mt_bromo", "host-witch.png"),
+    "wizard.png": ("zhangjiajie", "host-wizard.png"),
+    "ranger.png": ("perseids", "host-ranger.png"),
 }
 
 

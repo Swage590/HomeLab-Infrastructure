@@ -68,7 +68,7 @@ slots:
     - { file: app-radarr.png, composition: icon, entity: "Radarr (radarr.swages.net movie collection manager)" }
     - { file: app-sonarr.png, composition: icon, entity: "Sonarr (sonarr.swages.net TV series collection manager)" }
     - { file: app-prowlarr.png, composition: icon, entity: "Prowlarr (prowlarr.swages.net indexer hunter & aggregator)" }
-    - { file: app-qbittorrent.png, composition: icon, entity: "qBittorrent (download client on lust)" }
+    - { file: app-qbittorrent.png, composition: icon, entity: "qBittorrent (download client on mage)" }
     - { file: app-cleanuparr.png, composition: icon, entity: "Cleanuparr (automated media queue & housekeeping cleaner)" }
     - { file: app-llm-pool.png, composition: icon, entity: "LLM Pool (llm.swage pooled local llama.cpp AI inference)" }
     # 1B. Platform & Backend (6)
@@ -101,11 +101,11 @@ slots:
     - { file: host-mariadb.png, composition: icon, entity: "mariadb (MariaDB 11.8 LXC backing k3s, BookStack, PhotoPrism)" }
     - { file: host-obsidian-sync.png, composition: icon, entity: "obsidian-sync (headless Obsidian vault sync LXC)" }
     - { file: host-smtp.png, composition: icon, entity: "smtp (SMTP-to-Discord webhook relay LXC)" }
-    - { file: host-storehouse.png, composition: icon, entity: "storehouse (Samba SMB file server LXC over CephFS)" }
-    - { file: host-lust.png, composition: icon, entity: "lust (media/servarr host & RTX 3060 AI worker)" }
-    - { file: host-greed.png, composition: icon, entity: "greed (primary gaming/dev desktop & RTX 5070 Ti AI powerhouse)" }
-    - { file: host-envy.png, composition: icon, entity: "envy (ThinkPad X1 Carbon portable workstation)" }
-    - { file: host-wrath.png, composition: icon, entity: "wrath (Android Termux mobile jumpbox)" }
+    - { file: host-smb.png, composition: icon, entity: "smb (Samba SMB file server LXC over CephFS)" }
+    - { file: host-mage.png, composition: icon, entity: "mage (media/servarr host & RTX 3060 AI worker — Expedition Mage)" }
+    - { file: host-witch.png, composition: icon, entity: "witch (primary gaming/dev desktop & RTX 5070 Ti AI powerhouse — Expedition Witch)" }
+    - { file: host-wizard.png, composition: icon, entity: "wizard (ThinkPad X1 Carbon portable AI workstation — Expedition Wizard)" }
+    - { file: host-ranger.png, composition: icon, entity: "ranger (Android Termux mobile jumpbox — Expedition Ranger)" }
 
   ssh-banners:
     - { file: knight.png, composition: banner, entity: "knight Proxmox node SSH banner" }
@@ -121,11 +121,11 @@ slots:
     - { file: mariadb.png, composition: banner, entity: "mariadb MariaDB 11.8 LXC SSH banner" }
     - { file: obsidian-sync.png, composition: banner, entity: "obsidian-sync Obsidian vault sync LXC SSH banner" }
     - { file: smtp.png, composition: banner, entity: "smtp mail-to-Discord relay LXC SSH banner" }
-    - { file: storehouse.png, composition: banner, entity: "storehouse CephFS SMB server LXC SSH banner" }
-    - { file: lust.png, composition: banner, entity: "lust media & RTX 3060 AI worker SSH banner" }
-    - { file: greed.png, composition: banner, entity: "greed primary RTX 5070 Ti desktop SSH banner" }
-    - { file: envy.png, composition: banner, entity: "envy ThinkPad laptop SSH banner" }
-    - { file: wrath.png, composition: banner, entity: "wrath Android Termux jumpbox SSH banner" }
+    - { file: smb.png, composition: banner, entity: "smb CephFS SMB server LXC SSH banner" }
+    - { file: mage.png, composition: banner, entity: "mage media & RTX 3060 AI worker SSH banner" }
+    - { file: witch.png, composition: banner, entity: "witch primary RTX 5070 Ti desktop SSH banner" }
+    - { file: wizard.png, composition: banner, entity: "wizard ThinkPad laptop SSH banner" }
+    - { file: ranger.png, composition: banner, entity: "ranger Android Termux jumpbox SSH banner" }
 
   backdrops:
     - { file: homepage-bg.png, composition: backdrop, entity: "Homepage dashboard full-bleed background (calm upper two-thirds for cards)" }
@@ -152,12 +152,12 @@ slots:
     - { file: 504-gateway-timeout.png, composition: vignette, entity: "HTTP 504 Gateway Timeout vignette (spent hourglass & sleepy owl, zero text/numbers)" }
 
   devices:
-    - { file: greed-wallpaper.png, composition: wallpaper_16x9, entity: "greed 16:9 desktop wallpaper" }
-    - { file: greed-lockscreen.png, composition: wallpaper_16x9, entity: "greed 16:9 Hyprlock lockscreen (calm center for clock & prompt)" }
-    - { file: envy-wallpaper.png, composition: wallpaper_16x10, entity: "envy 16:10 laptop desktop wallpaper" }
-    - { file: envy-lockscreen.png, composition: wallpaper_16x10, entity: "envy 16:10 laptop lockscreen (calm center-right for clock & prompt)" }
-    - { file: wrath-wallpaper.png, composition: wallpaper_9x16, entity: "wrath Android phone 9:16 vertical home screen wallpaper (calm upper half for icons)" }
-    - { file: wrath-lockscreen.png, composition: wallpaper_9x16, entity: "wrath Android phone 9:16 vertical lock screen wallpaper (calm upper half for clock)" }
+    - { file: witch-wallpaper.png, composition: wallpaper_16x9, entity: "witch 16:9 desktop wallpaper" }
+    - { file: witch-lockscreen.png, composition: wallpaper_16x9, entity: "witch 16:9 Hyprlock lockscreen (calm center for clock & prompt)" }
+    - { file: wizard-wallpaper.png, composition: wallpaper_16x10, entity: "wizard 16:10 laptop desktop wallpaper" }
+    - { file: wizard-lockscreen.png, composition: wallpaper_16x10, entity: "wizard 16:10 laptop lockscreen (calm center-right for clock & prompt)" }
+    - { file: ranger-wallpaper.png, composition: wallpaper_9x16, entity: "ranger Android phone 9:16 vertical home screen wallpaper (calm upper half for icons)" }
+    - { file: ranger-lockscreen.png, composition: wallpaper_9x16, entity: "ranger Android phone 9:16 vertical lock screen wallpaper (calm upper half for clock)" }
 
   boot:
     - { file: grub-splash.png, composition: boot_bg, entity: "GRUB2 & Limine boot menu splash (detail ONLY in bottom 25%, clean dark upper 75% for menu text)" }
@@ -201,13 +201,13 @@ banner_stamps:
     - { out: obsidian-sync.png, title: "obsidian-sync", subtitle: "EXPEDITION · VAULT SYNC" }
   smtp.png:
     - { out: smtp.png, title: "smtp", subtitle: "EXPEDITION · MAIL RELAY" }
-  storehouse.png:
-    - { out: storehouse.png, title: "Storehouse", subtitle: "EXPEDITION · CEPHFS SMB" }
-  lust.png:
-    - { out: lust.png, title: "Lust", subtitle: "EXPEDITION · MEDIA & RTX 3060" }
-  greed.png:
-    - { out: greed.png, title: "Greed", subtitle: "EXPEDITION · RTX 5070 TI" }
-  envy.png:
-    - { out: envy.png, title: "Envy", subtitle: "EXPEDITION · WORKSTATION" }
-  wrath.png:
-    - { out: wrath.png, title: "Wrath", subtitle: "EXPEDITION · MOBILE JUMPBOX" }
+  smb.png:
+    - { out: smb.png, title: "SMB", subtitle: "EXPEDITION · CEPHFS SMB" }
+  mage.png:
+    - { out: mage.png, title: "Mage", subtitle: "EXPEDITION · MEDIA & RTX 3060" }
+  witch.png:
+    - { out: witch.png, title: "Witch", subtitle: "EXPEDITION · RTX 5070 TI" }
+  wizard.png:
+    - { out: wizard.png, title: "Wizard", subtitle: "EXPEDITION · WORKSTATION" }
+  ranger.png:
+    - { out: ranger.png, title: "Ranger", subtitle: "EXPEDITION · MOBILE JUMPBOX" }

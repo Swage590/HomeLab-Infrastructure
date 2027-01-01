@@ -50,9 +50,9 @@ lxcs = {
     ip        = "10.59.20.13"
   }
 
-  # Phase 2A: Storehouse VM retired -> direct-swap HA LXC (same MAC/IP .20/:07)
-  storehouse = {
-    name      = "storehouse"
+  # Phase 2A: Storehouse VM retired -> direct-swap HA LXC (same MAC/IP .20/:07); renamed storehouse -> smb (2027-01-01)
+  smb = {
+    name      = "smb"
     node_name = "barbarian"
     cpu       = 2
     memory    = 512

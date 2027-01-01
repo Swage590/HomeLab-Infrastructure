@@ -30,8 +30,8 @@ omarchy_client_fluxer_show_tray_icon: true
 omarchy_client_fluxer_close_to_tray: true
 
 # Steam is installed after `omarchy-install-gaming-gpu-lib32` so each host gets
-# its own GPU's 32-bit Vulkan driver (e.g. lib32-vulkan-intel on envy vs.
-# lib32-nvidia-utils on greed) rather than pacman picking NVIDIA by default.
+# its own GPU's 32-bit Vulkan driver (e.g. lib32-vulkan-intel on wizard vs.
+# lib32-nvidia-utils on witch) rather than pacman picking NVIDIA by default.
 omarchy_client_install_steam: true
 
 # Seed 1Password Chromium/Chrome external extension JSON (same as omarchy-install-service-1password).
@@ -91,8 +91,8 @@ omarchy_client_webapps:
 
 # Hyprland monitors (KVM-aware):
 # External desk monitors are matched by description (`desc:...`), so both
-# greed and envy get identical HDR/VRR/layout rules on the KVM while
-# envy's built-in eDP-1 panel falls back to `auto` scaling.
+# witch and wizard get identical HDR/VRR/layout rules on the KVM while
+# wizard's built-in eDP-1 panel falls back to `auto` scaling.
 omarchy_client_gdk_scale: 1
 omarchy_client_default_monitor_scale: "auto"
 omarchy_client_monitors:
@@ -155,5 +155,5 @@ omarchy_client_reboot_windows: "auto"
 
 # Skip Howdy + NexiGo IR emitter on SSH/Ansible sudo calls while keeping local
 # terminal & lock-screen face unlock intact. "auto" applies only on hosts where
-# /etc/howdy/config.ini exists (leaves envy fingerprint setup untouched).
+# /etc/howdy/config.ini exists (leaves wizard fingerprint setup untouched).
 omarchy_client_howdy_ssh_fix: "auto"

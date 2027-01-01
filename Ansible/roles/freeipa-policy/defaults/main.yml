@@ -64,7 +64,7 @@ ipa_groups:
   - { name: proxmox-admins,    desc: "Proxmox OIDC admins (proxmox-admins-authentik -> Administrator)", members: [swage] }
   - { name: k8s-admins,        desc: "k3s cluster-admin via Authentik OIDC", members: [swage] }
   - { name: homelab-users,     desc: "General web SSO / ForwardAuth apps", members: [swage] }
-  - { name: smb-users,         desc: "Storehouse /mnt/sharedrive SMB read-write (+ hermes/obsidian-sync for backups & vault sync)", members: [swage, hermes, obsidian-sync] }
+  - { name: smb-users,         desc: "SMB /mnt/sharedrive read-write (+ hermes/obsidian-sync for backups & vault sync)", members: [swage, hermes, obsidian-sync] }
 
 # --- Hostgroups --------------------------------------------------------------
 ipa_hostgroups:
@@ -164,7 +164,7 @@ ipa_authentik_pw_writeback_role: "Authentik Password Writeback"
 
 # --- Kerberos service principals (managed by their respective IPA hosts) -----
 ipa_services:
-  - "cifs/storehouse.swage"
+  - "cifs/smb.swage"
 
 # Control-node (Hermes VM) paths for credential helpers.
 ipa_hermes_home: /home/swage/.hermes

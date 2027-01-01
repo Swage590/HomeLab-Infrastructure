@@ -3,7 +3,7 @@
 # (10.59.20.14):
 #   - `hermes-gateway` + Webapp (`:9120` behind Traefik `hermes.swages.net`)
 #   - `kanban-orchestrator` profile (Gemini 4 Neon + Gemini 3.8 Flash aux — 0-GPU independent)
-#   - `local-pool` profile (pooled `http://llm.swage/v1` across greed & lust)
+#   - `local-pool` profile (pooled `http://llm.swage/v1` across witch & mage)
 #   - Shared `/mnt/obsidian` symlink -> CephFS `/mnt/sharedrive/Lab/obsidian`
 #   - Standard `~/bin/` homelab wrappers (`op-hermes`, `vault-ssh`, `homelab-ansible`, `ak-api`, `gh-op`)
 #   - Vault CA (`~/.vault-ca.crt`), SSH client keypair (`~/.ssh/id_ed25519`), Obsidian skills sync

@@ -1033,7 +1033,7 @@
   changed_when: _passsync_add.rc == 0
 
 # ---------------------------------------------------------------------------
-# 7c. Kerberos service principals (e.g. cifs/storehouse.swage for SMB Kerberos)
+# 7c. Kerberos service principals (e.g. cifs/smb.swage for SMB Kerberos)
 # ---------------------------------------------------------------------------
 - name: Inspect Kerberos service principals
   ansible.builtin.command:

@@ -2,7 +2,7 @@
 # Hermes Management Plane role — runs on the dedicated `hermes` Proxmox HA VM
 # (10.59.20.14). Zero local GPU dependency: Gemini 4 Neon / 3.8 Flash handle
 # orchestration & auxiliary tasks, while `local-pool` delegates inference to
-# Traefik's pooled `http://llm.swage/v1` (greed + lust).
+# Traefik's pooled `http://llm.swage/v1` (witch + mage).
 
 hermes_owner: swage
 hermes_home: "/home/{{ hermes_owner }}/.hermes"
@@ -87,11 +87,11 @@ hermes_reviewer_toolsets:
   - skills
   - memory
 
-# Local GPU pool worker profile (pooled greed + lust via http://llm.swage/v1)
+# Local GPU pool worker profile (pooled witch + mage via http://llm.swage/v1)
 hermes_worker_profile: "local-pool"
 hermes_worker_description: >-
   Local Qwen4-35B-A3B execution and automated-review worker (pooled across
-  greed and lust): implements Ansible, Terraform, Flux/Kubernetes,
+  witch and mage): implements Ansible, Terraform, Flux/Kubernetes,
   scripts, and file edits, and runs automated sdlc-review + approved PR merges
   and live applies.
 hermes_worker_max_turns: 120

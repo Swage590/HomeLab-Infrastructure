@@ -1,7 +1,7 @@
 ---
 # Stateless on-demand llama.cpp inference worker role (via mostlygeek/llama-swap):
-#   - greed (Arch Linux / Omarchy, RTX 5070 Ti + GPU yield guard, systemd --user)
-#   - lust (Ubuntu, RTX 3060 12 GB, system service under local `llama` account in /opt/llama-worker)
+#   - witch (Arch Linux / Omarchy, RTX 5070 Ti + GPU yield guard, systemd --user)
+#   - mage (Ubuntu, RTX 3060 12 GB, system service under local `llama` account in /opt/llama-worker)
 # Both nodes hold 0 MiB VRAM at rest, load Qwen4-35B-A3B on demand, and unload
 # after llama_swap_ttl_seconds (default 300s) of inactivity.
 # Skips Windows or unsupported OS families automatically.
@@ -74,7 +74,7 @@
           changed_when: true
 
     # -----------------------------------------------------------------------
-    # Mode A: Dedicated local system service (server nodes such as `lust`)
+    # Mode A: Dedicated local system service (server nodes such as `mage`)
     # -----------------------------------------------------------------------
     - name: Configure llama-swap as a dedicated local system service
       when: llama_worker_system_service | bool
@@ -310,7 +310,7 @@
             - _lw_sys_assets.results | selectattr('stat.exists', 'equalto', false) | list | length > 0
 
     # -----------------------------------------------------------------------
-    # Mode B: Interactive workstation systemd --user service (e.g. `greed`)
+    # Mode B: Interactive workstation systemd --user service (e.g. `witch`)
     # -----------------------------------------------------------------------
     - name: Configure llama-swap as a systemd --user service (workstations)
       when: not (llama_worker_system_service | bool)

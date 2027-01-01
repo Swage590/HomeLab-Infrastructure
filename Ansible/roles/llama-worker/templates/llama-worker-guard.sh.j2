@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# GPU / Gaming yield guard for greed llama-swap.service (Omarchy / Arch).
+# GPU / Gaming yield guard for witch llama-swap.service (Omarchy / Arch).
 # Managed by Ansible (HomeLab-Infrastructure/Ansible/roles/llama-worker).
 #
 # With llama-swap, an idle service holds 0 MiB VRAM (no llama-server child running).
 # This guard simply prevents Hermes from waking a 14 GB model while you are gaming,
 # running a heavy GPU app, holding a gpu-lease (e.g. sd-cpp), or manually paused:
 #   - Busy/paused/leased -> stop llama-swap.service (unloads any active model & removes
-#     greed from /health).
+#     witch from /health).
 #   - GPU free -> start llama-swap.service immediately (or after configured cooldown)
-#     at 0 MiB VRAM so greed is ready to accept on-demand tasks.
+#     at 0 MiB VRAM so witch is ready to accept on-demand tasks.
 set -euo pipefail
 
 SERVICE="llama-swap.service"

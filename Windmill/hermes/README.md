@@ -1,6 +1,6 @@
 # Hermes Management Plane — Windmill Scripts
 
-Replaces the legacy `obsidian-kanban-bridge.service` daemon on `lust`.
+Replaces the legacy `obsidian-kanban-bridge.service` daemon on `mage`.
 Runs on k3s `windmill-workers-default` with `/mnt/obsidian` mounted RWX from CephFS (`/sharedrive/Lab/obsidian`) and Vault Kubernetes auth (`VAULT_AUTH_ROLE=windmill-worker`).
 
 ## Required Vault KV Secret (`kv/homelab/windmill-workflows/hermes`)

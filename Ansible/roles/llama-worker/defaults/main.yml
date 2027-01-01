@@ -1,8 +1,8 @@
 ---
 # Stateless on-demand llama.cpp inference worker defaults (via mostlygeek/llama-swap).
-# Supports both Arch Linux (`greed`, RTX 5070 Ti + 64 GB DDR5, systemd --user)
-# and Debian/Ubuntu (`lust`, RTX 3060 12 GB, dedicated `llama` system service
-# under /opt/llama-worker — overridden in host_vars/lust/llama_worker.yml).
+# Supports both Arch Linux (`witch`, RTX 5070 Ti + 64 GB DDR5, systemd --user)
+# and Debian/Ubuntu (`mage`, RTX 3060 12 GB, dedicated `llama` system service
+# under /opt/llama-worker — overridden in host_vars/mage/llama_worker.yml).
 #
 # Pooled behind http://llm.swage/v1.
 
@@ -32,7 +32,7 @@ llama_swap_ttl_seconds: 300
 llama_swap_health_check_timeout: 120
 llama_swap_start_port: 11500
 
-# Tuned defaults (RTX 5070 Ti 16 GB + 64 GB DDR5 on greed; overridden on lust)
+# Tuned defaults (RTX 5070 Ti 16 GB + 64 GB DDR5 on witch; overridden on mage)
 # ncmoe=28 keeps Qwen4 VRAM ~12.5-13 GiB so it fits cleanly alongside a live
 # Hyprland/voxtype/Chromium desktop (~2-3 GiB) without OOMing.
 llama_worker_ctx_size: 131072
@@ -42,7 +42,7 @@ llama_worker_moe_cache_mib: 2048
 llama_worker_lazy_mode: false
 llama_worker_autostart: false
 
-# Idle / GPU-usage guard (yields GPU on interactive desktop workstations like greed)
+# Idle / GPU-usage guard (yields GPU on interactive desktop workstations like witch)
 # With llama-swap, an idle service holds 0 MiB VRAM, so resume cooldown is 0s and
 # VRAM busy threshold sits above normal desktop + voxtype baseline (~2.1 GiB)
 # while leaving headroom for Qwen4 (~12.5-13 GiB on 16 GiB RTX 5070 Ti).
@@ -61,7 +61,7 @@ llama_worker_busy_processes:
   - blender
   - resolve
 
-# Legacy Hermes services to disable/retire when converting lust to a pure worker
+# Legacy Hermes services to disable/retire when converting mage to a pure worker
 llama_worker_retire_legacy_hermes: false
 llama_worker_legacy_user_units:
   - hermes-gateway.service

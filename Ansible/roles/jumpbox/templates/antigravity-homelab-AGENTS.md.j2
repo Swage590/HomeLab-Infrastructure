@@ -20,8 +20,8 @@ This rule is deployed by Ansible (`roles/jumpbox`) on host `{{ inventory_hostnam
 - **Kubernetes (`k3s` + Flux CD):** Control plane `shadow-knight/warrior/paladin` (`.221–.223`), worker `shadow-barbarian` (`.224`) behind `k3s-lb.swage:6443` (`.10`); MetalLB Traefik VIP `10.59.20.70` (`*.swages.net` public, `*.swage` internal).
 - **Secrets & PKI:** 3-node HashiCorp Vault 2.2.2 Raft HA (`vault-1/2/3` `.231–.233`, VIP `10.59.20.230` / `vault.swage:8200`, GCP KMS auto-unseal); 1Password Connect on `op-connect.swage` / `connect.swage:8080` (`.7`).
 - **Identity:** Authentik SSO (`auth.swages.net`) + FreeIPA HA (`id.swages.net`, Rocky 10 `ipa-1` `.241` / `ipa-2` `.242`).
-- **Core HA LXCs & Services:** `storehouse` (`.20`, SMB/CephFS), `k3s-lb` (`.10`), `postgres` (`.11`, PG 17), `obsidian-sync` (`.12`), `mariadb` (`.13`), `smtp` (`.15`, `smtp2webhook`), `hermes` (`.14`, Hermes gateway + Kanban webapp `:9120`), `lust` (`.30`, Servarr/Emby + GPU `llama-worker`), Windmill (`windmill.swages.net`, workspace `homelab`).
-- **Workstations / Jumpboxes:** `greed` (`.20.31`) and `envy` (`.21.5` over WireGuard) (Arch/Omarchy; Windows dual-boot `greed-w`/`envy-w`; out of server-fleet scope), `wrath` (Termux `wrath.swage:8022`). Ignore decommissioned `overflow` and `prince`.
+- **Core HA LXCs & Services:** `smb` (`.20`, SMB/CephFS), `k3s-lb` (`.10`), `postgres` (`.11`, PG 17), `obsidian-sync` (`.12`), `mariadb` (`.13`), `smtp` (`.15`, `smtp2webhook`), `hermes` (`.14`, Hermes gateway + Kanban webapp `:9120`), `mage` (`.30`, Servarr/Emby + GPU `llama-worker`), Windmill (`windmill.swages.net`, workspace `homelab`).
+- **Workstations / Jumpboxes:** `witch` (`.20.31`) and `wizard` (`.21.5` over WireGuard) (Arch/Omarchy; Windows dual-boot `witch-w`/`wizard-w`; out of server-fleet scope), `ranger` (Termux `ranger.swage:8022`). Ignore decommissioned `overflow` and `prince`.
 
 ## Interactive Jumpbox Override (Adapting `Hermes Skills`)
 

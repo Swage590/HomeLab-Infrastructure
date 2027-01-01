@@ -5,8 +5,8 @@
 # token store (Phase 6C).
 #
 # Usage (from ~/HomeLab-Infrastructure/Ansible):
-#   ./run-ansible.sh --skip-sync -p playbooks/freeipa-sign-tpm2-csr.yml --limit envy
-#   ./run-ansible.sh --skip-sync -p playbooks/freeipa-sign-tpm2-csr.yml --limit greed
+#   ./run-ansible.sh --skip-sync -p playbooks/freeipa-sign-tpm2-csr.yml --limit wizard
+#   ./run-ansible.sh --skip-sync -p playbooks/freeipa-sign-tpm2-csr.yml --limit witch
 - hosts: omarchy_clients
   become: true
   vars:

@@ -7,7 +7,7 @@ jumpbox_git_signing_enabled: true
 
 # Switch GitHub remotes for owned repos to SSH and rewrite HTTPS URLs for
 # `jumpbox_git_ssh_github_owner` to SSH. Disabled on hosts that push via HTTPS
-# PAT (e.g. `hermes` using `git-op`) or lack GitHub SSH keys (e.g. `wrath`).
+# PAT (e.g. `hermes` using `git-op`) or lack GitHub SSH keys (e.g. `ranger`).
 jumpbox_git_ssh_enabled: true
 jumpbox_git_ssh_github_owner: "Swage590"
 jumpbox_git_ssh_repos:

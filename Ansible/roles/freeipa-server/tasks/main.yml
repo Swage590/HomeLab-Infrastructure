@@ -6,7 +6,7 @@
 #   * 4 GB swapfile (Dogtag/389-ds OOM guard on 4 GB RAM VMs)
 #   * chronyd + firewalld (FreeIPA service ports)
 #   * EL10 AppStream ipa-server + ipa-server-dns packages
-#   * nightly ipa-backup timer shipping to storehouse CephFS
+#   * nightly ipa-backup timer shipping to smb CephFS
 # Cluster bootstrap (ipa-server-install / ipa-replica-install) is Phase 2B.
 # CA trust / SSH CA wiring comes from roles/certificates (hosts: all play).
 
@@ -160,7 +160,7 @@
   register: _backup_key_stat
 
 - name: Generate backup transport keypair
-  # Phase 2B follow-up: authorize the printed pubkey for hermes@storehouse so
+  # Phase 2B follow-up: authorize the printed pubkey for hermes@smb so
   # the timer can rsync to /mnt/sharedrive/Backups/freeipa during the live
   # backup test.
   ansible.builtin.command:
@@ -176,7 +176,7 @@
   # Check-mode guard: ssh-keygen above is skipped during a dry run.
   when: not ansible_check_mode or _backup_key_stat.stat.exists
 
-- name: Show backup transport public key (authorize on storehouse in Phase 2B)
+- name: Show backup transport public key (authorize on smb in Phase 2B)
   ansible.builtin.debug:
     msg: "{{ (_backup_pubkey.content | b64decode) | trim }}"
   when: not ansible_check_mode or _backup_key_stat.stat.exists

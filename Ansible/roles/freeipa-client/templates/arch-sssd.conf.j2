@@ -14,7 +14,7 @@ p11_uri = pkcs11:token=swage-tpm2
 # Enable TPM2 Hello-PIN on interactive workstation auth surfaces (login,
 # lockscreen, polkit GUI prompts, TTY). Deliberately omit `sudo` and `sshd` so
 # Ansible/SSH `sudo` continues authenticating with FreeIPA password from
-# 1Password while local `sudo` uses fingerprint (envy) / Howdy (greed).
+# 1Password while local `sudo` uses fingerprint (wizard) / Howdy (witch).
 pam_p11_allowed_services = +polkit-1, +greetd, +omarchy-login, +omarchy-lock-password, +login, -sudo, -sudo-i
 offline_credentials_expiration = 0
 offline_failed_login_attempts = 5

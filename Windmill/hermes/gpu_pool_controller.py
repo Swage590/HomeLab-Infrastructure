@@ -4,7 +4,7 @@
 
 Schedule: every 30s (e.g. `*/30 * * * * *`).
 
-Probes BOTH local llama-swap GPU inference workers (`lust` + `greed`)
+Probes BOTH local llama-swap GPU inference workers (`mage` + `witch`)
 with a 2-tick debounce and updates Hermes's live Kanban config via
 `PUT http://hermes.swage:9120/api/config` (zero gateway restart):
 
@@ -33,8 +33,8 @@ except ImportError:
     wmill = None  # Local dry-run fallback
 
 DEFAULT_GPU_WORKERS = {
-    "lust": "http://lust.swage:11435/health",
-    "greed": "http://greed.swage:11435/health",
+    "mage": "http://mage.swage:11435/health",
+    "witch": "http://witch.swage:11435/health",
 }
 ORCHESTRATOR_ONLY_PROFILES = ["kanban-orchestrator", "kanban-reviewer", "default"]
 ALL_PROFILES = ["kanban-orchestrator", "kanban-reviewer", "local-pool", "default"]

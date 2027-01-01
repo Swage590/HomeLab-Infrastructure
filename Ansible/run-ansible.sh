@@ -296,7 +296,7 @@ fi
 chmod 700 "$STATIC_KEY_DIR"
 STATIC_KEY_FILE="$STATIC_KEY_DIR/static_key"
 
-echo "🔑 Fetching ephemeral static SSH key into RAM (for pve_hosts & wrath)..."
+echo "🔑 Fetching ephemeral static SSH key into RAM (for pve_hosts & ranger)..."
 (
     umask 077
     _key_material="$(op read "op://Home Lab/Github SSH Key/private key?ssh-format=openssh")"

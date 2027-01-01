@@ -5,7 +5,7 @@
     state: present
 
 # Check mount state FIRST. On hosts where the share path is a host-provided
-# bind mount (e.g. the storehouse unprivileged LXC with a Proxmox mp0), we
+# bind mount (e.g. the smb unprivileged LXC with a Proxmox mp0), we
 # must NOT create or chown the mount point: doing so would clobber the CephFS
 # root ownership (host 1000:1000) that the SMB user (uid/gid 1000 via
 # lxc.idmap) relies on.

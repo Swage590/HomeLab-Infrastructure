@@ -2,7 +2,7 @@
 # Prevent Howdy (and the NexiGo IR emitter) from firing on SSH/Ansible sudo
 # calls while keeping local terminal & lock-screen facial unlock intact.
 # Auto-detects Howdy via /etc/howdy/config.ini so non-Howdy hosts (e.g.
-# envy with its built-in fingerprint reader) are completely untouched.
+# wizard with its built-in fingerprint reader) are completely untouched.
 
 - name: Check whether Howdy is installed on this host
   ansible.builtin.stat:

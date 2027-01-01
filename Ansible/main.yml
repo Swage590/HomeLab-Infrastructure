@@ -42,7 +42,7 @@
       tags: docker
     
 
-# Phase 2B: `storage` removed from the sharedrive play — the storehouse LXC
+# Phase 2B: `storage` removed from the sharedrive play — the smb LXC
 # gets CephFS via a Proxmox host `mp0` bind-mount (/mnt/sharedrive) instead of
 # an in-guest kernel/FUSE CephFS mount, so roles/sharedrive must not run on it.
 - hosts: general, client-machines, vault
@@ -51,9 +51,8 @@
       become: true
       tags: sharedrive
 
-# Phase 2B: storehouse is now an unprivileged LXC (CT 100) with an mp0 bind
-# mount; smb-server pins the Samba user to uid/gid 1000 via host_vars so it
-# owns the CephFS content as the host identity (see roles/smb-server).
+# Phase 2B: smb (formerly storehouse) is an unprivileged LXC (CT 100) with an
+# mp0 bind mount; smb-server configures FreeIPA Kerberos + NTLM SMB over CephFS.
 - hosts: storage
   become: true
   roles:
@@ -124,8 +123,8 @@
       become: "{{ not (is_termux | default(false) | bool) }}"
       tags: jumpbox
 
-# Uniform Omarchy desktop configuration for client workstations (greed &
-# envy, excluding headless lust). Runs after jumpbox, which already
+# Uniform Omarchy desktop configuration for client workstations (witch &
+# wizard, excluding headless mage). Runs after jumpbox, which already
 # manages antigravity-cli, 1password-cli, git, ssh, and kubeconfig.
 - hosts: omarchy_clients
   roles:
@@ -133,7 +132,7 @@
       become: true
       tags: omarchy-client
 
-- hosts: lust
+- hosts: mage
   roles:
     - role: servarr
       become: true
@@ -192,7 +191,7 @@
 # this play adds the RedHat auto_reboot support (staggered 04:00/04:20) and
 # the FreeIPA server prerequisites (4 GB swapfile, chronyd, firewalld,
 # ipa-server + ipa-server-dns packages, nightly ipa-backup timer shipping to
-# storehouse CephFS). Cluster bootstrap (ipa-server-install / ipa-replica-install)
+# smb CephFS). Cluster bootstrap (ipa-server-install / ipa-replica-install)
 # is Phase 2B and intentionally not part of this play.
 - hosts: freeipa
   become: true
@@ -214,7 +213,7 @@
       become: true
       tags: llama-worker
 
-- hosts: greed
+- hosts: witch
   roles:
     - role: sd-worker
       become: true
@@ -237,12 +236,13 @@
     - role: external-gatus
       tags: external-gatus
 
-# FreeIPA Phase 4A — break-glass `localadmin` across the Ubuntu/Debian fleet.
-# The `ubuntu` group is the online Proxmox VMs/LXCs + lookout (pve_hosts,
-# wrath, lust and the Rocky IPA masters are out of scope). Password
-# source of truth: 1Password `Fleet Break-Glass: localadmin` (fetched on the
-# control node by the role; only a salted SHA-512 hash reaches the hosts).
-- hosts: ubuntu, omarchy_clients
+# FreeIPA Phase 4A — break-glass `localadmin` across the Linux fleet.
+# The `ubuntu` group is the online Proxmox VMs/LXCs + lookout; `omarchy_clients`
+# and `mage` are also included (pve_hosts, ranger, and the Rocky IPA masters are
+# out of scope — Rocky IPA masters already provision localadmin via cloud-init).
+# Password source of truth: 1Password `Fleet Break-Glass: localadmin` (fetched
+# on the control node by the role; only a salted SHA-512 hash reaches the hosts).
+- hosts: ubuntu, omarchy_clients, mage
   become: true
   roles:
     - role: localadmin
@@ -251,7 +251,7 @@
 # FreeIPA Phase 4A+ / 6C — client enrollment role for id.swages.net (Ubuntu +
 # Arch/Omarchy workstations). Tagged `never` so a full playbook run never
 # accidentally enrolls hosts — invoke explicitly with `--tags freeipa-client --limit <host>`.
-- hosts: ubuntu, lust, omarchy_clients
+- hosts: ubuntu, mage, omarchy_clients
   become: true
   roles:
     - role: freeipa-client
@@ -260,7 +260,7 @@
 # Phase 5B: dedicated hermes OS user — Vault SSH client cert principal=hermes.
 # The decommissioned `overflow` VM was removed from the inventory in Phase 3D,
 # so the old `!overflow` exclusion workaround is gone; client workstations
-# (greed / envy) are outside the `ubuntu` group and skipped.
+# (witch / wizard) are outside the `ubuntu` group and skipped.
 
 - hosts: ubuntu
   roles:
@@ -268,7 +268,7 @@
       become: true
       tags: hermes-user
 
-- hosts: lust
+- hosts: mage
   roles:
     - role: hermes-user
       become: true
