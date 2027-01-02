@@ -1,0 +1,170 @@
+# Managed by HomeLab-Infrastructure/Terraform/warpgate.tf — DO NOT EDIT BY HAND.
+# Synced read-only into Warpgate via native GitOps (/etc/warpgate/gitops).
+apiVersion: warpgate/v1
+kind: Role
+metadata:
+  name: homelab-admins
+  adopt_existing: true
+spec:
+  description: "FreeIPA homelab administrators — full fleet SSH access as swage"
+  is_default: false
+%{ for owner in guest_owners ~}
+---
+apiVersion: warpgate/v1
+kind: Role
+metadata:
+  name: guest-${owner}
+  adopt_existing: true
+spec:
+  description: "Isolated Sandbox 99 VM access for ${owner} only"
+  is_default: false
+%{ endfor ~}
+---
+apiVersion: warpgate/v1
+kind: TargetGroup
+metadata:
+  name: homelab-vms
+  adopt_existing: true
+spec:
+  description: "FreeIPA-enrolled Proxmox & Cloud VMs"
+  color: Primary
+---
+apiVersion: warpgate/v1
+kind: TargetGroup
+metadata:
+  name: homelab-lxcs
+  adopt_existing: true
+spec:
+  description: "FreeIPA-enrolled Proxmox HA LXCs"
+  color: Info
+---
+apiVersion: warpgate/v1
+kind: TargetGroup
+metadata:
+  name: workstations
+  adopt_existing: true
+spec:
+  description: "FreeIPA-enrolled workstations & bare-metal servers"
+  color: Success
+---
+apiVersion: warpgate/v1
+kind: TargetGroup
+metadata:
+  name: guest-vms
+  adopt_existing: true
+spec:
+  description: "Isolated friend VMs on Sandbox VLAN 99"
+  color: Warning
+%{ for vm in vms ~}
+---
+apiVersion: warpgate/v1
+kind: Target
+metadata:
+  name: ${vm.name}
+  adopt_existing: true
+spec:
+  description: "${vm.description}"
+  group: homelab-vms
+  roles:
+    - homelab-admins
+  options:
+    ssh:
+      host: ${vm.host}
+      port: 22
+      username: swage
+      auth:
+        kind: certificate
+        backend: vault
+        mount: ssh-client-signer
+        role: warpgate-admin
+%{ endfor ~}
+%{ for lxc in lxcs ~}
+---
+apiVersion: warpgate/v1
+kind: Target
+metadata:
+  name: ${lxc.name}
+  adopt_existing: true
+spec:
+  description: "${lxc.description}"
+  group: homelab-lxcs
+  roles:
+    - homelab-admins
+  options:
+    ssh:
+      host: ${lxc.host}
+      port: 22
+      username: swage
+      auth:
+        kind: certificate
+        backend: vault
+        mount: ssh-client-signer
+        role: warpgate-admin
+%{ endfor ~}
+%{ for host in static_hosts ~}
+---
+apiVersion: warpgate/v1
+kind: Target
+metadata:
+  name: ${host.name}
+  adopt_existing: true
+spec:
+  description: "${host.description}"
+  group: ${host.group}
+  roles:
+    - homelab-admins
+  options:
+    ssh:
+      host: ${host.host}
+      port: 22
+      username: swage
+      auth:
+        kind: certificate
+        backend: vault
+        mount: ssh-client-signer
+        role: warpgate-admin
+%{ endfor ~}
+%{ for g in guests ~}
+---
+apiVersion: warpgate/v1
+kind: Target
+metadata:
+  name: ${g.name}
+  adopt_existing: true
+spec:
+  description: "${g.description}"
+  group: guest-vms
+  roles:
+    - guest-${g.owner}
+  options:
+    ssh:
+      host: ${g.host}
+      port: 22
+      username: ${g.owner}
+      auth:
+        kind: certificate
+        backend: vault
+        mount: ssh-client-signer
+        role: warpgate-guest-${g.owner}
+---
+apiVersion: warpgate/v1
+kind: Target
+metadata:
+  name: ${g.name}-admin
+  adopt_existing: true
+spec:
+  description: "${g.description} (Swage admin access)"
+  group: guest-vms
+  roles:
+    - homelab-admins
+  options:
+    ssh:
+      host: ${g.host}
+      port: 22
+      username: swage
+      auth:
+        kind: certificate
+        backend: vault
+        mount: ssh-client-signer
+        role: warpgate-admin
+%{ endfor ~}
