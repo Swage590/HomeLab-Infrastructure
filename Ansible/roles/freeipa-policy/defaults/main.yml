@@ -165,9 +165,13 @@ ipa_authentik_guest_pw_writeback_permission: "Authentik Change Guest User Passwo
 ipa_authentik_pw_writeback_privilege: "Authentik Password Writeback"
 ipa_authentik_pw_writeback_role: "Authentik Password Writeback"
 
-# Matching non-expiring password policy for `guest-users` (priority 15)
+# Matching non-expiring password policy for `guest-users` (priority 15).
+# minclasses=1 aligns with Authentik's `fluxer-invite-password-policy`
+# (length_min=10, no character-class mandate) so lazy password migration
+# from Fluxer-only accounts never fails FreeIPA complexity checks.
 ipa_guest_pwpolicy_group: "guest-users"
 ipa_guest_pwpolicy_priority: 15
+ipa_guest_pwpolicy_minclasses: 1
 
 # Declarative isolated friend/guest VM accounts (Phase 6 onboarding):
 # Each entry creates: user, per-friend group `guest-<login>`, `guest-users`

@@ -989,11 +989,31 @@
       --maxlife={{ ipa_human_pwpolicy_maxlife }}
       --minlife={{ ipa_human_pwpolicy_minlife }}
       --minlength={{ ipa_human_pwpolicy_minlength }}
-      --minclasses={{ ipa_human_pwpolicy_minclasses }}
+      --minclasses={{ ipa_guest_pwpolicy_minclasses | default(1) }}
       --history={{ ipa_human_pwpolicy_history }}
   when: _guest_pwpol_show.rc != 0
   register: _guest_pwpol_add
   changed_when: _guest_pwpol_add.rc == 0
+  run_once: true
+
+- name: Ensure FreeIPA password policy settings for {{ ipa_guest_pwpolicy_group }}
+  ansible.builtin.command:
+    cmd: >-
+      ipa pwpolicy-mod {{ ipa_guest_pwpolicy_group }}
+      --maxlife={{ ipa_human_pwpolicy_maxlife }}
+      --minlife={{ ipa_human_pwpolicy_minlife }}
+      --minlength={{ ipa_human_pwpolicy_minlength }}
+      --minclasses={{ ipa_guest_pwpolicy_minclasses | default(1) }}
+      --history={{ ipa_human_pwpolicy_history }}
+  when:
+    - _guest_pwpol_show.rc == 0
+    - >-
+      ("Max lifetime (days): " ~ ipa_human_pwpolicy_maxlife) not in _guest_pwpol_show.stdout
+      or ("Min length: " ~ ipa_human_pwpolicy_minlength) not in _guest_pwpol_show.stdout
+      or ("Min character classes: " ~ (ipa_guest_pwpolicy_minclasses | default(1))) not in _guest_pwpol_show.stdout
+  register: _guest_pwpol_mod
+  failed_when: _guest_pwpol_mod.rc != 0 and 'no modifications to be performed' not in (_guest_pwpol_mod.stderr | default(''))
+  changed_when: _guest_pwpol_mod.rc == 0
   run_once: true
 
 - name: Inspect Authentik guest password writeback permission
