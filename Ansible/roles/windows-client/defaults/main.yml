@@ -127,10 +127,12 @@ windows_client_brave_hardware_acceleration: true
 windows_client_1password_browser_extension: true
 windows_client_1password_extension_id: "aeblfdkhhhdcdjpifhhbdiojplfjncoa"
 
-# Fluxer automatically applies the Expedition theme; only manage tray behavior.
+# Fluxer automatically applies the Expedition theme; only manage tray behavior
+# and native title bar (avoids upstream Electron 44 frameless top-bar right-click bug).
 windows_client_fluxer_enabled: true
 windows_client_fluxer_show_tray_icon: true
 windows_client_fluxer_close_to_tray: true
+windows_client_fluxer_use_native_title_bar: true
 
 # --- Windows UI, Explorer, Input, DevMode, Terminal & Fonts -----------------
 windows_client_timezone: "Eastern Standard Time"

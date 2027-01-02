@@ -25,16 +25,17 @@
   when: windows_client_1password_browser_extension | bool
 
 # --- Fluxer Desktop ---------------------------------------------------------
-- name: Configure Fluxer Desktop tray behavior (%APPDATA%\fluxer\settings.json)
+- name: Configure Fluxer Desktop tray behavior and native title bar (%APPDATA%\fluxer\settings.json)
   when: windows_client_fluxer_enabled | bool
   ansible.windows.win_powershell:
     parameters:
       UserProfileDir: "{{ windows_client_user_profile }}"
       ShowTrayIcon: "{{ windows_client_fluxer_show_tray_icon | bool }}"
       CloseToTray: "{{ windows_client_fluxer_close_to_tray | bool }}"
+      UseNativeTitleBar: "{{ windows_client_fluxer_use_native_title_bar | bool }}"
       CheckMode: "{{ ansible_check_mode | bool }}"
     script: |
-      param($UserProfileDir, $ShowTrayIcon, $CloseToTray, $CheckMode)
+      param($UserProfileDir, $ShowTrayIcon, $CloseToTray, $UseNativeTitleBar, $CheckMode)
       $Ansible.Changed = $false
       $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
       $dir = Join-Path $UserProfileDir 'AppData\Roaming\fluxer'
@@ -63,6 +64,10 @@
       }
       if ($winBehavior['closeToTrayV2'] -ne [bool]$CloseToTray) {
         $winBehavior['closeToTrayV2'] = [bool]$CloseToTray
+        $needsWrite = $true
+      }
+      if ($winBehavior['useNativeTitleBar'] -ne [bool]$UseNativeTitleBar) {
+        $winBehavior['useNativeTitleBar'] = [bool]$UseNativeTitleBar
         $needsWrite = $true
       }
       $data['window_behavior'] = $winBehavior
