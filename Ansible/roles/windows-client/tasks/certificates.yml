@@ -121,22 +121,23 @@
       HostCaPub: "{{ _win_vault_host_ca.content | trim }}"
       Principals: "{{ windows_client_ssh_allowed_principals }}"
       UserProfileDir: "{{ windows_client_user_profile }}"
+      CheckMode: "{{ ansible_check_mode | bool }}"
     script: |
-      param($UserCaPub, $HostCaPub, $Principals, $UserProfileDir)
+      param($UserCaPub, $HostCaPub, $Principals, $UserProfileDir, $CheckMode)
       $Ansible.Changed = $false
       $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 
       function Sync-Utf8File([string]$Path, [string]$Desired, [bool]$LockAdminAcl) {
         $dir = Split-Path -Path $Path -Parent
         if (-not (Test-Path $dir)) {
-          if (-not $Ansible.CheckMode) {
+          if (-not $CheckMode) {
             New-Item -ItemType Directory -Path $dir -Force | Out-Null
           }
           $Ansible.Changed = $true
         }
         $current = if (Test-Path $Path) { [System.IO.File]::ReadAllText($Path) } else { $null }
         if ($current -ne $Desired) {
-          if (-not $Ansible.CheckMode) {
+          if (-not $CheckMode) {
             [System.IO.File]::WriteAllText($Path, $Desired, $utf8NoBom)
             if ($LockAdminAcl) {
               $null = & icacls.exe $Path /inheritance:r /grant "*S-1-5-18:(F)" /grant "*S-1-5-32-544:(F)"
@@ -154,14 +155,22 @@
       $hostCaLine = "@cert-authority * $HostCaPub"
       foreach ($kh in @('C:\ProgramData\ssh\ssh_known_hosts', (Join-Path $UserProfileDir '.ssh\known_hosts'))) {
         $existing = if (Test-Path $kh) { [System.IO.File]::ReadAllText($kh) } else { "" }
-        $lines = @($existing -split "`r?`n" | Where-Object { $_ -and ($_ -notmatch '^@cert-authority \* ssh-ed25519 ') })
+        $rawLines = @($existing -split "`r?`n" | Where-Object { $_ -ne "" })
+        if ($rawLines -contains $hostCaLine) {
+          continue
+        }
+        $lines = @($rawLines | Where-Object { $_ -notmatch '^@cert-authority \* ssh-ed25519 ' })
         $desired = (($lines + $hostCaLine) -join "`n") + "`n"
         Sync-Utf8File $kh $desired $false
       }
+  check_mode: false
 
 - name: Ensure Vault SSH CA managed block is present in Windows sshd_config
   ansible.windows.win_powershell:
+    parameters:
+      CheckMode: "{{ ansible_check_mode | bool }}"
     script: |
+      param($CheckMode)
       $Ansible.Changed = $false
       $cfgPath = 'C:\ProgramData\ssh\sshd_config'
       $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
@@ -177,39 +186,55 @@
         $end
       ) -join "`r`n"
 
-      $pattern = "(?ms)\r?\n?$([regex]::Escape($begin)).*?$([regex]::Escape($end))\r?\n?"
-      $clean = [regex]::Replace($raw, $pattern, "`r`n").TrimEnd()
-
-      $matchRegex = [regex]::new("(?m)^\s*Match\s+", [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
-      $m = $matchRegex.Match($clean)
-      if ($m.Success) {
-        $before = $clean.Substring(0, $m.Index).TrimEnd()
-        $after  = $clean.Substring($m.Index)
-        $new = $before + "`r`n`r`n" + $block + "`r`n`r`n" + $after + "`r`n"
+      $pattern = "(?ms)$([regex]::Escape($begin)).*?$([regex]::Escape($end))"
+      if ([regex]::IsMatch($raw, $pattern)) {
+        $new = [regex]::Replace($raw, $pattern, $block)
       } else {
-        $new = $clean + "`r`n`r`n" + $block + "`r`n"
+        $clean = $raw.TrimEnd()
+        $matchRegex = [regex]::new("(?m)^\s*Match\s+", [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+        $m = $matchRegex.Match($clean)
+        if ($m.Success) {
+          $before = $clean.Substring(0, $m.Index).TrimEnd()
+          $after  = $clean.Substring($m.Index)
+          $new = $before + "`r`n`r`n" + $block + "`r`n`r`n" + $after + "`r`n"
+        } else {
+          $new = $clean + "`r`n`r`n" + $block + "`r`n"
+        }
       }
 
       if ($new -ne $raw) {
-        if (-not $Ansible.CheckMode) {
+        if (-not $CheckMode) {
           [System.IO.File]::WriteAllText($cfgPath, $new, $utf8NoBom)
         }
         $Ansible.Changed = $true
       }
+  check_mode: false
   notify: Validate and restart Windows sshd
 
 - name: Ensure OpenSSH Firewall rule is scoped to Homelab LAN and WireGuard subnets
   ansible.windows.win_powershell:
     parameters:
       AllowedSubnets: "{{ windows_client_ssh_allowed_subnets }}"
+      CheckMode: "{{ ansible_check_mode | bool }}"
     script: |
-      param($AllowedSubnets)
+      param($AllowedSubnets, $CheckMode)
       $Ansible.Changed = $false
+      function ConvertTo-MaskNotation([string]$Entry) {
+        if ($Entry -match '^([^/]+)/(\d+)$') {
+          $ip = $Matches[1]
+          $prefix = [int]$Matches[2]
+          $maskInt = if ($prefix -eq 0) { [uint32]0 } else { ([uint32]::MaxValue) -shl (32 - $prefix) }
+          $bytes = [BitConverter]::GetBytes($maskInt)
+          [Array]::Reverse($bytes)
+          return "$ip/$([System.Net.IPAddress]::new($bytes).ToString())"
+        }
+        return $Entry
+      }
       $ruleName = 'OpenSSH-Server-In-Homelab'
-      $desired = @($AllowedSubnets | Sort-Object)
+      $desired = @($AllowedSubnets | ForEach-Object { ConvertTo-MaskNotation $_ } | Sort-Object)
       $rule = Get-NetFirewallRule -Name $ruleName -ErrorAction SilentlyContinue
       if (-not $rule) {
-        if (-not $Ansible.CheckMode) {
+        if (-not $CheckMode) {
           New-NetFirewallRule -Name $ruleName -DisplayName 'OpenSSH Server (Homelab LAN/WG)' `
             -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort 22 `
             -RemoteAddress $AllowedSubnets -Profile Any | Out-Null
@@ -217,9 +242,9 @@
         $Ansible.Changed = $true
       } else {
         $addrFilter = $rule | Get-NetFirewallAddressFilter
-        $current = @($addrFilter.RemoteAddress | Sort-Object)
+        $current = @($addrFilter.RemoteAddress | ForEach-Object { ConvertTo-MaskNotation $_ } | Sort-Object)
         if (($rule.Enabled -ne 'True') -or (($current -join ',') -ne ($desired -join ','))) {
-          if (-not $Ansible.CheckMode) {
+          if (-not $CheckMode) {
             Set-NetFirewallRule -Name $ruleName -Enabled True -Direction Inbound -Action Allow -Profile Any | Out-Null
             Set-NetFirewallAddressFilter -InputObject $addrFilter -RemoteAddress $AllowedSubnets | Out-Null
           }
@@ -228,8 +253,9 @@
       }
       $defaultRule = Get-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -ErrorAction SilentlyContinue
       if ($defaultRule -and $defaultRule.Enabled -eq 'True') {
-        if (-not $Ansible.CheckMode) {
+        if (-not $CheckMode) {
           Disable-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' | Out-Null
         }
         $Ansible.Changed = $true
       }
+  check_mode: false

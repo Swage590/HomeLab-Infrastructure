@@ -5,7 +5,10 @@
 
 - name: Inventory currently installed winget package IDs
   ansible.windows.win_powershell:
+    parameters:
+      DesiredPackages: "{{ (windows_client_winget_packages + (windows_client_winget_absent_packages | default([]))) | unique }}"
     script: |
+      param($DesiredPackages)
       $winget = (Get-Command winget.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1)
       if (-not $winget) {
         $winget = Get-ChildItem "$env:ProgramFiles\WindowsApps\Microsoft.DesktopAppInstaller_*_x64__8wekyb3d8bbwe\winget.exe" -ErrorAction SilentlyContinue |
@@ -17,17 +20,27 @@
       $tmpJson = Join-Path $env:TEMP ("ansible-winget-" + [guid]::NewGuid().ToString("N") + ".json")
       try {
         & $winget export --output $tmpJson --accept-source-agreements --disable-interactivity | Out-Null
-        $ids = @()
+        $ids = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
         if (Test-Path $tmpJson) {
           $parsed = Get-Content $tmpJson -Raw | ConvertFrom-Json
           foreach ($src in $parsed.Sources) {
             foreach ($p in $src.Packages) {
-              if ($p.PackageIdentifier) { $ids += $p.PackageIdentifier }
+              if ($p.PackageIdentifier) { [void]$ids.Add($p.PackageIdentifier) }
+            }
+          }
+        }
+        # Double-check desired packages omitted by `winget export` (e.g. manually installed apps
+        # like Brave/Discord that still register in ARP and match `winget list --id --exact`).
+        foreach ($pkg in $DesiredPackages) {
+          if (-not $ids.Contains($pkg)) {
+            $null = & $winget list --id $pkg --exact --accept-source-agreements --disable-interactivity 2>$null
+            if ($LASTEXITCODE -eq 0) {
+              [void]$ids.Add($pkg)
             }
           }
         }
         $Ansible.Result.winget_exe = $winget
-        $Ansible.Result.installed_ids = @($ids | Sort-Object -Unique)
+        $Ansible.Result.installed_ids = @($ids | Sort-Object)
       } finally {
         if (Test-Path $tmpJson) { Remove-Item $tmpJson -Force -ErrorAction SilentlyContinue }
       }
@@ -39,7 +52,7 @@
   ansible.builtin.set_fact:
     _win_winget_installed_lower: "{{ (_win_winget_state.result.installed_ids | default([])) | map('lower') | list }}"
 
-- name: Build missing winget package list
+- name: Build missing and unwanted winget package lists
   ansible.builtin.set_fact:
     _win_missing_winget_packages: >-
       {%- set missing = [] -%}
@@ -49,15 +62,49 @@
         {%- endif -%}
       {%- endfor -%}
       {{ missing }}
+    _win_unwanted_winget_packages: >-
+      {%- set unwanted = [] -%}
+      {%- for pkg in (windows_client_winget_absent_packages | default([])) -%}
+        {%- if (pkg | lower) in _win_winget_installed_lower -%}
+          {%- set _ = unwanted.append(pkg) -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ unwanted }}
+
+- name: Uninstall unwanted packages via winget
+  ansible.windows.win_powershell:
+    parameters:
+      WingetExe: "{{ _win_winget_state.result.winget_exe }}"
+      PackageId: "{{ item }}"
+      CheckMode: "{{ ansible_check_mode | bool }}"
+    script: |
+      param($WingetExe, $PackageId, $CheckMode)
+      if ($CheckMode) {
+        $Ansible.Changed = $true
+        $Ansible.Result.msg = "Would uninstall $PackageId via winget"
+        return
+      }
+      $out = & $WingetExe uninstall --id $PackageId --exact --silent `
+        --accept-source-agreements --disable-interactivity 2>&1
+      $rc = $LASTEXITCODE
+      if ($rc -ne 0) {
+        throw "winget uninstall '$PackageId' failed (exit $rc): $($out -join "`n")"
+      }
+      $Ansible.Changed = $true
+  check_mode: false
+  loop: "{{ _win_unwanted_winget_packages }}"
+  loop_control:
+    label: "{{ item }}"
 
 - name: Install missing packages via winget
   ansible.windows.win_powershell:
     parameters:
       WingetExe: "{{ _win_winget_state.result.winget_exe }}"
       PackageId: "{{ item }}"
+      CheckMode: "{{ ansible_check_mode | bool }}"
     script: |
-      param($WingetExe, $PackageId)
-      if ($Ansible.CheckMode) {
+      param($WingetExe, $PackageId, $CheckMode)
+      if ($CheckMode) {
         $Ansible.Changed = $true
         $Ansible.Result.msg = "Would install $PackageId via winget"
         return
@@ -74,9 +121,53 @@
         throw "winget install '$PackageId' failed (exit $rc): $($out -join "`n")"
       }
       $Ansible.Changed = $true
+  check_mode: false
   loop: "{{ _win_missing_winget_packages }}"
   loop_control:
     label: "{{ item }}"
+
+# --- Native WhatsApp Desktop (Microsoft Store Appx) -------------------------
+- name: Ensure WhatsApp Desktop is installed
+  when: windows_client_install_whatsapp_desktop | bool
+  block:
+    - name: Check whether WhatsApp Desktop Appx package is already installed
+      ansible.windows.win_powershell:
+        script: |
+          $pkg = Get-AppxPackage | Where-Object {
+            $_.Name -like '*WhatsAppDesktop*' -or $_.PackageFamilyName -like '*WhatsAppDesktop*'
+          } | Select-Object -First 1
+          $Ansible.Result.installed = [bool]$pkg
+          if ($pkg) { $Ansible.Result.version = $pkg.Version }
+      register: _win_whatsapp_pkg
+      changed_when: false
+      check_mode: false
+
+    - name: Install WhatsApp Desktop from Microsoft Store via winget
+      ansible.windows.win_powershell:
+        parameters:
+          WingetExe: "{{ _win_winget_state.result.winget_exe }}"
+          StoreId: "{{ windows_client_whatsapp_store_id }}"
+          CheckMode: "{{ ansible_check_mode | bool }}"
+        script: |
+          param($WingetExe, $StoreId, $CheckMode)
+          if ($CheckMode) {
+            $Ansible.Changed = $true
+            $Ansible.Result.msg = "Would install WhatsApp Desktop ($StoreId) from msstore via winget"
+            return
+          }
+          $out = & $WingetExe install --id $StoreId --source msstore --exact --silent `
+            --accept-package-agreements --accept-source-agreements --disable-interactivity 2>&1
+          $rc = $LASTEXITCODE
+          if ($rc -eq -1978335189) {
+            $Ansible.Changed = $false
+            return
+          }
+          if ($rc -ne 0) {
+            throw "winget msstore install '$StoreId' failed (exit $rc): $($out -join "`n")"
+          }
+          $Ansible.Changed = $true
+      check_mode: false
+      when: not (_win_whatsapp_pkg.result.installed | default(false) | bool)
 
 # --- Native Hermes Desktop (NousResearch/hermes-agent Windows x64 MSIX) -----
 - name: Ensure Hermes Desktop is installed
@@ -122,12 +213,13 @@
       ansible.windows.win_powershell:
         parameters:
           DownloadUrl: "{{ _win_hermes_msix_url }}"
+          CheckMode: "{{ ansible_check_mode | bool }}"
         script: |
-          param($DownloadUrl)
+          param($DownloadUrl, $CheckMode)
           if (-not $DownloadUrl) {
             throw "Could not resolve Hermes Desktop win-x64.msixbundle URL from GitHub release."
           }
-          if ($Ansible.CheckMode) {
+          if ($CheckMode) {
             $Ansible.Changed = $true
             $Ansible.Result.msg = "Would download and install Hermes Desktop from $DownloadUrl"
             return
@@ -140,40 +232,7 @@
           } finally {
             if (Test-Path $tmpFile) { Remove-Item $tmpFile -Force -ErrorAction SilentlyContinue }
           }
+      check_mode: false
       when:
         - not (_win_hermes_pkg.result.installed | default(false) | bool)
         - (_win_hermes_msix_url | default('')) | length > 0
-
-# --- Google Antigravity CLI (`agy`) -----------------------------------------
-- name: Ensure Google Antigravity CLI (agy) is installed
-  when: windows_client_install_antigravity_cli | bool
-  block:
-    - name: Check whether Antigravity CLI (agy) is already installed
-      ansible.windows.win_powershell:
-        parameters:
-          UserProfileDir: "{{ windows_client_user_profile }}"
-        script: |
-          param($UserProfileDir)
-          $found = (Get-Command agy -ErrorAction SilentlyContinue) -or
-            (Test-Path (Join-Path $UserProfileDir '.local\bin\agy.exe')) -or
-            (Test-Path (Join-Path $UserProfileDir 'AppData\Local\Programs\antigravity-cli\agy.exe'))
-          $Ansible.Result.installed = [bool]$found
-      register: _win_agy_cli
-      changed_when: false
-      check_mode: false
-
-    - name: Install Antigravity CLI via official Windows installer
-      ansible.windows.win_powershell:
-        parameters:
-          InstallUrl: "{{ windows_client_antigravity_cli_install_url }}"
-        script: |
-          param($InstallUrl)
-          if ($Ansible.CheckMode) {
-            $Ansible.Changed = $true
-            $Ansible.Result.msg = "Would install Antigravity CLI from $InstallUrl"
-            return
-          }
-          $scriptText = Invoke-RestMethod -Uri $InstallUrl -UseBasicParsing
-          Invoke-Expression $scriptText
-          $Ansible.Changed = $true
-      when: not (_win_agy_cli.result.installed | default(false) | bool)

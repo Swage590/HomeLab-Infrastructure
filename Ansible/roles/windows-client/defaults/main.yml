@@ -35,6 +35,7 @@ windows_client_winget_packages:
   - 7zip.7zip
   - Python.Python.3.13
   - PuTTY.PuTTY
+  - WireGuard.WireGuard
   # Desktop / Omarchy parity
   - Brave.Brave
   - Obsidian.Obsidian
@@ -44,23 +45,39 @@ windows_client_winget_packages:
   - SoftFever.OrcaSlicer
   - Discord.Discord
   - Fluxer.Fluxer
+  - Google.AntigravityIDE
+  - Google.AntigravityCLI
+
+# Packages that must be uninstalled if present (e.g. regular Antigravity 2.x app;
+# workstations use Antigravity IDE + Antigravity CLI instead).
+windows_client_winget_absent_packages:
   - Google.Antigravity
 
-# Native Hermes Desktop (NousResearch/hermes-agent Windows x64 MSIX bundle).
-# Leave windows_client_hermes_msix_url empty to auto-resolve the latest stable
-# release from GitHub, or pin an explicit URL if desired.
+# Native Microsoft Store / Appx desktop apps (checked via Get-AppxPackage first
+# so already-installed Store builds are skipped idempotently).
+windows_client_install_whatsapp_desktop: true
+windows_client_whatsapp_store_id: "9NKSQGP7F2NH"
+
+# Native Hermes Desktop (NousResearch/hermes-agent Windows x64 MSIX bundle, or
+# Microsoft Store Appx `NousResearchInc.HermesAgent`). Leave URL empty to
+# auto-resolve the latest stable release from GitHub when not already installed.
 windows_client_install_hermes_desktop: true
 windows_client_hermes_msix_url: ""
-
-# Google Antigravity CLI (`agy`) via official Windows PowerShell installer.
-windows_client_install_antigravity_cli: true
-windows_client_antigravity_cli_install_url: "https://antigravity.google/cli/install.ps1"
 
 # --- Jumpbox / Git / SSH / Kubeconfig / Antigravity -------------------------
 windows_client_git_signing_enabled: true
 windows_client_git_signing_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHNVigjWD/3m7VN4DxPG8nadvsq6eBb/NBNH0iomRVih"
 windows_client_git_ssh_enabled: true
 windows_client_git_ssh_github_owner: "Swage590"
+windows_client_git_ssh_repos:
+  - dir: "HomeLab-Infrastructure"
+    url: "git@github.com:Swage590/HomeLab-Infrastructure.git"
+  - dir: "Kubernetes-Flux"
+    url: "git@github.com:Swage590/Kubernetes-Flux.git"
+
+# Deploy PowerShell `vault-ssh` helper (~/.local/bin/vault-ssh.ps1 + $PROFILE)
+windows_client_vault_ssh_enabled: true
+windows_client_vault_ssh_ttl: "12h"
 
 windows_client_1password_ssh_agent: true
 windows_client_1password_ssh_vault: "Home Lab"
@@ -78,25 +95,48 @@ windows_client_obsidian_vault_path: "{{ windows_client_user_profile }}\\Document
 windows_client_antigravity_skills_dir: "{{ windows_client_obsidian_vault_path }}\\Hermes Skills"
 windows_client_antigravity_skills_exclude: []
 
-# --- Desktop / Browser / Fluxer / Web Apps (Omarchy parity) -----------------
+# --- Desktop / Browser / Fluxer (Omarchy parity) ----------------------------
 windows_client_brave_hardware_acceleration: true
 windows_client_1password_browser_extension: true
 windows_client_1password_extension_id: "aeblfdkhhhdcdjpifhhbdiojplfjncoa"
 
+# Fluxer automatically applies the Expedition theme; only manage tray behavior.
 windows_client_fluxer_enabled: true
-windows_client_fluxer_preboot_theme: "coal"
 windows_client_fluxer_show_tray_icon: true
 windows_client_fluxer_close_to_tray: true
 
-windows_client_webapps:
-  - name: "WhatsApp"
-    url: "https://web.whatsapp.com/"
-  - name: "BookStack"
-    url: "https://bookstack.swages.cloud/"
-  - name: "Home Assistant (HA)"
-    url: "https://ha.swages.net/"
-  - name: "Hermes Dashboard"
-    url: "https://hermes.swages.net/"
+# --- Windows UI, Explorer, Input, DevMode, Terminal & Fonts -----------------
+windows_client_timezone: "Eastern Standard Time"
+windows_client_dark_mode: true
+windows_client_explorer_power_user: true
+windows_client_flat_mouse: true
+windows_client_developer_mode: true
+
+windows_client_install_nerd_font: true
+windows_client_nerd_font_name: "JetBrainsMono Nerd Font"
+windows_client_nerd_font_zip_url: "https://github.com/ryanoasis/nerd-fonts/releases/latest/download/JetBrainsMono.zip"
+# PowerShell 7 profile GUID in Windows Terminal
+windows_client_wt_configure: true
+windows_client_wt_default_profile: "{574e775e-4f2a-5b96-ac1e-a2962a402336}"
+
+# Silent/tray user autostart entries (HKCU:\...\Run); each entry is applied
+# only when `exe` exists on disk so optional apps are skipped safely.
+windows_client_autostart_apps:
+  - name: "Steam"
+    exe: 'C:\Program Files (x86)\Steam\steam.exe'
+    args: "-silent"
+  - name: "WallpaperEngine"
+    exe: 'C:\Program Files (x86)\Steam\steamapps\common\wallpaper_engine\wallpaper64.exe'
+    args: "-silent"
+  - name: "Discord"
+    exe: "{{ windows_client_user_profile }}\\AppData\\Local\\Discord\\Discord.exe"
+    args: '--processStart Discord.exe --process-start-args "--start-inactive --start-minimized"'
+  - name: "org.whispersystems.signal-desktop"
+    exe: "{{ windows_client_user_profile }}\\AppData\\Local\\Programs\\signal-desktop\\Signal.exe"
+    args: "--start-in-tray"
+  - name: "Fluxer.Fluxer"
+    exe: "{{ windows_client_user_profile }}\\AppData\\Local\\fluxer_desktop\\Fluxer.exe"
+    args: "--autostart"
 
 # --- SMB Share Mapping (\\smb.swage\<smb_share_name> -> Z:) -----------------
 windows_client_smb_enabled: true

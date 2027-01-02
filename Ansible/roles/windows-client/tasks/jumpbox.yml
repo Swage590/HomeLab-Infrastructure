@@ -34,8 +34,9 @@
         parameters:
           UserProfileDir: "{{ windows_client_user_profile }}"
           VaultName: "{{ windows_client_1password_ssh_vault }}"
+          CheckMode: "{{ ansible_check_mode | bool }}"
         script: |
-          param($UserProfileDir, $VaultName)
+          param($UserProfileDir, $VaultName, $CheckMode)
           $Ansible.Changed = $false
           $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
           $agentDir = Join-Path $UserProfileDir 'AppData\Local\1Password\config\ssh'
@@ -45,14 +46,15 @@
           if ($existing -notmatch [regex]::Escape($needle)) {
             $block = "[[ssh-keys]]`n$needle`n"
             $updated = if ($existing.Trim().Length -gt 0) { $existing.TrimEnd() + "`n`n" + $block } else { $block }
-            if (-not $Ansible.CheckMode) {
+            if (-not $CheckMode) {
               if (-not (Test-Path $agentDir)) { New-Item -ItemType Directory -Path $agentDir -Force | Out-Null }
               [System.IO.File]::WriteAllText($agentFile, $updated, $utf8NoBom)
             }
             $Ansible.Changed = $true
           }
+      check_mode: false
 
-- name: Configure Git (identity, SSH commit signing via 1Password, Windows OpenSSH transport)
+- name: Configure Git (identity, SSH commit signing via 1Password, Windows OpenSSH transport, repo remotes)
   ansible.windows.win_powershell:
     parameters:
       GitName: "{{ jumpbox_git_name }}"
@@ -61,16 +63,18 @@
       SigningKey: "{{ windows_client_git_signing_key }}"
       GitSshEnabled: "{{ windows_client_git_ssh_enabled | bool }}"
       GithubOwner: "{{ windows_client_git_ssh_github_owner }}"
+      GitRepos: "{{ windows_client_git_ssh_repos | default([]) }}"
       UserProfileDir: "{{ windows_client_user_profile }}"
+      CheckMode: "{{ ansible_check_mode | bool }}"
     script: |
-      param($GitName, $GitEmail, $SigningEnabled, $SigningKey, $GitSshEnabled, $GithubOwner, $UserProfileDir)
+      param($GitName, $GitEmail, $SigningEnabled, $SigningKey, $GitSshEnabled, $GithubOwner, $GitRepos, $UserProfileDir, $CheckMode)
       $Ansible.Changed = $false
       $gitExe = (Get-Command git.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1)
       if (-not $gitExe -and (Test-Path 'C:\Program Files\Git\cmd\git.exe')) {
         $gitExe = 'C:\Program Files\Git\cmd\git.exe'
       }
       if (-not $gitExe) {
-        if ($Ansible.CheckMode) {
+        if ($CheckMode) {
           $Ansible.Result.msg = "git.exe not yet installed (check mode); skipping git config"
           return
         }
@@ -80,7 +84,7 @@
       function Set-GitGlobal([string]$Key, [string]$Val) {
         $cur = (& $gitExe config --global --get $Key 2>$null | Out-String).Trim()
         if ($cur -ne $Val) {
-          if (-not $Ansible.CheckMode) {
+          if (-not $CheckMode) {
             & $gitExe config --global $Key $Val
             if ($LASTEXITCODE -ne 0) { throw "git config --global $Key failed" }
           }
@@ -105,7 +109,76 @@
 
       if ($GitSshEnabled) {
         Set-GitGlobal ("url.git@github.com:" + $GithubOwner + "/.insteadOf") ("https://github.com/" + $GithubOwner + "/")
+        foreach ($repo in $GitRepos) {
+          $repoDir = Join-Path $UserProfileDir $repo.dir
+          if (Test-Path (Join-Path $repoDir '.git')) {
+            $curUrl = (& $gitExe -C $repoDir config --local --get remote.origin.url 2>$null | Out-String).Trim()
+            if ($curUrl -ne $repo.url) {
+              if (-not $CheckMode) {
+                & $gitExe -C $repoDir config --local remote.origin.url $repo.url
+                if ($LASTEXITCODE -ne 0) { throw "git remote.origin.url update failed for $repoDir" }
+              }
+              $Ansible.Changed = $true
+            }
+          }
+        }
       }
+  check_mode: false
+
+# --- PowerShell vault-ssh Helper (~/.local/bin/vault-ssh.ps1 + $PROFILE) ----
+- name: Install Windows PowerShell vault-ssh helper
+  when: windows_client_vault_ssh_enabled | bool
+  block:
+    - name: Ensure ~/.local/bin directory exists
+      ansible.windows.win_file:
+        path: "{{ windows_client_user_profile }}\\.local\\bin"
+        state: directory
+
+    - name: Deploy vault-ssh.ps1 helper script
+      ansible.windows.win_template:
+        src: vault-ssh.ps1.j2
+        dest: "{{ windows_client_user_profile }}\\.local\\bin\\vault-ssh.ps1"
+
+    - name: Wire vault-ssh function into PowerShell 7 and Windows PowerShell profiles
+      ansible.windows.win_powershell:
+        parameters:
+          UserProfileDir: "{{ windows_client_user_profile }}"
+          CheckMode: "{{ ansible_check_mode | bool }}"
+        script: |
+          param($UserProfileDir, $CheckMode)
+          $Ansible.Changed = $false
+          $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+          $begin = '# BEGIN SWAGE HOMELAB PROFILE'
+          $end   = '# END SWAGE HOMELAB PROFILE'
+          $scriptPath = Join-Path $UserProfileDir '.local\bin\vault-ssh.ps1'
+          $block = @(
+            $begin
+            "function vault-ssh { & '$scriptPath' @args }"
+            $end
+          ) -join "`r`n"
+
+          $profiles = @(
+            (Join-Path $UserProfileDir 'Documents\PowerShell\Microsoft.PowerShell_profile.ps1'),
+            (Join-Path $UserProfileDir 'Documents\WindowsPowerShell\Microsoft.PowerShell_profile.ps1')
+          )
+          foreach ($prof in $profiles) {
+            $dir = Split-Path -Path $prof -Parent
+            $raw = if (Test-Path $prof) { [System.IO.File]::ReadAllText($prof) } else { "" }
+            $pattern = "(?ms)$([regex]::Escape($begin)).*?$([regex]::Escape($end))"
+            if ([regex]::IsMatch($raw, $pattern)) {
+              $new = [regex]::Replace($raw, $pattern, $block)
+            } else {
+              $new = if ($raw.Trim().Length -gt 0) { $raw.TrimEnd() + "`r`n`r`n" + $block + "`r`n" } else { $block + "`r`n" }
+            }
+            if ($new -ne $raw) {
+              if (-not $CheckMode) {
+                if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+                [System.IO.File]::WriteAllText($prof, $new, $utf8NoBom)
+              }
+              $Ansible.Changed = $true
+            }
+          }
+      check_mode: false
 
 # --- OIDC-only Kubeconfig (int128/kubelogin PKCE, zero static client certs) --
 - name: Configure Windows OIDC kubeconfig (~/.kube/config)

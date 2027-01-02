@@ -31,12 +31,12 @@
       tags: [windows-client, windows-jumpbox, git, kubeconfig, antigravity]
   tags: [windows-client, windows-jumpbox, git, kubeconfig, antigravity]
 
-- name: Configure desktop apps (Brave policies, Fluxer settings, Homelab web-app shortcuts)
+- name: Configure desktop apps (Brave policies, Fluxer tray settings)
   ansible.builtin.include_tasks:
     file: desktop.yml
     apply:
-      tags: [windows-client, windows-desktop, windows-browser, windows-fluxer, windows-webapps]
-  tags: [windows-client, windows-desktop, windows-browser, windows-fluxer, windows-webapps]
+      tags: [windows-client, windows-desktop, windows-browser, windows-fluxer]
+  tags: [windows-client, windows-desktop, windows-browser, windows-fluxer]
 
 - name: Configure persistent Sharedrive SMB mapping (Z:\)
   ansible.builtin.include_tasks:

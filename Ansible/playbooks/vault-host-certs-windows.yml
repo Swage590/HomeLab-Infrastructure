@@ -154,18 +154,25 @@
 
     - name: Lock ACLs on Windows host certificate
       ansible.windows.win_powershell:
+        parameters:
+          CheckMode: "{{ ansible_check_mode | bool }}"
         script: |
+          param($CheckMode)
           $path = 'C:\ProgramData\ssh\ssh_host_ecdsa_key-cert.pub'
-          if (-not $Ansible.CheckMode) {
+          if (-not $CheckMode) {
             $null = & icacls.exe $path /inheritance:r /grant "*S-1-5-18:(F)" /grant "*S-1-5-32-544:(F)"
             if ($LASTEXITCODE -ne 0) { throw "icacls failed for $path" }
           }
           $Ansible.Changed = $true
+      check_mode: false
       when: (_win_cert_status.stdout | trim) in ['MISSING', 'MIGRATE', 'EXPIRING']
 
     - name: Configure HostKey and HostCertificate in Windows sshd_config (before Match blocks)
       ansible.windows.win_powershell:
+        parameters:
+          CheckMode: "{{ ansible_check_mode | bool }}"
         script: |
+          param($CheckMode)
           $Ansible.Changed = $false
           $cfgPath = 'C:\ProgramData\ssh\sshd_config'
           $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
@@ -180,25 +187,29 @@
             $end
           ) -join "`r`n"
 
-          $pattern = "(?ms)\r?\n?$([regex]::Escape($begin)).*?$([regex]::Escape($end))\r?\n?"
-          $clean = [regex]::Replace($raw, $pattern, "`r`n").TrimEnd()
-
-          $matchRegex = [regex]::new("(?m)^\s*Match\s+", [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
-          $m = $matchRegex.Match($clean)
-          if ($m.Success) {
-            $before = $clean.Substring(0, $m.Index).TrimEnd()
-            $after  = $clean.Substring($m.Index)
-            $new = $before + "`r`n`r`n" + $block + "`r`n`r`n" + $after + "`r`n"
+          $pattern = "(?ms)$([regex]::Escape($begin)).*?$([regex]::Escape($end))"
+          if ([regex]::IsMatch($raw, $pattern)) {
+            $new = [regex]::Replace($raw, $pattern, $block)
           } else {
-            $new = $clean + "`r`n`r`n" + $block + "`r`n"
+            $clean = $raw.TrimEnd()
+            $matchRegex = [regex]::new("(?m)^\s*Match\s+", [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+            $m = $matchRegex.Match($clean)
+            if ($m.Success) {
+              $before = $clean.Substring(0, $m.Index).TrimEnd()
+              $after  = $clean.Substring($m.Index)
+              $new = $before + "`r`n`r`n" + $block + "`r`n`r`n" + $after + "`r`n"
+            } else {
+              $new = $clean + "`r`n`r`n" + $block + "`r`n"
+            }
           }
 
           if ($new -ne $raw) {
-            if (-not $Ansible.CheckMode) {
+            if (-not $CheckMode) {
               [System.IO.File]::WriteAllText($cfgPath, $new, $utf8NoBom)
             }
             $Ansible.Changed = $true
           }
+      check_mode: false
       notify: Validate and restart Windows sshd
 
     - name: Record Vault host CA fingerprint marker on Windows

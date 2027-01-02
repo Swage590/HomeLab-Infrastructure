@@ -1,9 +1,13 @@
 ---
 # Windows desktop parity with roles/omarchy-client:
 #   - Brave managed policies (hardware acceleration + 1Password extension)
-#   - Fluxer Desktop settings.json (coal theme + tray behavior)
-#   - Homelab Brave web-app shortcuts in Start Menu
+#   - Fluxer Desktop tray behavior (leaves Fluxer's automatic Expedition theme untouched)
+#   - Windows UI, Explorer, flat mouse curve, Developer Mode, timezone
+#   - JetBrainsMono Nerd Font + Windows Terminal (PowerShell 7 default + Nerd Font)
+#   - Silent/tray autostart apps (Steam, Wallpaper Engine, Discord, Signal, Fluxer)
+#   - Ensures legacy Brave PWA Start Menu shortcuts are absent
 
+# --- Browser (Brave) --------------------------------------------------------
 - name: Enforce Brave hardware acceleration via Windows managed policy
   ansible.windows.win_regedit:
     path: 'HKLM:\SOFTWARE\Policies\BraveSoftware\Brave'
@@ -20,16 +24,17 @@
     type: string
   when: windows_client_1password_browser_extension | bool
 
-- name: Configure Fluxer Desktop user settings (%APPDATA%\fluxer\settings.json)
+# --- Fluxer Desktop ---------------------------------------------------------
+- name: Configure Fluxer Desktop tray behavior (%APPDATA%\fluxer\settings.json)
   when: windows_client_fluxer_enabled | bool
   ansible.windows.win_powershell:
     parameters:
       UserProfileDir: "{{ windows_client_user_profile }}"
-      PrebootTheme: "{{ windows_client_fluxer_preboot_theme }}"
       ShowTrayIcon: "{{ windows_client_fluxer_show_tray_icon | bool }}"
       CloseToTray: "{{ windows_client_fluxer_close_to_tray | bool }}"
+      CheckMode: "{{ ansible_check_mode | bool }}"
     script: |
-      param($UserProfileDir, $PrebootTheme, $ShowTrayIcon, $CloseToTray)
+      param($UserProfileDir, $ShowTrayIcon, $CloseToTray, $CheckMode)
       $Ansible.Changed = $false
       $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
       $dir = Join-Path $UserProfileDir 'AppData\Roaming\fluxer'
@@ -52,10 +57,6 @@
       }
 
       $needsWrite = $false
-      if ($data['preboot_theme'] -ne $PrebootTheme) {
-        $data['preboot_theme'] = $PrebootTheme
-        $needsWrite = $true
-      }
       if ($winBehavior['showTrayIcon'] -ne [bool]$ShowTrayIcon) {
         $winBehavior['showTrayIcon'] = [bool]$ShowTrayIcon
         $needsWrite = $true
@@ -68,45 +69,210 @@
 
       if ($needsWrite -or (-not (Test-Path $path))) {
         $json = ($data | ConvertTo-Json -Depth 10) + "`n"
-        if (-not $Ansible.CheckMode) {
+        if (-not $CheckMode) {
           if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
           [System.IO.File]::WriteAllText($path, $json, $utf8NoBom)
         }
         $Ansible.Changed = $true
       }
+  check_mode: false
 
-- name: Locate Brave Browser executable for Homelab web-app shortcuts
+# --- Legacy PWA Cleanup -----------------------------------------------------
+- name: Remove legacy Homelab Brave PWA Start Menu shortcuts if present
+  ansible.windows.win_file:
+    path: "{{ windows_client_user_profile }}\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Homelab"
+    state: absent
+
+# --- Windows Timezone, Dark Mode, Explorer, Mouse & Developer Mode ----------
+- name: Set Windows timezone
+  ansible.windows.win_timezone:
+    timezone: "{{ windows_client_timezone }}"
+  when: windows_client_timezone | default('') | length > 0
+
+- name: Configure Windows dark mode and transparency
+  when: windows_client_dark_mode | bool
+  ansible.windows.win_regedit:
+    path: 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+    name: "{{ item.name }}"
+    data: "{{ item.data }}"
+    type: dword
+  loop:
+    - { name: AppsUseLightTheme, data: 0 }
+    - { name: SystemUsesLightTheme, data: 0 }
+    - { name: EnableTransparency, data: 1 }
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Configure Windows Explorer power-user defaults (extensions, hidden files, clean taskbar)
+  when: windows_client_explorer_power_user | bool
+  ansible.windows.win_regedit:
+    path: 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+    name: "{{ item.name }}"
+    data: "{{ item.data }}"
+    type: dword
+  loop:
+    - { name: HideFileExt, data: 0 }
+    - { name: Hidden, data: 1 }
+    - { name: ShowTaskViewButton, data: 0 }
+    - { name: TaskbarDa, data: 0 }
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Disable Windows mouse pointer acceleration (flat accel_profile parity)
+  when: windows_client_flat_mouse | bool
+  ansible.windows.win_regedit:
+    path: 'HKCU:\Control Panel\Mouse'
+    name: "{{ item.name }}"
+    data: "{{ item.data }}"
+    type: string
+  loop:
+    - { name: MouseSpeed, data: "0" }
+    - { name: MouseThreshold1, data: "0" }
+    - { name: MouseThreshold2, data: "0" }
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Enable Windows Developer Mode (allows non-elevated symlinks for Git/dev tools)
+  when: windows_client_developer_mode | bool
+  ansible.windows.win_regedit:
+    path: 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock'
+    name: AllowDevelopmentWithoutDevLicense
+    data: 1
+    type: dword
+
+# --- JetBrainsMono Nerd Font + Windows Terminal -----------------------------
+- name: Install JetBrainsMono Nerd Font (user Fonts store)
+  when: windows_client_install_nerd_font | bool
   ansible.windows.win_powershell:
     parameters:
       UserProfileDir: "{{ windows_client_user_profile }}"
+      ZipUrl: "{{ windows_client_nerd_font_zip_url }}"
+      CheckMode: "{{ ansible_check_mode | bool }}"
     script: |
-      param($UserProfileDir)
-      $candidates = @(
-        'C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe',
-        'C:\Program Files (x86)\BraveSoftware\Brave-Browser\Application\brave.exe',
-        (Join-Path $UserProfileDir 'AppData\Local\BraveSoftware\Brave-Browser\Application\brave.exe')
-      )
-      $found = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
-      $Ansible.Result.brave_exe = if ($found) { $found } else { "" }
-  register: _win_brave_path
-  changed_when: false
+      param($UserProfileDir, $ZipUrl, $CheckMode)
+      $Ansible.Changed = $false
+      $userFontsDir = Join-Path $UserProfileDir 'AppData\Local\Microsoft\Windows\Fonts'
+      $sysFontsDir  = Join-Path $env:WINDIR 'Fonts'
+      $alreadyInstalled = (Test-Path (Join-Path $userFontsDir 'JetBrainsMonoNerdFont-Regular.ttf')) -or
+                          (Test-Path (Join-Path $sysFontsDir 'JetBrainsMonoNerdFont-Regular.ttf'))
+      if ($alreadyInstalled) {
+        return
+      }
+      if ($CheckMode) {
+        $Ansible.Changed = $true
+        $Ansible.Result.msg = "Would download and install JetBrainsMono Nerd Font from $ZipUrl"
+        return
+      }
+      $tmpZip = Join-Path $env:TEMP ("JetBrainsMonoNF-" + [guid]::NewGuid().ToString("N") + ".zip")
+      $tmpDir = Join-Path $env:TEMP ("JetBrainsMonoNF-" + [guid]::NewGuid().ToString("N"))
+      try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        Invoke-WebRequest -Uri $ZipUrl -OutFile $tmpZip -UseBasicParsing
+        Expand-Archive -Path $tmpZip -DestinationPath $tmpDir -Force
+        if (-not (Test-Path $userFontsDir)) {
+          New-Item -ItemType Directory -Path $userFontsDir -Force | Out-Null
+        }
+        $regKey = 'HKCU:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts'
+        if (-not (Test-Path $regKey)) { New-Item -Path $regKey -Force | Out-Null }
+        $ttfs = Get-ChildItem -Path $tmpDir -Filter 'JetBrainsMonoNerdFont-*.ttf' | Where-Object { $_.Name -notmatch 'Propo|Mono-' }
+        foreach ($f in $ttfs) {
+          $dest = Join-Path $userFontsDir $f.Name
+          Copy-Item -Path $f.FullName -Destination $dest -Force
+          $fontTitle = ($f.BaseName -replace '-', ' ') + ' (TrueType)'
+          Set-ItemProperty -Path $regKey -Name $fontTitle -Value $dest -Type String
+        }
+        $Ansible.Changed = $true
+      } finally {
+        if (Test-Path $tmpZip) { Remove-Item $tmpZip -Force -ErrorAction SilentlyContinue }
+        if (Test-Path $tmpDir) { Remove-Item $tmpDir -Recurse -Force -ErrorAction SilentlyContinue }
+      }
   check_mode: false
 
-- name: Create Homelab Start Menu web-app shortcuts (Brave --app mode)
-  when: (_win_brave_path.result.brave_exe | default('')) | length > 0
-  block:
-    - name: Ensure Homelab Start Menu folder exists
-      ansible.windows.win_file:
-        path: "{{ windows_client_user_profile }}\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Homelab"
-        state: directory
+- name: Configure Windows Terminal (PowerShell 7 default profile and JetBrainsMono Nerd Font)
+  when: windows_client_wt_configure | bool
+  ansible.windows.win_powershell:
+    parameters:
+      UserProfileDir: "{{ windows_client_user_profile }}"
+      DefaultProfile: "{{ windows_client_wt_default_profile }}"
+      FontFace: "{{ windows_client_nerd_font_name }}"
+      CheckMode: "{{ ansible_check_mode | bool }}"
+    script: |
+      param($UserProfileDir, $DefaultProfile, $FontFace, $CheckMode)
+      $Ansible.Changed = $false
+      $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+      $wtDir = Get-ChildItem (Join-Path $UserProfileDir 'AppData\Local\Packages\Microsoft.WindowsTerminal*\LocalState') -ErrorAction SilentlyContinue | Select-Object -First 1
+      if (-not $wtDir) {
+        return
+      }
+      $settingsPath = Join-Path $wtDir.FullName 'settings.json'
+      if (-not (Test-Path $settingsPath)) {
+        return
+      }
+      $raw = [System.IO.File]::ReadAllText($settingsPath)
+      $json = $raw | ConvertFrom-Json
 
-    - name: Deploy Brave web-app Start Menu shortcuts
-      community.windows.win_shortcut:
-        src: "{{ _win_brave_path.result.brave_exe }}"
-        arguments: "--app={{ item.url }}"
-        dest: "{{ windows_client_user_profile }}\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Homelab\\{{ item.name }}.lnk"
-        description: "{{ item.name }} (Homelab Web App)"
-        icon: "{{ _win_brave_path.result.brave_exe }},0"
-      loop: "{{ windows_client_webapps }}"
-      loop_control:
-        label: "{{ item.name }}"
+      $needsWrite = $false
+      if ($DefaultProfile -and ($json.defaultProfile -ne $DefaultProfile)) {
+        $json | Add-Member -NotePropertyName defaultProfile -NotePropertyValue $DefaultProfile -Force
+        $needsWrite = $true
+      }
+      if (-not ($json.PSObject.Properties.Name -contains 'profiles')) {
+        $json | Add-Member -NotePropertyName profiles -NotePropertyValue ([PSCustomObject]@{ defaults = [PSCustomObject]@{} }) -Force
+        $needsWrite = $true
+      }
+      if (-not ($json.profiles.PSObject.Properties.Name -contains 'defaults') -or $null -eq $json.profiles.defaults) {
+        $json.profiles | Add-Member -NotePropertyName defaults -NotePropertyValue ([PSCustomObject]@{}) -Force
+        $needsWrite = $true
+      }
+      if (-not ($json.profiles.defaults.PSObject.Properties.Name -contains 'font') -or $null -eq $json.profiles.defaults.font) {
+        $json.profiles.defaults | Add-Member -NotePropertyName font -NotePropertyValue ([PSCustomObject]@{}) -Force
+        $needsWrite = $true
+      }
+      if ($FontFace -and ($json.profiles.defaults.font.face -ne $FontFace)) {
+        $json.profiles.defaults.font | Add-Member -NotePropertyName face -NotePropertyValue $FontFace -Force
+        $needsWrite = $true
+      }
+
+      if ($needsWrite) {
+        if (-not $CheckMode) {
+          $out = ($json | ConvertTo-Json -Depth 20) + "`n"
+          [System.IO.File]::WriteAllText($settingsPath, $out, $utf8NoBom)
+        }
+        $Ansible.Changed = $true
+      }
+  check_mode: false
+
+# --- Silent / Tray Autostart Apps -------------------------------------------
+- name: Configure silent/tray autostart entries in HKCU:\...\Run (installed apps only)
+  when: (windows_client_autostart_apps | default([])) | length > 0
+  ansible.windows.win_powershell:
+    parameters:
+      AutostartApps: "{{ windows_client_autostart_apps }}"
+      CheckMode: "{{ ansible_check_mode | bool }}"
+    script: |
+      param($AutostartApps, $CheckMode)
+      $Ansible.Changed = $false
+      $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+      if (-not (Test-Path $runKey)) {
+        if (-not $CheckMode) { New-Item -Path $runKey -Force | Out-Null }
+        $Ansible.Changed = $true
+      }
+      $existingProps = if (Test-Path $runKey) { Get-ItemProperty -Path $runKey -ErrorAction SilentlyContinue } else { $null }
+      foreach ($app in $AutostartApps) {
+        if (-not (Test-Path $app.exe)) {
+          continue
+        }
+        $desired = if ($app.args) { '"' + $app.exe + '" ' + $app.args } else { '"' + $app.exe + '"' }
+        $current = if ($existingProps -and ($existingProps.PSObject.Properties.Name -contains $app.name)) {
+          $existingProps.($app.name)
+        } else {
+          $null
+        }
+        if ($current -ne $desired) {
+          if (-not $CheckMode) {
+            Set-ItemProperty -Path $runKey -Name $app.name -Value $desired -Type String
+          }
+          $Ansible.Changed = $true
+        }
+      }
+  check_mode: false

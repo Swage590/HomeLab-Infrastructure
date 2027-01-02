@@ -4,6 +4,5 @@ collections:
   - name: community.general # For UFW, capabilities, and general system modules
   - name: ansible.posix # For sysctl and POSIX system modules
   - name: ansible.windows # Windows workstation management over OpenSSH/PowerShell
-  - name: community.windows # Windows community modules (shortcuts, env, etc.)
   - name: vladgh.samba # Samba Server Deployment
   - name: kewlfft.aur # For AUR Packages on Arch
