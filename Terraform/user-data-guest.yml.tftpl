@@ -1,0 +1,28 @@
+#cloud-config
+hostname: ${hostname}
+create_hostname_file: true
+fqdn: ${fqdn}
+prefer_fqdn_over_hostname: true
+
+# Break-glass operator bootstrap account only (password stays locked until
+# Ansible roles/localadmin stamps the canonical 1Password SHA-512 hash).
+# Local swage/hermes accounts are intentionally NOT created; FreeIPA provides
+# swage, hermes, and the guest owner upon enrollment.
+users:
+  - name: localadmin
+    uid: 1999
+    lock_passwd: true
+    groups: [adm, sudo]
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    shell: /bin/bash
+    ssh_authorized_keys:
+      - ${swage_ssh_key}
+      - ${hermes_ssh_key}
+
+package_update: true
+
+packages:
+  - qemu-guest-agent
+
+runcmd:
+  - systemctl enable --now qemu-guest-agent

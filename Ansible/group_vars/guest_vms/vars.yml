@@ -1,0 +1,12 @@
+---
+# Isolated friend/guest VMs on Sandbox VLAN 99 (`10.59.99.0/24`, Zone: Dmz).
+# Use the Sandbox gateway (`10.59.99.1`) for UniFi split-DNS (`*.swage` +
+# `*.id.swages.net` + Internet); `10.59.20.1` is blocked across VLANs.
+dns_servers:
+  - "10.59.99.1"
+
+# Enroll guest VMs into both `managed-fleet` (Swage/Hermes admin HBAC/sudo)
+# and `guest-vms` (dedicated guest VM inventory hostgroup).
+freeipa_client_hostgroups:
+  - managed-fleet
+  - guest-vms

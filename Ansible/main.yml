@@ -262,7 +262,7 @@
 # so the old `!overflow` exclusion workaround is gone; client workstations
 # (witch / wizard) are outside the `ubuntu` group and skipped.
 
-- hosts: ubuntu
+- hosts: ubuntu:!guest_vms
   roles:
     - role: hermes-user
       become: true

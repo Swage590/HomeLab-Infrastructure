@@ -38,9 +38,10 @@
   check_mode: false
   run_once: true
 
-- name: Inspect managed-fleet hostgroup membership
+- name: Inspect target FreeIPA hostgroup memberships
   ansible.builtin.command:
-    cmd: ipa hostgroup-show {{ freeipa_client_hostgroup }}
+    cmd: ipa hostgroup-show {{ item }}
+  loop: "{{ freeipa_client_hostgroups | default([freeipa_client_hostgroup]) }}"
   delegate_to: ipa-1
   become: true
   register: _hg_show
@@ -48,14 +49,17 @@
   failed_when: false
   check_mode: false
 
-- name: Add host to managed-fleet hostgroup
+- name: Add host to target FreeIPA hostgroups
   ansible.builtin.command:
-    cmd: ipa hostgroup-add-member {{ freeipa_client_hostgroup }} --hosts={{ ansible_facts['fqdn'] | lower }}
+    cmd: ipa hostgroup-add-member {{ item.item }} --hosts={{ ansible_facts['fqdn'] | lower }}
+  loop: "{{ _hg_show.results }}"
+  loop_control:
+    label: "{{ item.item }}"
   delegate_to: ipa-1
   become: true
   when:
-    - _hg_show.rc == 0
-    - (ansible_facts['fqdn'] | lower) not in _hg_show.stdout
+    - item.rc == 0
+    - (ansible_facts['fqdn'] | lower) not in item.stdout
   register: _hg_add
   changed_when: "'Added member' in _hg_add.stdout"
   failed_when: false

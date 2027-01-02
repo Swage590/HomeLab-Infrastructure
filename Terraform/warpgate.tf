@@ -57,14 +57,24 @@ locals {
     }
   ]
 
-  warpgate_guests = [
-    for k in sort(keys(var.warpgate_guest_vms)) : {
-      name        = var.warpgate_guest_vms[k].name
-      host        = coalesce(var.warpgate_guest_vms[k].fqdn, "${var.warpgate_guest_vms[k].name}.${var.domain}")
-      owner       = var.warpgate_guest_vms[k].owner
-      description = coalesce(var.warpgate_guest_vms[k].description, "Isolated Sandbox 99 VM (${var.warpgate_guest_vms[k].owner})")
-    }
-  ]
+  warpgate_guests = concat(
+    [
+      for k in sort(keys(var.guest_vms)) : {
+        name        = var.guest_vms[k].name
+        host        = "${var.guest_vms[k].name}.${var.domain}"
+        owner       = var.guest_vms[k].owner
+        description = coalesce(var.guest_vms[k].description, "Isolated Sandbox ${var.guest_vms[k].vlan_id} VM (${var.guest_vms[k].owner})")
+      }
+    ],
+    [
+      for k in sort(keys(var.warpgate_guest_vms)) : {
+        name        = var.warpgate_guest_vms[k].name
+        host        = coalesce(var.warpgate_guest_vms[k].fqdn, "${var.warpgate_guest_vms[k].name}.${var.domain}")
+        owner       = var.warpgate_guest_vms[k].owner
+        description = coalesce(var.warpgate_guest_vms[k].description, "Isolated Sandbox 99 VM (${var.warpgate_guest_vms[k].owner})")
+      }
+    ],
+  )
 
   warpgate_guest_owners = sort(distinct([for g in local.warpgate_guests : g.owner]))
 }
