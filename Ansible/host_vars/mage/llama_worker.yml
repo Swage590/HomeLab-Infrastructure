@@ -1,14 +1,14 @@
 ---
 # mage (RTX 3060 12 GB, Ubuntu) — stateless failover llama-worker node.
 # Runs as a dedicated local system account (`llama`) under /opt/llama-worker.
-# ncmoe=34 + moe_cache=1024 leaves ~3.5-4 GiB VRAM headroom so always-hot
-# speaches (Whisper + Kokoro ~2.5 GiB) and failover Qwen4 never contend or OOM.
+# ncmoe=38 + moe_cache=1024 leaves ~4+ GiB VRAM headroom so always-hot
+# speaches (Whisper + Kokoro peak ~2.9 GiB) and failover Qwen4 never contend or OOM.
 
 llama_worker_system_service: true
 llama_worker_owner: llama
 llama_worker_dir: "/opt/llama-worker"
 llama_worker_description: "llama.cpp Server - Qwen4-35B-A3B (mage RTX 3060 12GB, NVMe Engram Offload + MTP)"
-llama_worker_ncmoe: 34
+llama_worker_ncmoe: 38
 llama_worker_moe_cache_mib: 1024
 llama_worker_lazy_mode: true
 llama_worker_guard_enabled: false

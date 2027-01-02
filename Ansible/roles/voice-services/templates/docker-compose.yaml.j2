@@ -51,6 +51,10 @@ services:
       TTS_OPENAI_URL: "http://speaches:8000/v1"
       TTS_MODELS: "{{ voice_speaches_tts_model }}"
       TTS_BACKEND: "SPEACHES"
+      # Request headerless 24kHz PCM instead of WAV: speaches' streaming WAV header
+      # under-reports data chunk length on multi-sentence Kokoro outputs, causing
+      # wyoming-openai's WavFramer to cut off the last 2-3 seconds of speech.
+      TTS_EXTRA_BODY: '{"response_format": "pcm"}'
     depends_on:
       speaches:
         condition: service_healthy
