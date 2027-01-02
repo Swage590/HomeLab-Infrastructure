@@ -34,6 +34,12 @@ hermes_api_server_port: 8642
 hermes_api_server_gemini_model: "gemini-3.5-flash-lite"
 hermes_api_server_gemini_provider: "gemini"
 hermes_api_server_gemini_base_url: "https://generativelanguage.googleapis.com/v1beta"
+hermes_api_server_toolsets:
+  - terminal
+  - file
+  - web
+  - memory
+  - skills
 
 # Webapp / Kanban REST API listener (proxied via Traefik `hermes.swages.net`)
 hermes_webapp_host: "0.0.0.0"

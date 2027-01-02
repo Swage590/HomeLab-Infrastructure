@@ -51,6 +51,10 @@ services:
       TTS_OPENAI_URL: "http://speaches:8000/v1"
       TTS_MODELS: "{{ voice_speaches_tts_model }}"
       TTS_BACKEND: "SPEACHES"
+      # Enable sentence-streaming TTS so HA starts speaking sentence 1 while the LLM
+      # is still generating subsequent sentences.
+      TTS_STREAMING_MODELS: "{{ voice_speaches_tts_model }}"
+      TTS_STREAMING_MIN_WORDS: "4"
       # Request headerless 24kHz PCM instead of WAV: speaches' streaming WAV header
       # under-reports data chunk length on multi-sentence Kokoro outputs, causing
       # wyoming-openai's WavFramer to cut off the last 2-3 seconds of speech.

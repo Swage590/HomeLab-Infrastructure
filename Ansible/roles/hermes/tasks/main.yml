@@ -470,6 +470,14 @@
         _api_server_patch: >-
           {{
             {
+              'agent': {
+                'reasoning_overrides': {
+                  hermes_local_llama_model_alias: 'low',
+                },
+              },
+              'platform_toolsets': {
+                'api_server': hermes_api_server_toolsets,
+              },
               'platforms': {
                 'api_server': {
                   'enabled': true,
