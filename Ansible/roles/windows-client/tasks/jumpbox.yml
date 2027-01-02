@@ -1,0 +1,156 @@
+---
+# Windows jumpbox configuration: VAULT_ADDR, 1Password SSH agent & ~/.ssh/config,
+# Git (SSH commit signing via op-ssh-sign.exe + Windows OpenSSH transport),
+# OIDC kubeconfig (kubelogin), and Antigravity homelab skills/rules.
+
+- name: Set machine-wide VAULT_ADDR environment variable
+  ansible.windows.win_environment:
+    name: VAULT_ADDR
+    value: "{{ vault_pki_addr }}"
+    level: machine
+    state: present
+
+- name: Ensure user .ssh directory exists
+  ansible.windows.win_file:
+    path: "{{ windows_client_user_profile }}\\.ssh"
+    state: directory
+
+- name: Deploy Windows OpenSSH client configuration (~/.ssh/config)
+  ansible.windows.win_template:
+    src: ssh-config.j2
+    dest: "{{ windows_client_user_profile }}\\.ssh\\config"
+
+- name: Configure 1Password SSH Agent integration on Windows
+  when: windows_client_1password_ssh_agent | bool
+  block:
+    - name: Disable Windows native ssh-agent service so 1Password owns openssh-ssh-agent pipe
+      ansible.windows.win_service:
+        name: ssh-agent
+        start_mode: disabled
+        state: stopped
+
+    - name: Ensure 1Password SSH agent.toml includes Home Lab vault
+      ansible.windows.win_powershell:
+        parameters:
+          UserProfileDir: "{{ windows_client_user_profile }}"
+          VaultName: "{{ windows_client_1password_ssh_vault }}"
+        script: |
+          param($UserProfileDir, $VaultName)
+          $Ansible.Changed = $false
+          $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+          $agentDir = Join-Path $UserProfileDir 'AppData\Local\1Password\config\ssh'
+          $agentFile = Join-Path $agentDir 'agent.toml'
+          $existing = if (Test-Path $agentFile) { [System.IO.File]::ReadAllText($agentFile) } else { "" }
+          $needle = 'vault = "' + $VaultName + '"'
+          if ($existing -notmatch [regex]::Escape($needle)) {
+            $block = "[[ssh-keys]]`n$needle`n"
+            $updated = if ($existing.Trim().Length -gt 0) { $existing.TrimEnd() + "`n`n" + $block } else { $block }
+            if (-not $Ansible.CheckMode) {
+              if (-not (Test-Path $agentDir)) { New-Item -ItemType Directory -Path $agentDir -Force | Out-Null }
+              [System.IO.File]::WriteAllText($agentFile, $updated, $utf8NoBom)
+            }
+            $Ansible.Changed = $true
+          }
+
+- name: Configure Git (identity, SSH commit signing via 1Password, Windows OpenSSH transport)
+  ansible.windows.win_powershell:
+    parameters:
+      GitName: "{{ jumpbox_git_name }}"
+      GitEmail: "{{ jumpbox_git_email }}"
+      SigningEnabled: "{{ windows_client_git_signing_enabled | bool }}"
+      SigningKey: "{{ windows_client_git_signing_key }}"
+      GitSshEnabled: "{{ windows_client_git_ssh_enabled | bool }}"
+      GithubOwner: "{{ windows_client_git_ssh_github_owner }}"
+      UserProfileDir: "{{ windows_client_user_profile }}"
+    script: |
+      param($GitName, $GitEmail, $SigningEnabled, $SigningKey, $GitSshEnabled, $GithubOwner, $UserProfileDir)
+      $Ansible.Changed = $false
+      $gitExe = (Get-Command git.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1)
+      if (-not $gitExe -and (Test-Path 'C:\Program Files\Git\cmd\git.exe')) {
+        $gitExe = 'C:\Program Files\Git\cmd\git.exe'
+      }
+      if (-not $gitExe) {
+        if ($Ansible.CheckMode) {
+          $Ansible.Result.msg = "git.exe not yet installed (check mode); skipping git config"
+          return
+        }
+        throw "git.exe not found after winget install."
+      }
+
+      function Set-GitGlobal([string]$Key, [string]$Val) {
+        $cur = (& $gitExe config --global --get $Key 2>$null | Out-String).Trim()
+        if ($cur -ne $Val) {
+          if (-not $Ansible.CheckMode) {
+            & $gitExe config --global $Key $Val
+            if ($LASTEXITCODE -ne 0) { throw "git config --global $Key failed" }
+          }
+          $Ansible.Changed = $true
+        }
+      }
+
+      Set-GitGlobal 'user.name' $GitName
+      Set-GitGlobal 'user.email' $GitEmail
+      # Use Windows native OpenSSH so Git talks to 1Password's openssh-ssh-agent named pipe
+      Set-GitGlobal 'core.sshCommand' 'C:/Windows/System32/OpenSSH/ssh.exe'
+
+      if ($SigningEnabled) {
+        $opSign = (Join-Path $UserProfileDir 'AppData\Local\1Password\app\8\op-ssh-sign.exe') -replace '\\', '/'
+        Set-GitGlobal 'commit.gpgsign' 'true'
+        Set-GitGlobal 'gpg.format' 'ssh'
+        Set-GitGlobal 'user.signingkey' $SigningKey
+        Set-GitGlobal 'gpg.ssh.program' $opSign
+      } else {
+        Set-GitGlobal 'commit.gpgsign' 'false'
+      }
+
+      if ($GitSshEnabled) {
+        Set-GitGlobal ("url.git@github.com:" + $GithubOwner + "/.insteadOf") ("https://github.com/" + $GithubOwner + "/")
+      }
+
+# --- OIDC-only Kubeconfig (int128/kubelogin PKCE, zero static client certs) --
+- name: Configure Windows OIDC kubeconfig (~/.kube/config)
+  when:
+    - windows_client_kubeconfig_oidc_enabled | bool
+    - jumpbox_kubeconfig is defined
+  block:
+    - name: Extract public k3s cluster metadata for Windows OIDC kubeconfig
+      ansible.builtin.set_fact:
+        _win_oidc_cluster: "{{ (jumpbox_kubeconfig | from_yaml).clusters[0] }}"
+      no_log: true
+
+    - name: Ensure ~/.kube directory exists
+      ansible.windows.win_file:
+        path: "{{ windows_client_user_profile }}\\.kube"
+        state: directory
+
+    - name: Render OIDC kubeconfig for Windows
+      ansible.windows.win_template:
+        src: oidc-kubeconfig.yml.j2
+        dest: "{{ windows_client_user_profile }}\\.kube\\config"
+
+# --- Antigravity Homelab Knowledge Config (skills.json + homelab-jumpbox) ----
+- name: Ensure Antigravity config and homelab-jumpbox plugin directories exist
+  ansible.windows.win_file:
+    path: "{{ item }}"
+    state: directory
+  loop:
+    - "{{ windows_client_user_profile }}\\.gemini"
+    - "{{ windows_client_user_profile }}\\.gemini\\config"
+    - "{{ windows_client_user_profile }}\\.gemini\\config\\plugins"
+    - "{{ windows_client_user_profile }}\\.gemini\\config\\plugins\\homelab-jumpbox"
+    - "{{ windows_client_user_profile }}\\.gemini\\config\\plugins\\homelab-jumpbox\\rules"
+
+- name: Deploy Antigravity global skills.json pointing to Obsidian Hermes Skills
+  ansible.windows.win_template:
+    src: antigravity-skills.json.j2
+    dest: "{{ windows_client_user_profile }}\\.gemini\\config\\skills.json"
+
+- name: Deploy homelab-jumpbox Antigravity plugin manifest
+  ansible.windows.win_template:
+    src: antigravity-plugin.json.j2
+    dest: "{{ windows_client_user_profile }}\\.gemini\\config\\plugins\\homelab-jumpbox\\plugin.json"
+
+- name: Deploy homelab-jumpbox Antigravity AGENTS.md rule
+  ansible.windows.win_template:
+    src: antigravity-homelab-AGENTS.md.j2
+    dest: "{{ windows_client_user_profile }}\\.gemini\\config\\plugins\\homelab-jumpbox\\rules\\AGENTS.md"

@@ -1,0 +1,36 @@
+# Swage Homelab — Windows Jumpbox Context (Antigravity)
+
+This rule is deployed by Ansible (`roles/windows-client`) on Windows host `{{ inventory_hostname }}` so Antigravity starts every homelab session oriented without having to scout basic topology, repos, or conventions.
+
+## Local Knowledge & Repositories
+
+- **Obsidian Vault:** `{{ windows_client_obsidian_vault_path }}` (SMB mirror on LAN: `{{ windows_client_smb_drive_letter }}:\Lab\obsidian`)
+  - **Index & active docs:** `{{ windows_client_obsidian_vault_path }}\Home Lab🖥️\Homelab Index.md` and `Home Lab🖥️\Projects\`
+  - **Shared skills (auto-discovered via `%USERPROFILE%\.gemini\config\skills.json`):** `{{ windows_client_antigravity_skills_dir }}`
+    - Load `homelab-ops`, `homelab-ansible-terraform`, `homelab-flux-k8s`, `homelab-vault-pki-ssh`, `homelab-authentik`, or `homeassistant` on demand for deep runbooks and pitfalls.
+  - **Memory & preferences:** `{{ windows_client_obsidian_vault_path }}\Hermes Memory\` (`Index.md`, `Homelab.md`, `Preferences.md`, `Home Assistant.md`)
+  - **Historical changelogs:** `{{ windows_client_obsidian_vault_path }}\Change Logs\`
+- **Sharedrive SMB Mount:** `{{ windows_client_smb_drive_letter }}:\` → `\\{{ windows_client_smb_host }}\{{ smb_share_name | default('sharedrive') }}`
+
+## Core Topology Snapshot
+
+- **Proxmox + Ceph (`Expedition`):** `knight` (`.21`), `warrior` (`.22`), `paladin` (`.23`), `barbarian` (`.24`). Shared CephFS at `/mnt/sharedrive`.
+- **Kubernetes (`k3s` + Flux CD):** Control plane `shadow-knight/warrior/paladin` (`.221–.223`), worker `shadow-barbarian` (`.224`) behind `k3s-lb.swage:6443` (`.10`); MetalLB Traefik VIP `10.59.20.70` (`*.swages.net` public, `*.swage` internal).
+- **Secrets & PKI:** 3-node HashiCorp Vault 2.2.2 Raft HA (`vault-1/2/3` `.231–.233`, VIP `10.59.20.230` / `vault.swage:8200`, GCP KMS auto-unseal); 1Password Connect on `op-connect.swage` / `connect.swage:8080` (`.7`).
+- **Identity:** Authentik SSO (`auth.swages.net`) + FreeIPA HA (`id.swages.net`, Rocky 10 `ipa-1` `.241` / `ipa-2` `.242`).
+- **Core HA LXCs & Services:** `smb` (`.20`, SMB/CephFS), `k3s-lb` (`.10`), `postgres` (`.11`, PG 17), `obsidian-sync` (`.12`), `mariadb` (`.13`), `smtp` (`.15`, `smtp2webhook`), `hermes` (`.14`, Hermes gateway + Kanban webapp `:9120`), `mage` (`.30`, Servarr/Emby + GPU `llama-worker`), Windmill (`windmill.swages.net`, workspace `homelab`).
+- **Workstations / Jumpboxes:** `witch` (`.20.31`) / `witch-w` (Windows dual-boot) and `wizard` (`.21.5` over WireGuard) / `wizard-w` (Windows dual-boot); `ranger` (Termux `ranger.swage:8022`).
+
+## Interactive Windows Jumpbox Override
+
+When running interactively as `{{ windows_client_user }}` on Windows (`{{ inventory_hostname }}`):
+
+1. **Identity & Wrappers:** Use interactive CLI tooling (`op`, `git`, `gh`, `kubectl`, `k9s`, `vault`, `terraform`) rather than Hermes service-account wrappers. For Ansible runs, connect to a Linux jumpbox (`wizard`, `witch`, or `hermes`).
+2. **No Kanban Workflow:** Ignore Hermes-only Kanban instructions. Communicate directly with Swage in this session.
+3. **Fleet SSH:** Always SSH by lowercase hostname (`postgres`, `op-connect`, `shadow-knight`, etc.), never by raw IP — Vault SSH host certs match lowercase hostnames.
+
+## Standing Safety & Hygiene Rules
+
+- **Confirm before live mutations:** Never run live `terraform apply`, destructive `kubectl apply/delete`, or pushes/merges to `main` without Swage's explicit go-ahead.
+- **Never leak secrets:** Never echo, log, or commit raw tokens, passwords, private keys, or credentials.
+- **Signed Git commits:** Both `HomeLab-Infrastructure` and `Kubernetes-Flux` use SSH-signed commits — never bypass `commit.gpgsign`.

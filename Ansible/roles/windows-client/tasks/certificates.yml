@@ -1,0 +1,235 @@
+---
+# Vault PKI trust anchors (LocalMachine\Root & CA) + Vault SSH Client/Host CA
+# and LAN-scoped OpenSSH firewall rule on Windows workstations.
+
+- name: Check if control-node Vault CA bundle exists
+  ansible.builtin.stat:
+    path: "{{ vault_ca_cert_path }}"
+  delegate_to: localhost
+  run_once: true
+  register: _win_vault_ca_stat
+
+- name: Fetch Vault PKI and SSH CA public material (control node)
+  delegate_to: localhost
+  run_once: true
+  check_mode: false
+  block:
+    - name: Fetch Swage root CA cert (TLS verified)
+      ansible.builtin.uri:
+        url: "{{ vault_pki_addr }}/v1/pki_root/ca/pem"
+        return_content: true
+        ca_path: "{{ vault_ca_cert_path if _win_vault_ca_stat.stat.exists else omit }}"
+        validate_certs: true
+      register: _win_vault_pki_root
+
+    - name: Fetch Swage intermediate CA cert (TLS verified)
+      ansible.builtin.uri:
+        url: "{{ vault_pki_addr }}/v1/pki_int/ca/pem"
+        return_content: true
+        ca_path: "{{ vault_ca_cert_path if _win_vault_ca_stat.stat.exists else omit }}"
+        validate_certs: true
+      register: _win_vault_pki_int
+
+    - name: Fetch SSH client CA public key (TLS verified)
+      ansible.builtin.uri:
+        url: "{{ vault_pki_addr }}/v1/ssh-client-signer/public_key"
+        return_content: true
+        ca_path: "{{ vault_ca_cert_path if _win_vault_ca_stat.stat.exists else omit }}"
+        validate_certs: true
+      register: _win_vault_user_ca
+
+    - name: Fetch SSH host CA public key (TLS verified)
+      ansible.builtin.uri:
+        url: "{{ vault_pki_addr }}/v1/ssh-host-signer/public_key"
+        return_content: true
+        ca_path: "{{ vault_ca_cert_path if _win_vault_ca_stat.stat.exists else omit }}"
+        validate_certs: true
+      register: _win_vault_host_ca
+  rescue:
+    - name: Fetch Swage root CA cert (bootstrap fallback)
+      ansible.builtin.uri:
+        url: "{{ vault_pki_addr }}/v1/pki_root/ca/pem"
+        return_content: true
+        validate_certs: false
+      register: _win_vault_pki_root
+
+    - name: Fetch Swage intermediate CA cert (bootstrap fallback)
+      ansible.builtin.uri:
+        url: "{{ vault_pki_addr }}/v1/pki_int/ca/pem"
+        return_content: true
+        validate_certs: false
+      register: _win_vault_pki_int
+
+    - name: Fetch SSH client CA public key (bootstrap fallback)
+      ansible.builtin.uri:
+        url: "{{ vault_pki_addr }}/v1/ssh-client-signer/public_key"
+        return_content: true
+        validate_certs: false
+      register: _win_vault_user_ca
+
+    - name: Fetch SSH host CA public key (bootstrap fallback)
+      ansible.builtin.uri:
+        url: "{{ vault_pki_addr }}/v1/ssh-host-signer/public_key"
+        return_content: true
+        validate_certs: false
+      register: _win_vault_host_ca
+
+- name: Ensure C:\ProgramData\swage-pki directory exists
+  ansible.windows.win_file:
+    path: 'C:\ProgramData\swage-pki'
+    state: directory
+
+- name: Write Swage Root CA PEM on Windows
+  ansible.windows.win_copy:
+    content: "{{ _win_vault_pki_root.content | trim }}\n"
+    dest: 'C:\ProgramData\swage-pki\swage-root-ca.crt'
+
+- name: Write Swage Intermediate CA PEM on Windows
+  ansible.windows.win_copy:
+    content: "{{ _win_vault_pki_int.content | trim }}\n"
+    dest: 'C:\ProgramData\swage-pki\swage-intermediate-ca.crt'
+
+- name: Check whether staged CA files exist on disk (check-mode guard)
+  ansible.windows.win_stat:
+    path: "{{ item }}"
+  loop:
+    - 'C:\ProgramData\swage-pki\swage-root-ca.crt'
+    - 'C:\ProgramData\swage-pki\swage-intermediate-ca.crt'
+  register: _win_staged_ca_stats
+  check_mode: false
+
+- name: Import Swage Root CA into Windows LocalMachine\Root store
+  ansible.windows.win_certificate_store:
+    path: 'C:\ProgramData\swage-pki\swage-root-ca.crt'
+    store_location: LocalMachine
+    store_name: Root
+    state: present
+  when: not ansible_check_mode or _win_staged_ca_stats.results[0].stat.exists
+
+- name: Import Swage Intermediate CA into Windows LocalMachine\CA store
+  ansible.windows.win_certificate_store:
+    path: 'C:\ProgramData\swage-pki\swage-intermediate-ca.crt'
+    store_location: LocalMachine
+    store_name: CertificateAuthority
+    state: present
+  when: not ansible_check_mode or _win_staged_ca_stats.results[1].stat.exists
+
+- name: Sync Vault SSH Client CA, AuthorizedPrincipals, and system/user known_hosts
+  ansible.windows.win_powershell:
+    parameters:
+      UserCaPub: "{{ _win_vault_user_ca.content | trim }}"
+      HostCaPub: "{{ _win_vault_host_ca.content | trim }}"
+      Principals: "{{ windows_client_ssh_allowed_principals }}"
+      UserProfileDir: "{{ windows_client_user_profile }}"
+    script: |
+      param($UserCaPub, $HostCaPub, $Principals, $UserProfileDir)
+      $Ansible.Changed = $false
+      $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+
+      function Sync-Utf8File([string]$Path, [string]$Desired, [bool]$LockAdminAcl) {
+        $dir = Split-Path -Path $Path -Parent
+        if (-not (Test-Path $dir)) {
+          if (-not $Ansible.CheckMode) {
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+          }
+          $Ansible.Changed = $true
+        }
+        $current = if (Test-Path $Path) { [System.IO.File]::ReadAllText($Path) } else { $null }
+        if ($current -ne $Desired) {
+          if (-not $Ansible.CheckMode) {
+            [System.IO.File]::WriteAllText($Path, $Desired, $utf8NoBom)
+            if ($LockAdminAcl) {
+              $null = & icacls.exe $Path /inheritance:r /grant "*S-1-5-18:(F)" /grant "*S-1-5-32-544:(F)"
+              if ($LASTEXITCODE -ne 0) { throw "icacls failed for $Path" }
+            }
+          }
+          $Ansible.Changed = $true
+        }
+      }
+
+      Sync-Utf8File 'C:\ProgramData\ssh\trusted_user_ca_keys' ($UserCaPub + "`n") $true
+      $principalsText = (($Principals | ForEach-Object { $_.Trim() } | Where-Object { $_ }) -join "`n") + "`n"
+      Sync-Utf8File 'C:\ProgramData\ssh\authorized_principals' $principalsText $true
+
+      $hostCaLine = "@cert-authority * $HostCaPub"
+      foreach ($kh in @('C:\ProgramData\ssh\ssh_known_hosts', (Join-Path $UserProfileDir '.ssh\known_hosts'))) {
+        $existing = if (Test-Path $kh) { [System.IO.File]::ReadAllText($kh) } else { "" }
+        $lines = @($existing -split "`r?`n" | Where-Object { $_ -and ($_ -notmatch '^@cert-authority \* ssh-ed25519 ') })
+        $desired = (($lines + $hostCaLine) -join "`n") + "`n"
+        Sync-Utf8File $kh $desired $false
+      }
+
+- name: Ensure Vault SSH CA managed block is present in Windows sshd_config
+  ansible.windows.win_powershell:
+    script: |
+      $Ansible.Changed = $false
+      $cfgPath = 'C:\ProgramData\ssh\sshd_config'
+      $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+      $raw = [System.IO.File]::ReadAllText($cfgPath)
+
+      $begin = '# BEGIN SWAGE VAULT SSH MANAGED BLOCK'
+      $end   = '# END SWAGE VAULT SSH MANAGED BLOCK'
+      $block = @(
+        $begin
+        'PubkeyAuthentication yes'
+        'TrustedUserCAKeys C:/ProgramData/ssh/trusted_user_ca_keys'
+        'AuthorizedPrincipalsFile C:/ProgramData/ssh/authorized_principals'
+        $end
+      ) -join "`r`n"
+
+      $pattern = "(?ms)\r?\n?$([regex]::Escape($begin)).*?$([regex]::Escape($end))\r?\n?"
+      $clean = [regex]::Replace($raw, $pattern, "`r`n").TrimEnd()
+
+      $matchRegex = [regex]::new("(?m)^\s*Match\s+", [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+      $m = $matchRegex.Match($clean)
+      if ($m.Success) {
+        $before = $clean.Substring(0, $m.Index).TrimEnd()
+        $after  = $clean.Substring($m.Index)
+        $new = $before + "`r`n`r`n" + $block + "`r`n`r`n" + $after + "`r`n"
+      } else {
+        $new = $clean + "`r`n`r`n" + $block + "`r`n"
+      }
+
+      if ($new -ne $raw) {
+        if (-not $Ansible.CheckMode) {
+          [System.IO.File]::WriteAllText($cfgPath, $new, $utf8NoBom)
+        }
+        $Ansible.Changed = $true
+      }
+  notify: Validate and restart Windows sshd
+
+- name: Ensure OpenSSH Firewall rule is scoped to Homelab LAN and WireGuard subnets
+  ansible.windows.win_powershell:
+    parameters:
+      AllowedSubnets: "{{ windows_client_ssh_allowed_subnets }}"
+    script: |
+      param($AllowedSubnets)
+      $Ansible.Changed = $false
+      $ruleName = 'OpenSSH-Server-In-Homelab'
+      $desired = @($AllowedSubnets | Sort-Object)
+      $rule = Get-NetFirewallRule -Name $ruleName -ErrorAction SilentlyContinue
+      if (-not $rule) {
+        if (-not $Ansible.CheckMode) {
+          New-NetFirewallRule -Name $ruleName -DisplayName 'OpenSSH Server (Homelab LAN/WG)' `
+            -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort 22 `
+            -RemoteAddress $AllowedSubnets -Profile Any | Out-Null
+        }
+        $Ansible.Changed = $true
+      } else {
+        $addrFilter = $rule | Get-NetFirewallAddressFilter
+        $current = @($addrFilter.RemoteAddress | Sort-Object)
+        if (($rule.Enabled -ne 'True') -or (($current -join ',') -ne ($desired -join ','))) {
+          if (-not $Ansible.CheckMode) {
+            Set-NetFirewallRule -Name $ruleName -Enabled True -Direction Inbound -Action Allow -Profile Any | Out-Null
+            Set-NetFirewallAddressFilter -InputObject $addrFilter -RemoteAddress $AllowedSubnets | Out-Null
+          }
+          $Ansible.Changed = $true
+        }
+      }
+      $defaultRule = Get-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -ErrorAction SilentlyContinue
+      if ($defaultRule -and $defaultRule.Enabled -eq 'True') {
+        if (-not $Ansible.CheckMode) {
+          Disable-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' | Out-Null
+        }
+        $Ansible.Changed = $true
+      }

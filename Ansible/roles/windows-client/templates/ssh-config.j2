@@ -1,0 +1,20 @@
+# Managed by Ansible (roles/windows-client)
+# Homelab hosts use Vault SSH Host CA (trusted via C:\ProgramData\ssh\ssh_known_hosts
+# and %USERPROFILE%\.ssh\known_hosts). 1Password SSH Agent serves keys via Windows'
+# native openssh-ssh-agent named pipe when enabled in 1Password Settings > Developer.
+
+Host *.swage
+    User {{ windows_client_user }}
+
+Host knight warrior paladin barbarian
+    HostName %h.swage
+    User root
+
+Host ranger
+    HostName ranger.swage
+    Port 8022
+    User {{ windows_client_user }}
+
+Host github.com
+    User git
+    IdentitiesOnly no

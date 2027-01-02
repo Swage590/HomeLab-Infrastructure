@@ -1,0 +1,217 @@
+---
+# ============================================================================
+# Vault-signed SSH host certificates for Windows OpenSSH hosts (witch-w / wizard-w)
+# ============================================================================
+# Control-node-driven issuance (Windows hosts never hold Vault credentials).
+# Safe for dual-boot hosts sharing an IP with Linux (`witch` / `wizard`):
+#   * Connecting with `ansible_shell_type=powershell` fails immediately if the
+#     Linux partition is booted, and the first task explicitly asserts
+#     `ansible_facts['os_family'] == 'Windows'`.
+#   * Re-signs ONLY when the host cert is missing, signed by a different CA,
+#     or expires within `renew_before_days`.
+#
+# Usage (recommended via run-ansible.sh, which mints the Vault SSH client cert):
+#   ./run-ansible.sh --skip-sync -p playbooks/vault-host-certs-windows.yml -l witch-w
+#   ./run-ansible.sh --skip-sync -p playbooks/vault-host-certs-windows.yml
+
+- name: Sign and install Vault SSH host certificates on Windows hosts
+  hosts: "{{ target_group | default('windows') }}"
+  become: false
+  gather_facts: true
+  vars:
+    vault_addr: "https://vault.swage:8200"
+    vault_cacert: "{{ lookup('env', 'HOME') }}/.vault-ca.crt"
+    dns_suffix: swage
+    host_cert_ttl: "8760h"
+    renew_before_days: 30
+    # Bootstrap override: allow connecting before the host cert is installed.
+    # Subsequent `main.yml` runs use `[windows:vars]` (`StrictHostKeyChecking=yes`).
+    ansible_ssh_common_args: >-
+      -o IdentityAgent=none -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
+      {{ ('-o CertificateFile=' ~ ansible_vault_ssh_cert_file) if (ansible_vault_ssh_cert_file is defined and ansible_vault_ssh_cert_file | length > 0) else '' }}
+
+  tasks:
+    - name: Assert target is Windows (dual-boot safety guard)
+      ansible.builtin.assert:
+        that:
+          - ansible_facts['os_family'] == 'Windows'
+        fail_msg: "Target {{ inventory_hostname }} is not Windows; refusing to sign/install a Windows SSH host cert."
+
+    - name: Read Vault SSH host CA public key (control node)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        export VAULT_ADDR="{{ vault_addr }}"
+        if [ -f "{{ vault_cacert }}" ]; then
+          export VAULT_CACERT="{{ vault_cacert }}"
+        fi
+        vault read -field=public_key ssh-host-signer/config/ca
+      args:
+        executable: /bin/bash
+      delegate_to: localhost
+      run_once: true
+      register: _win_host_ca_pub_raw
+      changed_when: false
+      check_mode: false
+      no_log: true
+
+    - name: Compute Vault SSH host CA fingerprint (control node)
+      ansible.builtin.shell: |
+        printf '%s\n' '{{ _win_host_ca_pub_raw.stdout | trim }}' | ssh-keygen -lf - | awk '{print $2}'
+      args:
+        executable: /bin/bash
+      delegate_to: localhost
+      run_once: true
+      register: _win_host_ca_fp_raw
+      changed_when: false
+      check_mode: false
+
+    - name: Set Vault SSH host CA fingerprint fact
+      ansible.builtin.set_fact:
+        _win_host_ca_fp: "{{ _win_host_ca_fp_raw.stdout | trim }}"
+
+    - name: Inspect current Windows OpenSSH host key and certificate state
+      ansible.windows.win_powershell:
+        script: |
+          $sshDir = 'C:\ProgramData\ssh'
+          $pubPath  = Join-Path $sshDir 'ssh_host_ecdsa_key.pub'
+          $certPath = Join-Path $sshDir 'ssh_host_ecdsa_key-cert.pub'
+          $markPath = Join-Path $sshDir '.vault-host-cert-ca'
+          if (-not (Test-Path $pubPath)) {
+            throw "Windows OpenSSH host public key not found at $pubPath (run bootstrap-windows-ssh.ps1 first)."
+          }
+          $Ansible.Result.host_pub  = ([System.IO.File]::ReadAllText($pubPath)).Trim()
+          $Ansible.Result.host_cert = if (Test-Path $certPath) { ([System.IO.File]::ReadAllText($certPath)).Trim() } else { "" }
+          $Ansible.Result.ca_marker = if (Test-Path $markPath) { ([System.IO.File]::ReadAllText($markPath)).Trim() } else { "" }
+      register: _win_ssh_state
+      changed_when: false
+      check_mode: false
+
+    - name: Evaluate whether Windows host certificate requires signing or renewal (control node)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        MARK="{{ _win_ssh_state.result.ca_marker | default('') }}"
+        CERT="{{ _win_ssh_state.result.host_cert | default('') }}"
+        if [ -z "$CERT" ]; then
+          echo MISSING
+          exit 0
+        fi
+        if [ "$MARK" != "{{ _win_host_ca_fp }}" ]; then
+          echo MIGRATE
+          exit 0
+        fi
+        END=$(printf '%s\n' "$CERT" | ssh-keygen -L -f - 2>/dev/null | awk '/Valid:/{print $5; exit}')
+        [ -z "$END" ] && { echo MISSING; exit 0; }
+        END_E=$(date -d "$END" +%s 2>/dev/null || echo 0)
+        NOW_E=$(date +%s)
+        if [ $((END_E - NOW_E)) -lt $(( {{ renew_before_days }} * 86400 )) ]; then
+          echo EXPIRING
+        else
+          echo FRESH
+        fi
+      args:
+        executable: /bin/bash
+      delegate_to: localhost
+      register: _win_cert_status
+      changed_when: false
+      check_mode: false
+
+    - name: Report Windows host certificate status
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }}: {{ _win_cert_status.stdout | trim }}"
+
+    - name: Sign Windows OpenSSH host public key with Vault SSH CA (control node)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        export VAULT_ADDR="{{ vault_addr }}"
+        if [ -f "{{ vault_cacert }}" ]; then
+          export VAULT_CACERT="{{ vault_cacert }}"
+        fi
+        TMP_PUB="$(mktemp)"
+        trap 'rm -f "$TMP_PUB"' EXIT
+        printf '%s\n' '{{ _win_ssh_state.result.host_pub }}' > "$TMP_PUB"
+        SHORT="{{ inventory_hostname | lower }}"
+        PRINCIPALS="${SHORT},${SHORT}.{{ dns_suffix }}"
+        vault write -format=json ssh-host-signer/sign/host \
+          "public_key=@$TMP_PUB" \
+          "valid_principals=${PRINCIPALS}" \
+          cert_type=host ttl={{ host_cert_ttl }} \
+          | jq -r .data.signed_key
+      args:
+        executable: /bin/bash
+      delegate_to: localhost
+      register: _win_signed_cert
+      when: (_win_cert_status.stdout | trim) in ['MISSING', 'MIGRATE', 'EXPIRING']
+      no_log: true
+
+    - name: Install Vault-signed host certificate on Windows
+      ansible.windows.win_copy:
+        content: "{{ _win_signed_cert.stdout | trim }}\n"
+        dest: 'C:\ProgramData\ssh\ssh_host_ecdsa_key-cert.pub'
+      when:
+        - (_win_cert_status.stdout | trim) in ['MISSING', 'MIGRATE', 'EXPIRING']
+        - not ansible_check_mode
+      notify: Validate and restart Windows sshd
+
+    - name: Lock ACLs on Windows host certificate
+      ansible.windows.win_powershell:
+        script: |
+          $path = 'C:\ProgramData\ssh\ssh_host_ecdsa_key-cert.pub'
+          if (-not $Ansible.CheckMode) {
+            $null = & icacls.exe $path /inheritance:r /grant "*S-1-5-18:(F)" /grant "*S-1-5-32-544:(F)"
+            if ($LASTEXITCODE -ne 0) { throw "icacls failed for $path" }
+          }
+          $Ansible.Changed = $true
+      when: (_win_cert_status.stdout | trim) in ['MISSING', 'MIGRATE', 'EXPIRING']
+
+    - name: Configure HostKey and HostCertificate in Windows sshd_config (before Match blocks)
+      ansible.windows.win_powershell:
+        script: |
+          $Ansible.Changed = $false
+          $cfgPath = 'C:\ProgramData\ssh\sshd_config'
+          $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+          $raw = [System.IO.File]::ReadAllText($cfgPath)
+
+          $begin = '# BEGIN SWAGE VAULT HOST CERT BLOCK'
+          $end   = '# END SWAGE VAULT HOST CERT BLOCK'
+          $block = @(
+            $begin
+            'HostKey C:/ProgramData/ssh/ssh_host_ecdsa_key'
+            'HostCertificate C:/ProgramData/ssh/ssh_host_ecdsa_key-cert.pub'
+            $end
+          ) -join "`r`n"
+
+          $pattern = "(?ms)\r?\n?$([regex]::Escape($begin)).*?$([regex]::Escape($end))\r?\n?"
+          $clean = [regex]::Replace($raw, $pattern, "`r`n").TrimEnd()
+
+          $matchRegex = [regex]::new("(?m)^\s*Match\s+", [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+          $m = $matchRegex.Match($clean)
+          if ($m.Success) {
+            $before = $clean.Substring(0, $m.Index).TrimEnd()
+            $after  = $clean.Substring($m.Index)
+            $new = $before + "`r`n`r`n" + $block + "`r`n`r`n" + $after + "`r`n"
+          } else {
+            $new = $clean + "`r`n`r`n" + $block + "`r`n"
+          }
+
+          if ($new -ne $raw) {
+            if (-not $Ansible.CheckMode) {
+              [System.IO.File]::WriteAllText($cfgPath, $new, $utf8NoBom)
+            }
+            $Ansible.Changed = $true
+          }
+      notify: Validate and restart Windows sshd
+
+    - name: Record Vault host CA fingerprint marker on Windows
+      ansible.windows.win_copy:
+        content: "{{ _win_host_ca_fp }}\n"
+        dest: 'C:\ProgramData\ssh\.vault-host-cert-ca'
+      when: (_win_cert_status.stdout | trim) in ['MISSING', 'MIGRATE', 'EXPIRING']
+
+  handlers:
+    - name: Validate and restart Windows sshd
+      ansible.windows.win_powershell:
+        script: |
+          $sshd = Join-Path $env:WINDIR 'System32\OpenSSH\sshd.exe'
+          & $sshd -t -f 'C:\ProgramData\ssh\sshd_config'
+          if ($LASTEXITCODE -ne 0) { throw "sshd -t failed!" }
+          Restart-Service -Name sshd

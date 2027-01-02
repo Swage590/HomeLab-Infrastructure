@@ -1,0 +1,179 @@
+---
+# Idempotent Windows package installation via winget (`winget export` JSON diff
+# avoids terminal width truncation), plus native Hermes Desktop (.msixbundle)
+# and Google Antigravity CLI (`agy`).
+
+- name: Inventory currently installed winget package IDs
+  ansible.windows.win_powershell:
+    script: |
+      $winget = (Get-Command winget.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1)
+      if (-not $winget) {
+        $winget = Get-ChildItem "$env:ProgramFiles\WindowsApps\Microsoft.DesktopAppInstaller_*_x64__8wekyb3d8bbwe\winget.exe" -ErrorAction SilentlyContinue |
+          Sort-Object FullName -Descending | Select-Object -ExpandProperty FullName -First 1
+      }
+      if (-not $winget) {
+        throw "winget.exe not found on target host."
+      }
+      $tmpJson = Join-Path $env:TEMP ("ansible-winget-" + [guid]::NewGuid().ToString("N") + ".json")
+      try {
+        & $winget export --output $tmpJson --accept-source-agreements --disable-interactivity | Out-Null
+        $ids = @()
+        if (Test-Path $tmpJson) {
+          $parsed = Get-Content $tmpJson -Raw | ConvertFrom-Json
+          foreach ($src in $parsed.Sources) {
+            foreach ($p in $src.Packages) {
+              if ($p.PackageIdentifier) { $ids += $p.PackageIdentifier }
+            }
+          }
+        }
+        $Ansible.Result.winget_exe = $winget
+        $Ansible.Result.installed_ids = @($ids | Sort-Object -Unique)
+      } finally {
+        if (Test-Path $tmpJson) { Remove-Item $tmpJson -Force -ErrorAction SilentlyContinue }
+      }
+  register: _win_winget_state
+  changed_when: false
+  check_mode: false
+
+- name: Compute missing winget packages
+  ansible.builtin.set_fact:
+    _win_winget_installed_lower: "{{ (_win_winget_state.result.installed_ids | default([])) | map('lower') | list }}"
+
+- name: Build missing winget package list
+  ansible.builtin.set_fact:
+    _win_missing_winget_packages: >-
+      {%- set missing = [] -%}
+      {%- for pkg in windows_client_winget_packages -%}
+        {%- if (pkg | lower) not in _win_winget_installed_lower -%}
+          {%- set _ = missing.append(pkg) -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ missing }}
+
+- name: Install missing packages via winget
+  ansible.windows.win_powershell:
+    parameters:
+      WingetExe: "{{ _win_winget_state.result.winget_exe }}"
+      PackageId: "{{ item }}"
+    script: |
+      param($WingetExe, $PackageId)
+      if ($Ansible.CheckMode) {
+        $Ansible.Changed = $true
+        $Ansible.Result.msg = "Would install $PackageId via winget"
+        return
+      }
+      $out = & $WingetExe install --id $PackageId --exact --silent `
+        --accept-package-agreements --accept-source-agreements --disable-interactivity 2>&1
+      $rc = $LASTEXITCODE
+      # 0 = installed; -1978335189 (0x8A15002B) = already installed / no applicable update
+      if ($rc -eq -1978335189) {
+        $Ansible.Changed = $false
+        return
+      }
+      if ($rc -ne 0) {
+        throw "winget install '$PackageId' failed (exit $rc): $($out -join "`n")"
+      }
+      $Ansible.Changed = $true
+  loop: "{{ _win_missing_winget_packages }}"
+  loop_control:
+    label: "{{ item }}"
+
+# --- Native Hermes Desktop (NousResearch/hermes-agent Windows x64 MSIX) -----
+- name: Ensure Hermes Desktop is installed
+  when: windows_client_install_hermes_desktop | bool
+  block:
+    - name: Check whether Hermes Desktop Appx package is already installed
+      ansible.windows.win_powershell:
+        script: |
+          $pkg = Get-AppxPackage | Where-Object {
+            $_.Name -like '*Hermes*' -or $_.PackageFamilyName -like '*NousResearch*'
+          } | Select-Object -First 1
+          $Ansible.Result.installed = [bool]$pkg
+          if ($pkg) { $Ansible.Result.version = $pkg.Version }
+      register: _win_hermes_pkg
+      changed_when: false
+      check_mode: false
+
+    - name: Resolve latest Hermes Desktop Windows x64 MSIX URL (control node)
+      ansible.builtin.uri:
+        url: "https://api.github.com/repos/NousResearch/hermes-agent/releases/latest"
+        return_content: true
+        headers:
+          Accept: "application/vnd.github+json"
+          User-Agent: "swage-homelab-ansible"
+      delegate_to: localhost
+      register: _win_hermes_release
+      check_mode: false
+      when:
+        - not (_win_hermes_pkg.result.installed | default(false) | bool)
+        - windows_client_hermes_msix_url | default('') | length == 0
+
+    - name: Set resolved Hermes Desktop MSIX URL
+      ansible.builtin.set_fact:
+        _win_hermes_msix_url: >-
+          {{
+            windows_client_hermes_msix_url
+            if (windows_client_hermes_msix_url | default('') | length > 0)
+            else ((_win_hermes_release.json.body | default('')) | regex_search('https://[^\s\)\"]+win-x64\.msixbundle') | default(''))
+          }}
+      when: not (_win_hermes_pkg.result.installed | default(false) | bool)
+
+    - name: Download and install Hermes Desktop (.msixbundle)
+      ansible.windows.win_powershell:
+        parameters:
+          DownloadUrl: "{{ _win_hermes_msix_url }}"
+        script: |
+          param($DownloadUrl)
+          if (-not $DownloadUrl) {
+            throw "Could not resolve Hermes Desktop win-x64.msixbundle URL from GitHub release."
+          }
+          if ($Ansible.CheckMode) {
+            $Ansible.Changed = $true
+            $Ansible.Result.msg = "Would download and install Hermes Desktop from $DownloadUrl"
+            return
+          }
+          $tmpFile = Join-Path $env:TEMP ("HermesDesktop-" + [guid]::NewGuid().ToString("N") + ".msixbundle")
+          try {
+            Invoke-WebRequest -Uri $DownloadUrl -OutFile $tmpFile -UseBasicParsing
+            Add-AppxPackage -Path $tmpFile
+            $Ansible.Changed = $true
+          } finally {
+            if (Test-Path $tmpFile) { Remove-Item $tmpFile -Force -ErrorAction SilentlyContinue }
+          }
+      when:
+        - not (_win_hermes_pkg.result.installed | default(false) | bool)
+        - (_win_hermes_msix_url | default('')) | length > 0
+
+# --- Google Antigravity CLI (`agy`) -----------------------------------------
+- name: Ensure Google Antigravity CLI (agy) is installed
+  when: windows_client_install_antigravity_cli | bool
+  block:
+    - name: Check whether Antigravity CLI (agy) is already installed
+      ansible.windows.win_powershell:
+        parameters:
+          UserProfileDir: "{{ windows_client_user_profile }}"
+        script: |
+          param($UserProfileDir)
+          $found = (Get-Command agy -ErrorAction SilentlyContinue) -or
+            (Test-Path (Join-Path $UserProfileDir '.local\bin\agy.exe')) -or
+            (Test-Path (Join-Path $UserProfileDir 'AppData\Local\Programs\antigravity-cli\agy.exe'))
+          $Ansible.Result.installed = [bool]$found
+      register: _win_agy_cli
+      changed_when: false
+      check_mode: false
+
+    - name: Install Antigravity CLI via official Windows installer
+      ansible.windows.win_powershell:
+        parameters:
+          InstallUrl: "{{ windows_client_antigravity_cli_install_url }}"
+        script: |
+          param($InstallUrl)
+          if ($Ansible.CheckMode) {
+            $Ansible.Changed = $true
+            $Ansible.Result.msg = "Would install Antigravity CLI from $InstallUrl"
+            return
+          }
+          $scriptText = Invoke-RestMethod -Uri $InstallUrl -UseBasicParsing
+          Invoke-Expression $scriptText
+          $Ansible.Changed = $true
+      when: not (_win_agy_cli.result.installed | default(false) | bool)

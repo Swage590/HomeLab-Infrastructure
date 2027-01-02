@@ -47,6 +47,11 @@ groups:
   jumpbox:
     jumpbox_kubeconfig: "op-doc://Home Lab/Kubeconfig: Swage"
 
+  # Scoped to Windows dual-boot workstations (witch-w, future wizard-w) — used
+  # only to extract public k3s cluster endpoint + CA for OIDC kubelogin config.
+  windows:
+    jumpbox_kubeconfig: "op-doc://Home Lab/Kubeconfig: Swage"
+
   # Scoped to Hermes management VM (dedicated hermes-system ServiceAccount kubeconfig
   # + Lookout dead-man's-switch heartbeat token)
   hermes_mgmt:
@@ -75,6 +80,7 @@ hosts:
   vault: "Ansible"
   exclude_groups:
     - ipa_enrolled
+    - windows
   static_vars: {}
   dynamic_vars:
     ansible_user: "username"

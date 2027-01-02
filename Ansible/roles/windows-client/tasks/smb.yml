@@ -1,0 +1,61 @@
+---
+# Persistent SMB share mapping (\\smb.swage\<smb_share_name> -> Z:\) using
+# Windows Credential Manager + HKCU:\Network\<DriveLetter> so Explorer mounts
+# the share automatically across logins and reboots.
+
+- name: Configure persistent SMB share mapping
+  when:
+    - windows_client_smb_enabled | bool
+    - smb_share_name is defined
+    - smb_user_name is defined
+    - smb_user_password is defined
+  block:
+    - name: Store SMB credentials in Windows Credential Manager
+      ansible.windows.win_powershell:
+        parameters:
+          SmbHost: "{{ windows_client_smb_host }}"
+          SmbUser: "{{ smb_user_name }}"
+          SmbPass: "{{ smb_user_password }}"
+        script: |
+          param($SmbHost, $SmbUser, $SmbPass)
+          $Ansible.Changed = $false
+          $existing = (& cmdkey.exe /list:$SmbHost 2>&1 | Out-String)
+          $hasEntry = ($existing -match [regex]::Escape($SmbHost)) -and ($existing -match [regex]::Escape($SmbUser))
+          if (-not $hasEntry) {
+            if (-not $Ansible.CheckMode) {
+              & cmdkey.exe "/add:$SmbHost" "/user:$SmbUser" "/pass:$SmbPass" | Out-Null
+              if ($LASTEXITCODE -ne 0) { throw "cmdkey failed for $SmbHost (exit $LASTEXITCODE)" }
+            }
+            $Ansible.Changed = $true
+          }
+      no_log: true
+
+    - name: Ensure persistent Explorer network drive mapping in HKCU:\Network
+      ansible.windows.win_powershell:
+        parameters:
+          DriveLetter: "{{ windows_client_smb_drive_letter | upper | regex_replace(':$', '') }}"
+          RemotePath: "\\\\{{ windows_client_smb_host }}\\{{ smb_share_name }}"
+          SmbUser: "{{ smb_user_name }}"
+        script: |
+          param($DriveLetter, $RemotePath, $SmbUser)
+          $Ansible.Changed = $false
+          $regPath = "HKCU:\Network\$DriveLetter"
+          $curRemote = $null
+          if (Test-Path $regPath) {
+            $props = Get-ItemProperty -Path $regPath -ErrorAction SilentlyContinue
+            if ($props) { $curRemote = $props.RemotePath }
+          }
+          if ($curRemote -ne $RemotePath) {
+            if (-not $Ansible.CheckMode) {
+              if (-not (Test-Path $regPath)) {
+                New-Item -Path $regPath -Force | Out-Null
+              }
+              Set-ItemProperty -Path $regPath -Name RemotePath -Value $RemotePath -Type String
+              Set-ItemProperty -Path $regPath -Name UserName -Value $SmbUser -Type String
+              Set-ItemProperty -Path $regPath -Name ProviderName -Value 'Microsoft Windows Network' -Type String
+              Set-ItemProperty -Path $regPath -Name ProviderType -Value 131072 -Type DWord
+              Set-ItemProperty -Path $regPath -Name ConnectionType -Value 1 -Type DWord
+              Set-ItemProperty -Path $regPath -Name DeferFlags -Value 4 -Type DWord
+            }
+            $Ansible.Changed = $true
+          }

@@ -1,0 +1,46 @@
+---
+# Reusable Windows workstation configuration role (witch-w / future wizard-w).
+# Connects via Windows OpenSSH + PowerShell as a local Administrator (become=false).
+
+- name: Assert target is Windows (dual-boot safety guard)
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['os_family'] == 'Windows'
+    fail_msg: "roles/windows-client only supports Windows workstations (refusing to run on {{ ansible_facts['os_family'] | default('unknown') }})."
+  tags:
+    - always
+
+- name: Configure Vault PKI root/intermediate trust and OpenSSH CA
+  ansible.builtin.include_tasks:
+    file: certificates.yml
+    apply:
+      tags: [windows-client, windows-certs, certificates]
+  tags: [windows-client, windows-certs, certificates]
+
+- name: Install core and Omarchy-parity applications (winget, Hermes Desktop, Antigravity CLI)
+  ansible.builtin.include_tasks:
+    file: packages.yml
+    apply:
+      tags: [windows-client, windows-packages]
+  tags: [windows-client, windows-packages]
+
+- name: Configure Windows jumpbox environment (Git, 1Password SSH, Vault, OIDC kubeconfig, Antigravity)
+  ansible.builtin.include_tasks:
+    file: jumpbox.yml
+    apply:
+      tags: [windows-client, windows-jumpbox, git, kubeconfig, antigravity]
+  tags: [windows-client, windows-jumpbox, git, kubeconfig, antigravity]
+
+- name: Configure desktop apps (Brave policies, Fluxer settings, Homelab web-app shortcuts)
+  ansible.builtin.include_tasks:
+    file: desktop.yml
+    apply:
+      tags: [windows-client, windows-desktop, windows-browser, windows-fluxer, windows-webapps]
+  tags: [windows-client, windows-desktop, windows-browser, windows-fluxer, windows-webapps]
+
+- name: Configure persistent Sharedrive SMB mapping (Z:\)
+  ansible.builtin.include_tasks:
+    file: smb.yml
+    apply:
+      tags: [windows-client, windows-smb]
+  tags: [windows-client, windows-smb]

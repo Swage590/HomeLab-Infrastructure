@@ -1,0 +1,112 @@
+---
+# Windows desktop parity with roles/omarchy-client:
+#   - Brave managed policies (hardware acceleration + 1Password extension)
+#   - Fluxer Desktop settings.json (coal theme + tray behavior)
+#   - Homelab Brave web-app shortcuts in Start Menu
+
+- name: Enforce Brave hardware acceleration via Windows managed policy
+  ansible.windows.win_regedit:
+    path: 'HKLM:\SOFTWARE\Policies\BraveSoftware\Brave'
+    name: HardwareAccelerationModeEnabled
+    data: 1
+    type: dword
+  when: windows_client_brave_hardware_acceleration | bool
+
+- name: Force-install 1Password browser extension in Brave via Windows managed policy
+  ansible.windows.win_regedit:
+    path: 'HKLM:\SOFTWARE\Policies\BraveSoftware\Brave\ExtensionInstallForcelist'
+    name: "1"
+    data: "{{ windows_client_1password_extension_id }};https://clients2.google.com/service/update2/crx"
+    type: string
+  when: windows_client_1password_browser_extension | bool
+
+- name: Configure Fluxer Desktop user settings (%APPDATA%\fluxer\settings.json)
+  when: windows_client_fluxer_enabled | bool
+  ansible.windows.win_powershell:
+    parameters:
+      UserProfileDir: "{{ windows_client_user_profile }}"
+      PrebootTheme: "{{ windows_client_fluxer_preboot_theme }}"
+      ShowTrayIcon: "{{ windows_client_fluxer_show_tray_icon | bool }}"
+      CloseToTray: "{{ windows_client_fluxer_close_to_tray | bool }}"
+    script: |
+      param($UserProfileDir, $PrebootTheme, $ShowTrayIcon, $CloseToTray)
+      $Ansible.Changed = $false
+      $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+      $dir = Join-Path $UserProfileDir 'AppData\Roaming\fluxer'
+      $path = Join-Path $dir 'settings.json'
+
+      $existingRaw = if (Test-Path $path) { [System.IO.File]::ReadAllText($path) } else { "" }
+      $data = @{}
+      if ($existingRaw.Trim().Length -gt 0) {
+        $parsed = $existingRaw | ConvertFrom-Json
+        foreach ($prop in $parsed.PSObject.Properties) {
+          $data[$prop.Name] = $prop.Value
+        }
+      }
+
+      $winBehavior = @{}
+      if ($data.ContainsKey('window_behavior') -and $null -ne $data['window_behavior']) {
+        foreach ($prop in $data['window_behavior'].PSObject.Properties) {
+          $winBehavior[$prop.Name] = $prop.Value
+        }
+      }
+
+      $needsWrite = $false
+      if ($data['preboot_theme'] -ne $PrebootTheme) {
+        $data['preboot_theme'] = $PrebootTheme
+        $needsWrite = $true
+      }
+      if ($winBehavior['showTrayIcon'] -ne [bool]$ShowTrayIcon) {
+        $winBehavior['showTrayIcon'] = [bool]$ShowTrayIcon
+        $needsWrite = $true
+      }
+      if ($winBehavior['closeToTrayV2'] -ne [bool]$CloseToTray) {
+        $winBehavior['closeToTrayV2'] = [bool]$CloseToTray
+        $needsWrite = $true
+      }
+      $data['window_behavior'] = $winBehavior
+
+      if ($needsWrite -or (-not (Test-Path $path))) {
+        $json = ($data | ConvertTo-Json -Depth 10) + "`n"
+        if (-not $Ansible.CheckMode) {
+          if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+          [System.IO.File]::WriteAllText($path, $json, $utf8NoBom)
+        }
+        $Ansible.Changed = $true
+      }
+
+- name: Locate Brave Browser executable for Homelab web-app shortcuts
+  ansible.windows.win_powershell:
+    parameters:
+      UserProfileDir: "{{ windows_client_user_profile }}"
+    script: |
+      param($UserProfileDir)
+      $candidates = @(
+        'C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe',
+        'C:\Program Files (x86)\BraveSoftware\Brave-Browser\Application\brave.exe',
+        (Join-Path $UserProfileDir 'AppData\Local\BraveSoftware\Brave-Browser\Application\brave.exe')
+      )
+      $found = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+      $Ansible.Result.brave_exe = if ($found) { $found } else { "" }
+  register: _win_brave_path
+  changed_when: false
+  check_mode: false
+
+- name: Create Homelab Start Menu web-app shortcuts (Brave --app mode)
+  when: (_win_brave_path.result.brave_exe | default('')) | length > 0
+  block:
+    - name: Ensure Homelab Start Menu folder exists
+      ansible.windows.win_file:
+        path: "{{ windows_client_user_profile }}\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Homelab"
+        state: directory
+
+    - name: Deploy Brave web-app Start Menu shortcuts
+      community.windows.win_shortcut:
+        src: "{{ _win_brave_path.result.brave_exe }}"
+        arguments: "--app={{ item.url }}"
+        dest: "{{ windows_client_user_profile }}\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Homelab\\{{ item.name }}.lnk"
+        description: "{{ item.name }} (Homelab Web App)"
+        icon: "{{ _win_brave_path.result.brave_exe }},0"
+      loop: "{{ windows_client_webapps }}"
+      loop_control:
+        label: "{{ item.name }}"

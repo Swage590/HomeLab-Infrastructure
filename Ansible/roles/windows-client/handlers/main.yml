@@ -1,0 +1,10 @@
+---
+- name: Validate and restart Windows sshd
+  ansible.windows.win_powershell:
+    script: |
+      $sshd = Join-Path $env:WINDIR 'System32\OpenSSH\sshd.exe'
+      & $sshd -t -f 'C:\ProgramData\ssh\sshd_config'
+      if ($LASTEXITCODE -ne 0) {
+        throw "sshd -t validation failed!"
+      }
+      Restart-Service -Name sshd

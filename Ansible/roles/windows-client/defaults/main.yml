@@ -1,0 +1,105 @@
+---
+# Reusable Windows workstation configuration role (witch-w, future wizard-w).
+# Mirrors roles/certificates + roles/jumpbox + roles/omarchy-client + SMB share.
+
+windows_client_user: "{{ ansible_user | default('swage') }}"
+windows_client_user_profile: "C:\\Users\\{{ windows_client_user }}"
+
+# --- Vault PKI & OpenSSH CA Trust -------------------------------------------
+vault_pki_addr: "https://vault.swage:8200"
+vault_ca_cert_path: "{{ lookup('env', 'HOME') }}/.vault-ca.crt"
+windows_client_ssh_allowed_principals:
+  - swage
+windows_client_ssh_allowed_subnets:
+  - "10.59.20.0/24"
+  - "10.59.21.0/24"
+
+# --- Core & Omarchy-Parity Applications (winget) ----------------------------
+# All package IDs verified against microsoft/winget-pkgs.
+# Wallpaper Engine is installed natively via Steam (AppID 431960).
+windows_client_winget_packages:
+  # Security & password management
+  - AgileBits.1Password
+  - AgileBits.1Password.CLI
+  # Jumpbox / DevOps CLI tooling
+  - Git.Git
+  - GitHub.cli
+  - Hashicorp.Vault
+  - Hashicorp.Terraform
+  - Kubernetes.kubectl
+  - int128.kubelogin
+  - Derailed.k9s
+  - Google.CloudSDK
+  - Microsoft.PowerShell
+  - Microsoft.WindowsTerminal
+  - 7zip.7zip
+  - Python.Python.3.13
+  - PuTTY.PuTTY
+  # Desktop / Omarchy parity
+  - Brave.Brave
+  - Obsidian.Obsidian
+  - Valve.Steam
+  - VideoLAN.VLC
+  - OpenWhisperSystems.Signal
+  - SoftFever.OrcaSlicer
+  - Discord.Discord
+  - Fluxer.Fluxer
+  - Google.Antigravity
+
+# Native Hermes Desktop (NousResearch/hermes-agent Windows x64 MSIX bundle).
+# Leave windows_client_hermes_msix_url empty to auto-resolve the latest stable
+# release from GitHub, or pin an explicit URL if desired.
+windows_client_install_hermes_desktop: true
+windows_client_hermes_msix_url: ""
+
+# Google Antigravity CLI (`agy`) via official Windows PowerShell installer.
+windows_client_install_antigravity_cli: true
+windows_client_antigravity_cli_install_url: "https://antigravity.google/cli/install.ps1"
+
+# --- Jumpbox / Git / SSH / Kubeconfig / Antigravity -------------------------
+windows_client_git_signing_enabled: true
+windows_client_git_signing_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHNVigjWD/3m7VN4DxPG8nadvsq6eBb/NBNH0iomRVih"
+windows_client_git_ssh_enabled: true
+windows_client_git_ssh_github_owner: "Swage590"
+
+windows_client_1password_ssh_agent: true
+windows_client_1password_ssh_vault: "Home Lab"
+
+windows_client_kubeconfig_oidc_enabled: true
+windows_client_kubeconfig_oidc_issuer_url: "https://auth.swages.net/application/o/k3s/"
+windows_client_kubeconfig_oidc_client_id: "k3s-oidc"
+windows_client_kubeconfig_oidc_scopes:
+  - profile
+  - email
+  - offline_access
+
+# Local Obsidian Sync vault path on Windows (used by Antigravity skills.json & rules)
+windows_client_obsidian_vault_path: "{{ windows_client_user_profile }}\\Documents\\Cloud Sync Vault"
+windows_client_antigravity_skills_dir: "{{ windows_client_obsidian_vault_path }}\\Hermes Skills"
+windows_client_antigravity_skills_exclude: []
+
+# --- Desktop / Browser / Fluxer / Web Apps (Omarchy parity) -----------------
+windows_client_brave_hardware_acceleration: true
+windows_client_1password_browser_extension: true
+windows_client_1password_extension_id: "aeblfdkhhhdcdjpifhhbdiojplfjncoa"
+
+windows_client_fluxer_enabled: true
+windows_client_fluxer_preboot_theme: "coal"
+windows_client_fluxer_show_tray_icon: true
+windows_client_fluxer_close_to_tray: true
+
+windows_client_webapps:
+  - name: "WhatsApp"
+    url: "https://web.whatsapp.com/"
+  - name: "BookStack"
+    url: "https://bookstack.swages.cloud/"
+  - name: "Home Assistant (HA)"
+    url: "https://ha.swages.net/"
+  - name: "Hermes Dashboard"
+    url: "https://hermes.swages.net/"
+
+# --- SMB Share Mapping (\\smb.swage\<smb_share_name> -> Z:) -----------------
+windows_client_smb_enabled: true
+windows_client_smb_host: "smb.swage"
+windows_client_smb_drive_letter: "Z"
+# smb_share_name, smb_user_name, smb_user_password come from group_vars/all/vault.yml

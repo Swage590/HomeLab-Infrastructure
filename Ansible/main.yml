@@ -1,7 +1,8 @@
 # Initial Wave of Configuration
 
-# Universal trust anchors (safe on all hosts: Ubuntu, Arch, Rocky, Debian/Proxmox, Termux)
-- hosts: all
+# Universal trust anchors (safe on all POSIX hosts: Ubuntu, Arch, Rocky, Debian/Proxmox, Termux).
+# Windows hosts manage trust stores and Vault SSH CA via the dedicated `windows-client` play below.
+- hosts: all:!windows
   roles:
     - role: certificates
       become: "{{ not (is_termux | default(false) | bool) }}"
@@ -220,3 +221,11 @@
   roles:
     - role: crowdsec-agent
       tags: crowdsec-agent
+
+# Windows dual-boot workstations (witch-w / future wizard-w) over OpenSSH + PowerShell.
+# Uses Vault SSH client certs and local Administrator elevation (ansible_become=false).
+- hosts: windows
+  become: false
+  roles:
+    - role: windows-client
+      tags: windows-client

@@ -9,6 +9,8 @@ omarchy_client_pacman_packages:
   - brave-bin
   - signal-desktop
   - 1password
+  - obsidian
+  - hermes-desktop
   - vlc
   - vlc-plugins-all
   # Optional runtime dependencies for linux-wallpaperengine + GUI
