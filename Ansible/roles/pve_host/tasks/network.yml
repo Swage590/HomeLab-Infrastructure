@@ -1,0 +1,19 @@
+---
+# Ensure Proxmox VE primary bridge (`vmbr0`) is VLAN-aware so guests can attach
+# to tagged VLANs (e.g. `Sandbox` VLAN 99 for isolated friend VMs) without
+# disturbing existing untagged `Main` (VLAN 20) traffic or host-specific NIC names.
+- name: Enable VLAN-aware bridge settings on {{ pve_vlan_bridge }}
+  ansible.builtin.replace:
+    path: /etc/network/interfaces
+    regexp: '(?m)^(iface {{ pve_vlan_bridge | regex_escape }} inet static\n(?:[ \t]+[^\n]*\n)*?[ \t]+bridge-fd [^\n]+\n)(?![ \t]+bridge-vlan-aware\b)'
+    replace: "\\1\tbridge-vlan-aware yes\n\tbridge-vids {{ pve_vlan_bridge_vids }}\n"
+    backup: true
+  notify: Reload PVE network interfaces
+
+- name: Ensure bridge-vids matches desired VLAN range on {{ pve_vlan_bridge }}
+  ansible.builtin.replace:
+    path: /etc/network/interfaces
+    regexp: '(?m)^(iface {{ pve_vlan_bridge | regex_escape }} inet static\n(?:[ \t]+[^\n]*\n)*?[ \t]+bridge-vlan-aware yes\n[ \t]+bridge-vids )[^\n]+$'
+    replace: '\g<1>{{ pve_vlan_bridge_vids }}'
+    backup: true
+  notify: Reload PVE network interfaces

@@ -6,6 +6,14 @@
       tags: [pve_fqdn, pve_host]
   tags: [pve_fqdn, pve_host]
 
+- name: Configure VLAN-aware networking on vmbr0
+  ansible.builtin.include_tasks:
+    file: network.yml
+    apply:
+      tags: [pve_network, pve_host]
+  when: pve_vlan_bridge_enabled | bool
+  tags: [pve_network, pve_host]
+
 - name: Configure Vault Agent (SSH host certs + PVE TLS certs)
   ansible.builtin.include_tasks:
     file: vault-agent.yml

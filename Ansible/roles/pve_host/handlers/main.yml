@@ -23,3 +23,7 @@
   ansible.builtin.systemd:
     name: fwupd
     state: restarted
+
+- name: Reload PVE network interfaces
+  ansible.builtin.command: ifreload -a
+  changed_when: true

@@ -8,6 +8,11 @@ pve_vault_tls_role: "pki_int/issue/proxmox-tls"
 pve_vault_tls_ttl: "2160h"        # 90d; Vault Agent pkiCert auto-renews at ~2/3 TTL
 pve_dns_suffix: "swage"
 
+# Proxmox primary bridge VLAN-awareness (supports tagged VLANs like Sandbox VLAN 99)
+pve_vlan_bridge_enabled: true
+pve_vlan_bridge: "vmbr0"
+pve_vlan_bridge_vids: "2-4094"
+
 # Authentik OIDC Realm configuration (cluster-wide in /etc/pve/domains.cfg)
 pve_oidc_enabled: true
 pve_oidc_realm: "authentik"
