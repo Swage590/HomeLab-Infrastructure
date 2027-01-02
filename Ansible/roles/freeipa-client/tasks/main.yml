@@ -245,6 +245,20 @@
         line: 'sudoers:         files sss'
         state: present
 
+    # Ubuntu 26.04 ships sudo-rs as the default /usr/bin/sudo alternative
+    # (priority 50 vs sudo.ws priority 40). sudo-rs does NOT support libsss-sudo
+    # / FreeIPA SSSD sudo rules, breaking interactive `sudo` for FreeIPA users.
+    - name: Check if /usr/bin/sudo.ws is installed
+      ansible.builtin.stat:
+        path: /usr/bin/sudo.ws
+      register: _sudo_ws_stat
+
+    - name: Point /usr/bin/sudo alternative at /usr/bin/sudo.ws for SSSD sudo support
+      community.general.alternatives:
+        name: sudo
+        path: /usr/bin/sudo.ws
+      when: _sudo_ws_stat.stat.exists
+
 # ---------------------------------------------------------------------------
 # 4. sshd preservation (Vault SSH CA trust + PAM)
 # ---------------------------------------------------------------------------
