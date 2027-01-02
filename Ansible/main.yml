@@ -273,3 +273,13 @@
     - role: hermes-user
       become: true
       tags: hermes-user
+
+# CrowdSec Phase 1C — Host log agents (sshd) + nftables firewall bouncers
+# pointing at central k3s LAPI (http://10.59.20.73:8080/). k3s nodes hook BOTH
+# `input` and `forward` so MetalLB DNAT traffic (:443, :2222) is dropped at
+# kernel level; standalone Ubuntu VMs/bare-metal hook `input`.
+- hosts: k8s, mage, general, vault, onepassword_connect
+  become: true
+  roles:
+    - role: crowdsec-agent
+      tags: crowdsec-agent

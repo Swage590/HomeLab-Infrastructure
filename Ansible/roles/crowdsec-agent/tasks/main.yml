@@ -1,0 +1,209 @@
+---
+# ============================================================================
+# CrowdSec Host Agent + nftables Firewall Bouncer (Central k3s LAPI)
+# ============================================================================
+# - Fetches bouncerKeyFirewall + registrationToken ONCE on control node from
+#   Vault KV (kv/homelab/crowdsec) with no_log end-to-end.
+# - Host agent parses local journald/sshd logs and reports to k3s LAPI (.73).
+# - nftables firewall bouncer pulls global decisions (community blocklist +
+#   Traefik + Warpgate + host sshd bans) and drops banned IPs at kernel level
+#   (hooks: input + forward on k3s nodes; input on standalone Ubuntu hosts).
+
+- name: Fetch CrowdSec credentials from Vault KV (control node)
+  delegate_to: localhost
+  run_once: true
+  become: false
+  check_mode: false
+  no_log: true
+  block:
+    - name: Read firewall bouncer key from Vault KV
+      ansible.builtin.command:
+        argv:
+          - vault
+          - kv
+          - get
+          - -field=bouncerKeyFirewall
+          - "{{ crowdsec_vault_kv_path }}"
+      environment:
+        VAULT_CACERT: "{{ crowdsec_vault_ca_cert }}"
+      register: _cs_bouncer_kv
+      changed_when: false
+
+    - name: Read LAPI agent registration token from Vault KV
+      ansible.builtin.command:
+        argv:
+          - vault
+          - kv
+          - get
+          - -field=registrationToken
+          - "{{ crowdsec_vault_kv_path }}"
+      environment:
+        VAULT_CACERT: "{{ crowdsec_vault_ca_cert }}"
+      register: _cs_reg_kv
+      changed_when: false
+
+    - name: Cache CrowdSec secrets as control-node facts
+      ansible.builtin.set_fact:
+        _crowdsec_bouncer_key: "{{ _cs_bouncer_kv.stdout | trim }}"
+        _crowdsec_reg_token: "{{ _cs_reg_kv.stdout | trim }}"
+
+- name: Ensure APT prerequisites and keyrings directory exist
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - curl
+      - gnupg
+      - nftables
+    state: present
+    update_cache: true
+
+- name: Ensure /etc/apt/keyrings exists
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Download CrowdSec packagecloud GPG key
+  ansible.builtin.get_url:
+    url: https://packagecloud.io/crowdsec/crowdsec/gpgkey
+    dest: /etc/apt/keyrings/crowdsec_crowdsec.asc
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Dearmor CrowdSec GPG key
+  ansible.builtin.command:
+    argv:
+      - gpg
+      - --dearmor
+      - --yes
+      - -o
+      - /etc/apt/keyrings/crowdsec_crowdsec-archive-keyring.gpg
+      - /etc/apt/keyrings/crowdsec_crowdsec.asc
+    creates: /etc/apt/keyrings/crowdsec_crowdsec-archive-keyring.gpg
+
+- name: Configure CrowdSec APT repository
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/crowdsec_crowdsec.list
+    content: |
+      deb [signed-by=/etc/apt/keyrings/crowdsec_crowdsec-archive-keyring.gpg] https://packagecloud.io/crowdsec/crowdsec/ubuntu/ {{ crowdsec_apt_codename }} main
+    owner: root
+    group: root
+    mode: "0644"
+  register: _cs_apt_repo
+
+- name: Update APT cache after adding CrowdSec repo
+  ansible.builtin.apt:
+    update_cache: true
+  when: _cs_apt_repo.changed
+
+# --- CrowdSec Host Agent (log shipper -> central k3s LAPI) ------------------
+- name: Configure CrowdSec host log agent
+  when: crowdsec_agent_enabled | bool
+  block:
+    - name: Install crowdsec package
+      ansible.builtin.apt:
+        name: crowdsec
+        state: present
+      environment:
+        DEBIAN_FRONTEND: noninteractive
+
+    - name: Disable local LAPI server on host agents (use central k3s LAPI)
+      ansible.builtin.copy:
+        dest: /etc/crowdsec/config.yaml.local
+        content: |
+          # Managed by Ansible (roles/crowdsec-agent)
+          api:
+            server:
+              enable: false
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart crowdsec
+
+    - name: Check current LAPI credentials file
+      ansible.builtin.slurp:
+        path: /etc/crowdsec/local_api_credentials.yaml
+      register: _cs_lapi_creds
+      ignore_errors: true
+      no_log: true
+
+    - name: Register host agent with central k3s LAPI
+      ansible.builtin.command:
+        argv:
+          - cscli
+          - lapi
+          - register
+          - --url
+          - "{{ crowdsec_lapi_url }}"
+          - --token
+          - "{{ _crowdsec_reg_token }}"
+          - --machine
+          - "{{ inventory_hostname }}"
+          - --file
+          - /etc/crowdsec/local_api_credentials.yaml
+      when: >
+        _cs_lapi_creds is failed
+        or (crowdsec_lapi_url | regex_replace('/$', '')) not in (_cs_lapi_creds.content | b64decode)
+      no_log: true
+      notify: Restart crowdsec
+
+    - name: Ensure /etc/crowdsec/parsers/s02-enrich exists
+      ansible.builtin.file:
+        path: /etc/crowdsec/parsers/s02-enrich
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Deploy homelab LAN/k3s whitelist parser
+      ansible.builtin.template:
+        src: homelab-lan-whitelist.yaml.j2
+        dest: /etc/crowdsec/parsers/s02-enrich/homelab-lan-whitelist.yaml
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart crowdsec
+
+    - name: Ensure required CrowdSec collections are installed
+      ansible.builtin.shell: |
+        cscli collections list -o raw | grep -q "^{{ item }}," || cscli collections install "{{ item }}"
+      loop: "{{ crowdsec_collections }}"
+      register: _cs_col
+      changed_when: "'Successfully installed' in _cs_col.stdout or 'Successfully installed' in _cs_col.stderr"
+      notify: Restart crowdsec
+
+    - name: Enable and start crowdsec agent service
+      ansible.builtin.systemd:
+        name: crowdsec
+        enabled: true
+        state: started
+
+# --- CrowdSec nftables Firewall Bouncer -------------------------------------
+- name: Configure CrowdSec nftables firewall bouncer
+  when: crowdsec_bouncer_enabled | bool
+  block:
+    - name: Install crowdsec-firewall-bouncer-nftables
+      ansible.builtin.apt:
+        name: crowdsec-firewall-bouncer-nftables
+        state: present
+      environment:
+        DEBIAN_FRONTEND: noninteractive
+
+    - name: Deploy crowdsec-firewall-bouncer configuration
+      ansible.builtin.template:
+        src: crowdsec-firewall-bouncer.yaml.j2
+        dest: /etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+      notify: Restart crowdsec-firewall-bouncer
+
+    - name: Enable and start crowdsec-firewall-bouncer service
+      ansible.builtin.systemd:
+        name: crowdsec-firewall-bouncer
+        enabled: true
+        state: started

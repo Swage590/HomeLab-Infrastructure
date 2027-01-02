@@ -1,0 +1,25 @@
+---
+# Central k3s CrowdSec LAPI (LAN-only MetalLB VIP; zero DNS bootstrap dependency)
+crowdsec_lapi_url: "http://10.59.20.73:8080/"
+crowdsec_vault_kv_path: "kv/homelab/crowdsec"
+crowdsec_vault_ca_cert: "{{ lookup('env', 'HOME') }}/.vault-ca.crt"
+
+# CrowdSec packagecloud repo does not publish Ubuntu 26.04 (resolute) yet;
+# static Go .deb packages under `noble` work cleanly on resolute.
+crowdsec_apt_codename: "{{ 'noble' if ansible_facts['distribution_release'] == 'resolute' else ansible_facts['distribution_release'] }}"
+
+crowdsec_agent_enabled: true
+crowdsec_bouncer_enabled: true
+
+# k3s nodes need BOTH `input` (host sshd/k3s API) and `forward` (MetalLB DNAT
+# traffic to Traefik :443 and Warpgate :2222 pods). Non-k3s hosts use `input`.
+crowdsec_nftables_hooks: "{{ ['input', 'forward'] if ('k8s' in group_names) else ['input'] }}"
+
+crowdsec_collections:
+  - crowdsecurity/linux
+  - crowdsecurity/sshd
+
+crowdsec_whitelist_cidrs:
+  - "10.59.0.0/16"
+  - "10.42.0.0/16"
+  - "10.43.0.0/16"

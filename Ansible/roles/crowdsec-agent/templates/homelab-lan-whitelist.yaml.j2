@@ -1,0 +1,13 @@
+---
+# Managed by Ansible (roles/crowdsec-agent) — never ban internal LAN / k3s CIDRs.
+name: homelab/lan-whitelist
+description: "Whitelist homelab LAN, WireGuard VPN, and k3s CIDRs"
+whitelist:
+  reason: "Homelab internal RFC1918 networks"
+  ip:
+    - "127.0.0.1"
+    - "::1"
+  cidr:
+{% for cidr in crowdsec_whitelist_cidrs %}
+    - "{{ cidr }}"
+{% endfor %}
