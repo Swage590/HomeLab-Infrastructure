@@ -21,6 +21,7 @@
     - omarchy-env
     - omarchy-reboot-windows
     - omarchy-howdy
+    - omarchy-syncthing
 
 - name: Resolve target Omarchy user passwd entry
   ansible.builtin.getent:
@@ -40,6 +41,7 @@
     - omarchy-env
     - omarchy-reboot-windows
     - omarchy-howdy
+    - omarchy-syncthing
 
 - name: Set Omarchy user path facts
   ansible.builtin.set_fact:
@@ -65,6 +67,7 @@
     - omarchy-env
     - omarchy-reboot-windows
     - omarchy-howdy
+    - omarchy-syncthing
 
 - name: Install Omarchy client packages (pacman, Steam lib32, AUR)
   ansible.builtin.include_tasks:
@@ -142,3 +145,10 @@
     apply:
       tags: [omarchy-client, omarchy-howdy]
   tags: [omarchy-client, omarchy-howdy]
+
+- name: Configure Syncthing Desktop & Documents sync (k3s CephFS hub)
+  ansible.builtin.include_tasks:
+    file: syncthing.yml
+    apply:
+      tags: [omarchy-client, omarchy-syncthing]
+  tags: [omarchy-client, omarchy-syncthing]

@@ -11,6 +11,7 @@ omarchy_client_pacman_packages:
   - 1password
   - obsidian
   - hermes-desktop
+  - syncthing
   - vlc
   - vlc-plugins-all
   # Optional runtime dependencies for linux-wallpaperengine + GUI
@@ -186,3 +187,12 @@ omarchy_client_reboot_windows: "auto"
 # terminal & lock-screen face unlock intact. "auto" applies only on hosts where
 # /etc/howdy/config.ini exists (leaves wizard fingerprint setup untouched).
 omarchy_client_howdy_ssh_fix: "auto"
+
+# Syncthing Desktop & Documents sync (hub-and-spoke via k3s CephFS hub).
+omarchy_client_syncthing_enabled: true
+omarchy_client_syncthing_hub_device_id: "KWHVMEK-F7IZ36S-UKYE7NA-H3GODVB-NPQDNT4-OMTRSAK-TPSQYTI-VU42CA7"
+omarchy_client_syncthing_hub_name: "k3s-hub"
+omarchy_client_syncthing_hub_addresses:
+  - "tcp://10.59.20.72:22000"
+  - "quic://10.59.20.72:22000"
+  - "dynamic"

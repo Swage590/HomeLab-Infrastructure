@@ -44,3 +44,10 @@
     apply:
       tags: [windows-client, windows-smb]
   tags: [windows-client, windows-smb]
+
+- name: Configure Syncthing Desktop & Documents sync (k3s CephFS hub)
+  ansible.builtin.include_tasks:
+    file: syncthing.yml
+    apply:
+      tags: [windows-client, windows-syncthing]
+  tags: [windows-client, windows-syncthing]

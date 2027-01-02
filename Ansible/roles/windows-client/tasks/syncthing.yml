@@ -1,0 +1,182 @@
+---
+# Configure Syncthing background service (hidden user logon Scheduled Task),
+# cross-OS .stignore rules, and declarative k3s hub + Desktop/Documents folders.
+
+- name: Configure Syncthing on Windows workstation
+  when: windows_client_syncthing_enabled | bool
+  block:
+    - name: Ensure Desktop and Documents directories exist
+      ansible.windows.win_file:
+        path: "{{ item }}"
+        state: directory
+      loop:
+        - "{{ windows_client_user_profile }}\\Desktop"
+        - "{{ windows_client_user_profile }}\\Documents"
+
+    - name: Deploy cross-OS Syncthing .stignore files
+      ansible.windows.win_template:
+        src: stignore.j2
+        dest: "{{ item }}\\.stignore"
+      loop:
+        - "{{ windows_client_user_profile }}\\Desktop"
+        - "{{ windows_client_user_profile }}\\Documents"
+
+    - name: Register silent logon Scheduled Task for Syncthing and ensure it is running
+      ansible.windows.win_powershell:
+        parameters:
+          UserProfileDir: "{{ windows_client_user_profile }}"
+          TargetUser: "{{ windows_client_user }}"
+          CheckMode: "{{ ansible_check_mode | bool }}"
+        script: |
+          param($UserProfileDir, $TargetUser, $CheckMode)
+          $Ansible.Changed = $false
+
+          $candidates = @(
+            (Get-Command syncthing.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1),
+            (Join-Path $UserProfileDir 'AppData\Local\Microsoft\WinGet\Links\syncthing.exe'),
+            (Get-ChildItem (Join-Path $UserProfileDir 'AppData\Local\Microsoft\WinGet\Packages\Syncthing.Syncthing_*') -Recurse -Filter 'syncthing.exe' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName -First 1)
+          ) | Where-Object { $_ -and (Test-Path $_) }
+          $stExe = $candidates | Select-Object -First 1
+          if (-not $stExe) {
+            if ($CheckMode) {
+              $Ansible.Changed = $true
+              $Ansible.Result.msg = "syncthing.exe not yet installed (check mode)"
+              return
+            }
+            throw "syncthing.exe not found after winget install."
+          }
+
+          $taskName = 'Swage-Syncthing'
+          $psExe = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+          $desiredArgs = "-NoProfile -NonInteractive -WindowStyle Hidden -Command `"& '$stExe' serve --no-browser`""
+          $existing = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+          $needsTask = $true
+          if ($existing) {
+            $act = $existing.Actions | Select-Object -First 1
+            if ($act -and ($act.Execute -eq $psExe) -and ($act.Arguments -eq $desiredArgs)) {
+              $needsTask = $false
+            }
+          }
+          if ($needsTask) {
+            if (-not $CheckMode) {
+              $action = New-ScheduledTaskAction -Execute $psExe -Argument $desiredArgs
+              $trigger = New-ScheduledTaskTrigger -AtLogOn -User $TargetUser
+              $principal = New-ScheduledTaskPrincipal -UserId $TargetUser -LogonType Interactive -RunLevel Limited
+              $settings = New-ScheduledTaskSettingsSet `
+                -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+                -ExecutionTimeLimit ([TimeSpan]::Zero) `
+                -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) `
+                -MultipleInstances IgnoreNew
+              Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+            }
+            $Ansible.Changed = $true
+          }
+
+          # Ensure Syncthing is running in the active desktop session
+          $explorerProc = Get-Process -Name explorer -ErrorAction SilentlyContinue | Select-Object -First 1
+          $stProc = Get-Process -Name syncthing -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($explorerProc -and -not $stProc) {
+            if (-not $CheckMode) {
+              Start-ScheduledTask -TaskName $taskName
+              Start-Sleep -Seconds 3
+            }
+            $Ansible.Changed = $true
+          }
+      check_mode: false
+
+    - name: Declaratively configure Syncthing k3s hub device and shared folders
+      when: (windows_client_syncthing_hub_device_id | default('')) | length > 0
+      ansible.windows.win_powershell:
+        parameters:
+          UserProfileDir: "{{ windows_client_user_profile }}"
+          HubId: "{{ windows_client_syncthing_hub_device_id }}"
+          HubName: "{{ windows_client_syncthing_hub_name }}"
+          HubAddrs: "{{ windows_client_syncthing_hub_addresses }}"
+          CheckMode: "{{ ansible_check_mode | bool }}"
+        script: |
+          param($UserProfileDir, $HubId, $HubName, $HubAddrs, $CheckMode)
+          $Ansible.Changed = $false
+
+          $cfgPath = Join-Path $UserProfileDir 'AppData\Local\Syncthing\config.xml'
+          for ($i = 0; $i -lt 15; $i++) {
+            if (Test-Path $cfgPath) { break }
+            if ($CheckMode) { break }
+            Start-Sleep -Seconds 1
+          }
+          if (-not (Test-Path $cfgPath)) {
+            if ($CheckMode) {
+              $Ansible.Changed = $true
+              return
+            }
+            throw "Syncthing config.xml not found at $cfgPath"
+          }
+
+          [xml]$xml = Get-Content -Path $cfgPath -Raw
+          $apiKey = $xml.configuration.gui.apikey
+          if (-not $apiKey) { throw "Syncthing GUI API key missing in $cfgPath" }
+
+          $headers = @{ 'X-API-Key' = $apiKey }
+          $cfg = Invoke-RestMethod -Uri 'http://127.0.0.1:8384/rest/config' -Headers $headers -Method Get -TimeoutSec 10
+
+          $changed = $false
+          $desiredAddrs = @($HubAddrs)
+          $hub = $cfg.devices | Where-Object { $_.deviceID -eq $HubId } | Select-Object -First 1
+          if (-not $hub) {
+            $newDev = [PSCustomObject]@{
+              deviceID          = $HubId
+              name              = $HubName
+              addresses         = $desiredAddrs
+              compression       = 'metadata'
+              introducer        = $false
+              autoAcceptFolders = $false
+            }
+            $cfg.devices = @($cfg.devices) + $newDev
+            $changed = $true
+          } else {
+            if (($hub.name -ne $HubName) -or ((@($hub.addresses) -join ',') -ne ($desiredAddrs -join ','))) {
+              $hub.name = $HubName
+              $hub.addresses = $desiredAddrs
+              $changed = $true
+            }
+          }
+
+          $desiredFolders = @(
+            @{ id = 'homelab-desktop';   label = 'Desktop';   path = (Join-Path $UserProfileDir 'Desktop') },
+            @{ id = 'homelab-documents'; label = 'Documents'; path = (Join-Path $UserProfileDir 'Documents') }
+          )
+          foreach ($df in $desiredFolders) {
+            $f = $cfg.folders | Where-Object { $_.id -eq $df.id } | Select-Object -First 1
+            if (-not $f) {
+              $newFolder = [PSCustomObject]@{
+                id               = $df.id
+                label            = $df.label
+                path             = $df.path
+                type             = 'sendreceive'
+                fsWatcherEnabled = $true
+                fsWatcherDelayS  = 5
+                devices          = @([PSCustomObject]@{ deviceID = $HubId })
+              }
+              $cfg.folders = @($cfg.folders) + $newFolder
+              $changed = $true
+            } else {
+              if (($f.label -ne $df.label) -or ($f.path -ne $df.path)) {
+                $f.label = $df.label
+                $f.path = $df.path
+                $changed = $true
+              }
+              $devIds = @($f.devices | ForEach-Object { $_.deviceID })
+              if ($devIds -notcontains $HubId) {
+                $f.devices = @($f.devices) + ([PSCustomObject]@{ deviceID = $HubId })
+                $changed = $true
+              }
+            }
+          }
+
+          if ($changed) {
+            if (-not $CheckMode) {
+              $json = $cfg | ConvertTo-Json -Depth 20
+              Invoke-RestMethod -Uri 'http://127.0.0.1:8384/rest/config' -Headers $headers -Method Put -ContentType 'application/json' -Body $json -TimeoutSec 15 | Out-Null
+            }
+            $Ansible.Changed = $true
+          }
+      check_mode: false

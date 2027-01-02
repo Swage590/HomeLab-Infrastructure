@@ -1,0 +1,157 @@
+---
+# Configure Syncthing user service, cross-OS .stignore rules, and declarative
+# k3s hub + Desktop/Documents folder sync on Arch/Omarchy workstations.
+
+- name: Configure Syncthing on Omarchy workstation
+  when: omarchy_client_syncthing_enabled | bool
+  block:
+    - name: Ensure ~/Desktop and ~/Documents directories exist
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: "{{ omarchy_client_user }}"
+        group: "{{ omarchy_client_user }}"
+        mode: "0755"
+      loop:
+        - "{{ _omarchy_home }}/Desktop"
+        - "{{ _omarchy_home }}/Documents"
+      become: true
+
+    - name: Deploy cross-OS Syncthing .stignore files
+      ansible.builtin.template:
+        src: stignore.j2
+        dest: "{{ item }}/.stignore"
+        owner: "{{ omarchy_client_user }}"
+        group: "{{ omarchy_client_user }}"
+        mode: "0644"
+      loop:
+        - "{{ _omarchy_home }}/Desktop"
+        - "{{ _omarchy_home }}/Documents"
+      become: true
+
+    - name: Enable and start user syncthing.service
+      ansible.builtin.systemd:
+        name: syncthing.service
+        scope: user
+        enabled: true
+        state: started
+      become: true
+      become_user: "{{ omarchy_client_user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ _omarchy_uid }}"
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ _omarchy_uid }}/bus"
+      when: not ansible_check_mode
+
+    - name: Declaratively configure Syncthing k3s hub device and shared folders
+      when: (omarchy_client_syncthing_hub_device_id | default('')) | length > 0
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - |
+            import json, os, sys, time, urllib.request, xml.etree.ElementTree as ET
+
+            home = sys.argv[1]
+            hub_id = sys.argv[2]
+            hub_name = sys.argv[3]
+            hub_addrs = json.loads(sys.argv[4])
+            check_mode = sys.argv[5].lower() == "true"
+
+            cfg_candidates = [
+                os.path.join(home, ".local/state/syncthing/config.xml"),
+                os.path.join(home, ".config/syncthing/config.xml"),
+            ]
+            cfg_path = None
+            for _ in range(15):
+                for p in cfg_candidates:
+                    if os.path.exists(p):
+                        cfg_path = p
+                        break
+                if cfg_path or check_mode:
+                    break
+                time.sleep(1)
+            if not cfg_path:
+                if check_mode:
+                    print("CHANGED")
+                    sys.exit(0)
+                raise RuntimeError("Syncthing config.xml not found")
+
+            api_key = ET.parse(cfg_path).findtext("./gui/apikey")
+            if not api_key:
+                raise RuntimeError("Syncthing GUI API key missing")
+
+            def api(method, path, payload=None):
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:8384/rest/{path}",
+                    method=method,
+                    headers={"X-API-Key": api_key, "Content-Type": "application/json"},
+                    data=json.dumps(payload).encode() if payload is not None else None,
+                )
+                with urllib.request.urlopen(req, timeout=10) as r:
+                    body = r.read().decode()
+                    return json.loads(body) if body else None
+
+            changed = False
+            cfg = api("GET", "config")
+
+            # Ensure hub device exists with desired addresses
+            devices = cfg.get("devices", [])
+            hub = next((d for d in devices if d.get("deviceID") == hub_id), None)
+            if not hub:
+                devices.append({
+                    "deviceID": hub_id,
+                    "name": hub_name,
+                    "addresses": hub_addrs,
+                    "compression": "metadata",
+                    "introducer": False,
+                    "autoAcceptFolders": False,
+                })
+                changed = True
+            else:
+                if hub.get("name") != hub_name or hub.get("addresses") != hub_addrs:
+                    hub["name"] = hub_name
+                    hub["addresses"] = hub_addrs
+                    changed = True
+
+            # Ensure Desktop and Documents folders exist and share with hub
+            desired_folders = [
+                ("homelab-desktop", "Desktop", os.path.join(home, "Desktop")),
+                ("homelab-documents", "Documents", os.path.join(home, "Documents")),
+            ]
+            folders = cfg.get("folders", [])
+            for fid, flabel, fpath in desired_folders:
+                fobj = next((f for f in folders if f.get("id") == fid), None)
+                if not fobj:
+                    folders.append({
+                        "id": fid,
+                        "label": flabel,
+                        "path": fpath,
+                        "type": "sendreceive",
+                        "fsWatcherEnabled": True,
+                        "fsWatcherDelayS": 5,
+                        "devices": [{"deviceID": hub_id}],
+                    })
+                    changed = True
+                else:
+                    if fobj.get("label") != flabel or fobj.get("path") != fpath:
+                        fobj["label"] = flabel
+                        fobj["path"] = fpath
+                        changed = True
+                    dev_ids = {d.get("deviceID") for d in fobj.get("devices", [])}
+                    if hub_id not in dev_ids:
+                        fobj.setdefault("devices", []).append({"deviceID": hub_id})
+                        changed = True
+
+            if changed and not check_mode:
+                api("PUT", "config", cfg)
+            print("CHANGED" if changed else "UNCHANGED")
+          - "{{ _omarchy_home }}"
+          - "{{ omarchy_client_syncthing_hub_device_id }}"
+          - "{{ omarchy_client_syncthing_hub_name }}"
+          - "{{ omarchy_client_syncthing_hub_addresses | to_json }}"
+          - "{{ ansible_check_mode | bool }}"
+      become: true
+      become_user: "{{ omarchy_client_user }}"
+      register: _omarchy_st_cfg
+      changed_when: (_omarchy_st_cfg.stdout | trim) == 'CHANGED'
+      check_mode: false
