@@ -465,3 +465,29 @@
         owner: root
         group: root
         mode: "0644"
+
+# ---------------------------------------------------------------------------
+# 5. Firewall (UFW) — allow LAN/VPN/HA subnets for Speech, Wyoming, VBAN & UI
+# ---------------------------------------------------------------------------
+- name: Check UFW status on mage
+  ansible.builtin.command: ufw status
+  register: _mage_ufw_status
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Allow VBAN mic uplink (UDP 6980) and Voice Changer UI (TCP 18888) from LAN/VPN when UFW is active
+  community.general.ufw:
+    rule: allow
+    proto: "{{ item.0.proto }}"
+    port: "{{ item.0.port }}"
+    src: "{{ item.1 }}"
+    comment: "{{ item.0.comment }}"
+  loop: "{{ [
+      {'proto': 'udp', 'port': voice_vban_recv_port | string, 'comment': 'VBAN voice changer uplink'},
+      {'proto': 'tcp', 'port': voice_changer_port | string, 'comment': 'Voice changer HTTPS UI'},
+      {'proto': 'tcp', 'port': voice_speaches_port | string, 'comment': 'Speaches OpenAI audio API'},
+      {'proto': 'tcp', 'port': voice_wyoming_openai_port | string, 'comment': 'Wyoming STT/TTS'},
+      {'proto': 'tcp', 'port': voice_wyoming_openwakeword_port | string, 'comment': 'Wyoming openWakeWord'}
+    ] | product(['10.59.20.0/24', '10.59.21.0/24', '10.59.30.0/24']) | list }}"
+  when: "'Status: active' in (_mage_ufw_status.stdout | default(''))"

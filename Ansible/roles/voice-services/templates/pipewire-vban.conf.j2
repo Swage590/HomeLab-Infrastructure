@@ -28,9 +28,11 @@ context.modules = [
                 node.passive = true
             }
             playback.props = {
-                node.name = "vban_voice_in"
+                node.name        = "vban_voice_in"
                 node.description = "VBAN Voice Input"
-                media.class = "Audio/Source"
+                media.class      = "Audio/Source"
+                priority.session = 5000
+                priority.driver  = 5000
             }
         }
     }
@@ -96,9 +98,11 @@ context.modules = [
             node.description = "Voice Changer Output"
             combine.latency-compensate = false
             combine.props = {
-                audio.rate = 48000
-                audio.channels = 1
-                audio.position = [ MONO ]
+                audio.rate       = 48000
+                audio.channels   = 1
+                audio.position   = [ MONO ]
+                priority.session = 5000
+                priority.driver  = 5000
             }
             stream.props = {
                 audio.rate = 48000

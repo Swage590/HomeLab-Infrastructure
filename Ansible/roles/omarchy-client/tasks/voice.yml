@@ -60,3 +60,21 @@
         path: "{{ _omarchy_home }}/.local/bin/mage-voice"
         state: absent
       become: true
+
+    - name: Check UFW status on Omarchy workstation
+      ansible.builtin.command: ufw status
+      register: _omarchy_ufw_status
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      become: true
+
+    - name: Allow VBAN return audio (UDP {{ omarchy_client_voice_vban_recv_port }}) from mage when UFW is active
+      community.general.ufw:
+        rule: allow
+        proto: udp
+        port: "{{ omarchy_client_voice_vban_recv_port | string }}"
+        src: "{{ omarchy_client_voice_mage_ip }}"
+        comment: "Mage Voice Changer VBAN return"
+      become: true
+      when: "'Status: active' in (_omarchy_ufw_status.stdout | default(''))"
