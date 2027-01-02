@@ -2,16 +2,28 @@
 # Deploy GRUB2 & Plymouth boot splashscreens from the active CephFS theme.
 # Safely skips LXC/Docker containers and is a no-op until boot artwork exists.
 
+- name: Check if active GRUB splash exists on controller
+  ansible.builtin.stat:
+    path: "{{ theme_active_dir | default('/mnt/sharedrive/Lab/themes/active') }}/boot/grub-splash.png"
+  delegate_to: localhost
+  run_once: true
+  register: _theme_grub_splash
+  become: false
+
+- name: Check if active Plymouth assets exist on controller
+  ansible.builtin.stat:
+    path: "{{ theme_active_dir | default('/mnt/sharedrive/Lab/themes/active') }}/boot/{{ item }}"
+  loop:
+    - plymouth-emblem.png
+    - plymouth-spinner.png
+  delegate_to: localhost
+  run_once: true
+  register: _theme_plymouth_assets
+  become: false
+
 - name: Configure GRUB2 & Plymouth boot branding on non-container hosts
   when: ansible_facts['virtualization_type'] | default('') not in ['lxc', 'docker', 'container']
   block:
-    - name: Check if active GRUB splash exists on controller
-      ansible.builtin.stat:
-        path: "{{ theme_active_dir | default('/mnt/sharedrive/Lab/themes/active') }}/boot/grub-splash.png"
-      delegate_to: localhost
-      register: _theme_grub_splash
-      become: false
-
     - name: Check if /etc/default/grub exists on target (skips Limine workstations)
       ansible.builtin.stat:
         path: /etc/default/grub
@@ -38,16 +50,6 @@
         - _theme_grub_splash.stat.exists
         - _target_grub_default.stat.exists
       notify: Rebuild GRUB config
-
-    - name: Check if active Plymouth assets exist on controller
-      ansible.builtin.stat:
-        path: "{{ theme_active_dir | default('/mnt/sharedrive/Lab/themes/active') }}/boot/{{ item }}"
-      loop:
-        - plymouth-emblem.png
-        - plymouth-spinner.png
-      delegate_to: localhost
-      register: _theme_plymouth_assets
-      become: false
 
     - name: Check if Plymouth themes directory exists on target
       ansible.builtin.stat:

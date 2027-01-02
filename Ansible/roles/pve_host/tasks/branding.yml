@@ -11,6 +11,7 @@
     - favicon.ico
     - crest-emblem.png
   delegate_to: localhost
+  run_once: true
   register: _pve_brand_assets
   become: false
 

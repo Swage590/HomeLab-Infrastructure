@@ -4,7 +4,6 @@
 obsidian_sync_user: obsidian-sync
 obsidian_sync_group: smb-users
 obsidian_sync_home: "/home/{{ obsidian_sync_user }}"
-obsidian_sync_migrate_from_user: swage
 obsidian_sync_uid: 1000
 obsidian_sync_gid: 1000
 obsidian_sync_dir: /mnt/obsidian

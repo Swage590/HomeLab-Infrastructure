@@ -37,12 +37,3 @@
         mode: "0644"
       no_log: true
       notify: Reload systemd and restart k3s
-
-    - name: Remove legacy bundled Traefik manifests when traefik is disabled
-      ansible.builtin.file:
-        path: "/var/lib/rancher/k3s/server/manifests/{{ item }}"
-        state: absent
-      loop:
-        - traefik.yaml
-        - traefik-config.yaml
-      when: "'traefik' in (k3s_master_disable_components | default([]))"

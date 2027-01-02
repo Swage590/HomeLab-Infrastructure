@@ -99,7 +99,7 @@
 - name: Point IPA-1 DNA pool at 10000-34999
   ansible.builtin.command:
     cmd: ipa-replica-manage dnarange-set ipa-1.id.swages.net 10000-34999
-  when: "'ipa-1.id.swages.net: 10000-34999' not in _dna_show.stdout"
+  when: not (_dna_show.stdout is regex('ipa-1\.id\.swages\.net:\s*(1[0-9]{4}|2[0-9]{4}|3[0-4][0-9]{3})-34999'))
   register: _dna_set1
   failed_when: false
   changed_when: _dna_set1.rc == 0
@@ -108,21 +108,16 @@
 - name: Point IPA-2 DNA pool at 35000-59999
   ansible.builtin.command:
     cmd: ipa-replica-manage dnarange-set ipa-2.id.swages.net 35000-59999
-  when: "'ipa-2.id.swages.net: 35000-59999' not in _dna_show.stdout"
+  when: not (_dna_show.stdout is regex('ipa-2\.id\.swages\.net:\s*(3[5-9][0-9]{3}|[45][0-9]{4})-59999'))
   register: _dna_set2
   failed_when: false
   changed_when: _dna_set2.rc == 0
   run_once: true
 
 # ---------------------------------------------------------------------------
-# 1a. Reset the DNA plugin allocation pointer on EACH master. cn=config is
-#     LOCAL and does NOT replicate, and idrange-add/dnarange-set alone can
-#     leave dnaNextValue parked at the old range (200014) — so renumbered
-#     users would still draw 200000+ IDs and break setgroups() inside the
-#     unprivileged CephFS LXCs. Verified 2026-12-26: the admin Kerberos
-#     ticket CAN write this entry (no-op ldapmodify returned RC=0). Runs per
-#     master (NOT run_once); idempotent — only rewrites when the current
-#     pointer/max differ from this master's target range.
+# 1a. Ensure the DNA plugin allocation pointer on EACH master stays within its
+#     LXC-safe range. cn=config is LOCAL and does NOT replicate; only resets
+#     when dnaMaxValue differs or dnaNextValue falls outside [min, max].
 # ---------------------------------------------------------------------------
 - name: Compute this master's target DNA allocation range
   ansible.builtin.set_fact:
@@ -135,7 +130,7 @@
       ldapsearch -Y GSSAPI -H ldap://$(hostname -f) \
         -b "cn=Posix IDs,cn=Distributed Numeric Assignment Plugin,cn=plugins,cn=config" \
         -s base dnaNextValue dnaMaxValue 2>/dev/null \
-        | awk '/^dnaNextValue:/{n=$2} /^dnaMaxValue:/{m=$2} END{print "next=" n ";max=" m}'
+        | awk '/^dnaNextValue:/{n=$2} /^dnaMaxValue:/{m=$2} END{print (n ? n : 0) " " (m ? m : 0)}'
   args:
     executable: /bin/bash
   register: _dna_cur
@@ -143,6 +138,9 @@
   check_mode: false
 
 - name: Reset DNA plugin allocation pointer to this master's LXC-safe range
+  vars:
+    _cur_dna_next: "{{ (_dna_cur.stdout | default('0 0') | trim).split()[0] | int }}"
+    _cur_dna_max: "{{ (_dna_cur.stdout | default('0 0') | trim).split()[1] | int }}"
   ansible.builtin.shell:
     cmd: |
       set -uo pipefail
@@ -164,80 +162,13 @@
       rm -f /tmp/dna-reset.ldif
   args:
     executable: /bin/bash
-  when: (_dna_cur.stdout | default('') | trim) != ('next=' ~ _this_dna_min ~ ';max=' ~ _this_dna_max)
+  when: >-
+    _cur_dna_max != (_this_dna_max | int)
+    or _cur_dna_next < (_this_dna_min | int)
+    or _cur_dna_next > (_this_dna_max | int)
   register: _dna_reset
   changed_when: "'RC=0' in _dna_reset.stdout"
   failed_when: "'RC=0' not in _dna_reset.stdout"
-
-# ---------------------------------------------------------------------------
-# 1b. Renumber pre-existing out-of-range objects. swage/hermes were pinned to
-#     1000/1001 and the Option A groups were auto-created in 200000+ under the
-#     old default range; both collide with localadmin (uid 1000) and fall
-#     outside the Proxmox LXC id map. Delete them here so section 2 recreates
-#     users (auto UID + UPG) and the group tasks recreate groups — all inside
-#     10000-59999. Idempotent: only objects actually outside the range are
-#     removed; groups keep their names so HBAC/sudo DNs stay stable.
-# ---------------------------------------------------------------------------
-- name: Find out-of-range users (UID outside 10000-59999)
-  ansible.builtin.shell:
-    cmd: |
-      set -uo pipefail
-      for u in {{ (ipa_users | map(attribute='login') | list) | join(' ') }}; do
-        uid=$(ipa user-show "$u" --all 2>/dev/null | awk '/UID:/{print $2; exit}')
-        if [[ -n "${uid:-}" ]] && { [[ "$uid" -lt 10000 ]] || [[ "$uid" -gt 59999 ]]; }; then
-          echo "$u"
-        fi
-      done
-  args:
-    executable: /bin/bash
-  register: _oob_users
-  failed_when: false
-  changed_when: false
-  run_once: true
-  check_mode: false
-
-- name: Find out-of-range groups (GID outside 10000-59999)
-  ansible.builtin.shell:
-    cmd: |
-      set -uo pipefail
-      for g in {{ ((ipa_groups | map(attribute='name') | list) + (ipa_users | map(attribute='login') | list)) | join(' ') }}; do
-        gid=$(ipa group-show "$g" --all 2>/dev/null | awk '/GID:/{print $2; exit}')
-        if [[ -n "${gid:-}" ]] && { [[ "$gid" -lt 10000 ]] || [[ "$gid" -gt 59999 ]]; }; then
-          echo "$g"
-        fi
-      done
-  args:
-    executable: /bin/bash
-  register: _oob_groups
-  failed_when: false
-  changed_when: false
-  run_once: true
-  check_mode: false
-
-- name: Record users to renumber
-  ansible.builtin.set_fact:
-    _renumbered_users: "{{ _oob_users.stdout_lines | default([]) }}"
-  run_once: true
-
-- name: Delete out-of-range users (recreated in-range by section 2)
-  ansible.builtin.command:
-    cmd: ipa user-del {{ item }}
-  loop: "{{ _oob_users.stdout_lines | default([]) }}"
-  when: (_oob_users.stdout_lines | default([]) | length) > 0
-  register: _oob_user_del
-  failed_when: false
-  changed_when: _oob_user_del.rc == 0
-  run_once: true
-
-- name: Delete out-of-range groups (recreated in-range by the group tasks)
-  ansible.builtin.command:
-    cmd: ipa group-del {{ item }}
-  loop: "{{ _oob_groups.stdout_lines | default([]) }}"
-  when: (_oob_groups.stdout_lines | default([]) | length) > 0
-  register: _oob_group_del
-  failed_when: false
-  changed_when: _oob_group_del.rc == 0
-  run_once: true
 
 # ---------------------------------------------------------------------------
 # 2. Users (auto-assigned UID/GID + UPG inside 10000-59999, SSH pubkey)
@@ -311,7 +242,7 @@
   changed_when: false
   no_log: true
   run_once: true
-  when: _swage_1p.rc != 0 or 'swage' in (_renumbered_users | default([]))
+  when: _swage_1p.rc != 0
 
 - name: Set swage password on IPA-1 (create-or-reset)
   ansible.builtin.shell:
@@ -323,7 +254,7 @@
   register: _swage_set
   no_log: true
   run_once: true
-  when: _swage_1p.rc != 0 or 'swage' in (_renumbered_users | default([]))
+  when: _swage_1p.rc != 0
 
 # Extend swage's password expiration to the policy max (now + 89 days) so the
 # non-interactive Vault-cert SSH + sudo path is never locked out by expiry.
@@ -343,7 +274,7 @@
   changed_when: _swage_exp.rc == 0
   no_log: true
   run_once: true
-  when: _swage_1p.rc != 0 or 'swage' in (_renumbered_users | default([]))
+  when: _swage_1p.rc != 0
 
 - name: Store swage password in 1Password (create-or-update; control node)
   ansible.builtin.shell:
@@ -372,7 +303,7 @@
   changed_when: true
   no_log: true
   run_once: true
-  when: _swage_1p.rc != 0 or 'swage' in (_renumbered_users | default([]))
+  when: _swage_1p.rc != 0
 
 # ---------------------------------------------------------------------------
 # 3. Option A groups (EXACT 7) + memberships
@@ -547,12 +478,27 @@
   run_once: true
   when: not ansible_check_mode
 
-- name: Disable default allow_all HBAC rule
+- name: Inspect HBAC rules scheduled for disable
   ansible.builtin.command:
-    cmd: ipa hbacrule-disable {{ item }}
+    cmd: ipa hbacrule-show {{ item }}
   loop: "{{ ipa_hbac_rules_disable }}"
   loop_control:
     label: "{{ item }}"
+  register: _hbac_disable_show
+  failed_when: false
+  changed_when: false
+  run_once: true
+  check_mode: false
+
+- name: Disable default allow_all HBAC rule
+  ansible.builtin.command:
+    cmd: ipa hbacrule-disable {{ item.item }}
+  loop: "{{ _hbac_disable_show.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when:
+    - item.rc == 0
+    - "'Enabled: TRUE' in (item.stdout | default(''))"
   register: _hbac_disable
   failed_when: false
   changed_when: "'Disabled HBAC rule' in _hbac_disable.stdout"
@@ -1224,20 +1170,21 @@
   run_once: true
   check_mode: false
 
-- name: Stage scLogin Dogtag certificate profile on IPA-1
+- name: Render scLogin Dogtag certificate profile on IPA-1
   ansible.builtin.template:
     src: scLogin.cfg.j2
-    dest: /tmp/scLogin.cfg
+    dest: /etc/ipa/scLogin.cfg
     owner: root
     group: root
     mode: "0600"
+  register: _sclogin_cfg
   run_once: true
 
 - name: Import scLogin PKINIT user certificate profile into FreeIPA
   ansible.builtin.command:
     cmd: >-
       ipa certprofile-import scLogin
-      --file=/tmp/scLogin.cfg
+      --file=/etc/ipa/scLogin.cfg
       --store=true
       --desc='Smartcard and TPM2 PKINIT User Certificate'
   when: _sclogin_prof_show.rc != 0
@@ -1246,19 +1193,15 @@
   changed_when: "'Imported profile' in _sclogin_prof_add.stdout"
   run_once: true
 
-- name: Update scLogin PKINIT user certificate profile in FreeIPA if already present
+- name: Update scLogin PKINIT user certificate profile in FreeIPA when template changes
   ansible.builtin.command:
-    cmd: ipa certprofile-mod scLogin --file=/tmp/scLogin.cfg
-  when: _sclogin_prof_show.rc == 0
+    cmd: ipa certprofile-mod scLogin --file=/etc/ipa/scLogin.cfg
+  when:
+    - _sclogin_prof_show.rc == 0
+    - _sclogin_cfg.changed
   register: _sclogin_prof_mod
   failed_when: _sclogin_prof_mod.rc != 0 and 'no modifications to be performed' not in (_sclogin_prof_mod.stderr | default(''))
   changed_when: _sclogin_prof_mod.rc == 0
-  run_once: true
-
-- name: Remove temporary scLogin profile file
-  ansible.builtin.file:
-    path: /tmp/scLogin.cfg
-    state: absent
   run_once: true
 
 - name: Inspect scLogin_homelab_admins CA ACL

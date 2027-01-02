@@ -123,16 +123,6 @@
   become: false
   when: not cephfs_exact_banner_file.stat.exists
 
-- name: Check if legacy repo custom banner exists on controller
-  ansible.builtin.stat:
-    path: "{{ role_path }}/files/custom-banners/{{ _banner_base }}.png"
-  delegate_to: localhost
-  register: legacy_banner_file
-  become: false
-  when:
-    - not cephfs_exact_banner_file.stat.exists
-    - not (cephfs_base_banner_file.stat.exists | default(false))
-
 - name: Copy custom banner image from active CephFS theme (exact replica match)
   ansible.builtin.copy:
     src: "{{ cephfs_exact_banner_file.stat.path }}"
@@ -152,15 +142,3 @@
   when:
     - not cephfs_exact_banner_file.stat.exists
     - cephfs_base_banner_file.stat.exists | default(false)
-
-- name: Copy legacy custom banner image (fallback when theme banner not yet generated)
-  ansible.builtin.copy:
-    src: "{{ legacy_banner_file.stat.path }}"
-    dest: /etc/profile.d/custom.png
-    owner: root
-    group: root
-    mode: "0644"
-  when:
-    - not cephfs_exact_banner_file.stat.exists
-    - not (cephfs_base_banner_file.stat.exists | default(false))
-    - legacy_banner_file.stat.exists | default(false)

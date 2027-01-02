@@ -30,12 +30,14 @@
     owner: root
     group: root
     mode: "0644"
+  register: _pgdg_apt_repo
 
 - name: Install PostgreSQL {{ postgres_version }} from PGDG
   ansible.builtin.apt:
     name: "postgresql-{{ postgres_version }}"
     state: present
     update_cache: true
+    cache_valid_time: "{{ 0 if _pgdg_apt_repo.changed else 3600 }}"
 
 - name: Ensure conf.d directory exists
   ansible.builtin.file:

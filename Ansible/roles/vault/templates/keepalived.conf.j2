@@ -26,15 +26,15 @@ vrrp_script chk_vault_up {
 
 vrrp_instance VAULT_VIP {
   state BACKUP
-  interface {{ ansible_default_ipv4.interface }}
+  interface {{ ansible_facts['default_ipv4']['interface'] }}
   virtual_router_id {{ vault_keepalived_vrid }}
   priority {{ vault_keepalived_priority }}
   advert_int 1
 
-  unicast_src_ip {{ ansible_default_ipv4.address }}
+  unicast_src_ip {{ ansible_facts['default_ipv4']['address'] }}
   unicast_peer {
 {% for peer in vault_cluster_nodes %}
-{% if peer.ip != ansible_default_ipv4.address %}
+{% if peer.ip != ansible_facts['default_ipv4']['address'] %}
     {{ peer.ip }}
 {% endif %}
 {% endfor %}

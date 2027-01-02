@@ -241,34 +241,9 @@
         create: true
         mode: "0644"
 
-    # --- No inbound Vault SSH user-cert auth on Termux (design decision) -----
-    # OpenSSH 10.6p2 on Android can never pass the secure-path check for
-    # AuthorizedPrincipalsFile (/data and /data/data are system-owned 771
-    # dirs the unrooted app cannot fix), and sshd matches the effective user
-    # (u0_a474), not the login name, so Vault user certs are always rejected.
-    # Per Swage's decision (2026-12-25): keep the Vault HOST CA trust above,
-    # inbound access stays via authorized_keys. These tasks remove the
-    # TrustedUserCAKeys artifacts that PR #21 installed.
-    - name: Remove TrustedUserCAKeys drop-in (Termux)
-      ansible.builtin.file:
-        path: "{{ termux_prefix }}/etc/ssh/sshd_config.d/20-trusted-user-ca.conf"
-        state: absent
-      notify: reload termux sshd
-
-    - name: Remove SSH client CA public key (Termux)
-      ansible.builtin.file:
-        path: "{{ termux_prefix }}/etc/ssh/trusted_user_ca_keys"
-        state: absent
-
-    - name: Remove authorized principals file (Termux)
-      ansible.builtin.file:
-        path: "{{ termux_prefix }}/etc/ssh/authorized_principals"
-        state: absent
-
-    - name: Remove Termux sshd_config.d directory
-      ansible.builtin.file:
-        path: "{{ termux_prefix }}/etc/ssh/sshd_config.d"
-        state: absent
+    # Inbound Vault SSH user-cert auth is intentionally disabled on Termux
+    # (OpenSSH on unrooted Android cannot pass AuthorizedPrincipalsFile path
+    # checks); inbound access uses authorized_keys.
 
 # --- TrustedUserCAKeys (short-lived user certs from the client CA) ----------
 - name: Configure TrustedUserCAKeys

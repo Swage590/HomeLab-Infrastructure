@@ -18,6 +18,7 @@
   register: _pve_oidc_kv_raw
   changed_when: false
   failed_when: false
+  check_mode: false
   no_log: true
   when: (pve_oidc_client_id | length == 0) or (pve_oidc_client_secret | length == 0)
 
@@ -29,7 +30,7 @@
         if (pve_oidc_client_id | length > 0)
         else (
           (_pve_oidc_kv_raw.stdout | from_json).data.data.client_id | default('')
-          if (_pve_oidc_kv_raw.rc | default(1) == 0)
+          if (_pve_oidc_kv_raw.rc | default(1) == 0 and (_pve_oidc_kv_raw.stdout | default('') | trim | length > 0))
           else ''
         )
       }}
@@ -39,7 +40,7 @@
         if (pve_oidc_client_secret | length > 0)
         else (
           (_pve_oidc_kv_raw.stdout | from_json).data.data.client_secret | default('')
-          if (_pve_oidc_kv_raw.rc | default(1) == 0)
+          if (_pve_oidc_kv_raw.rc | default(1) == 0 and (_pve_oidc_kv_raw.stdout | default('') | trim | length > 0))
           else ''
         )
       }}
@@ -85,6 +86,7 @@
           - json
       register: _pve_realms_raw
       changed_when: false
+      check_mode: false
 
     - name: Check whether OIDC realm already exists
       ansible.builtin.set_fact:
@@ -130,42 +132,83 @@
       no_log: true
       changed_when: true
 
-    - name: Update existing Proxmox OIDC realm ({{ pve_oidc_realm }})
+    - name: Update existing Proxmox OIDC realm ({{ pve_oidc_realm }}) only on drift
       ansible.builtin.command:
         argv:
-          - pveum
-          - realm
-          - modify
+          - python3
+          - -c
+          - |
+            import json, os, subprocess, sys
+            from pathlib import Path
+
+            realm = sys.argv[1]
+            desired = json.loads(sys.argv[2])
+            desired["client-key"] = os.environ["PVE_OIDC_CSEC"]
+            check_mode = sys.argv[3].lower() == "true"
+
+            bool_keys = {"autocreate", "groups-autocreate", "groups-overwrite", "default"}
+            current = {}
+            in_section = False
+            cfg_path = Path("/etc/pve/domains.cfg")
+            if cfg_path.is_file():
+                for raw in cfg_path.read_text(encoding="utf-8").splitlines():
+                    if not raw.strip():
+                        continue
+                    if not raw[0].isspace():
+                        in_section = (raw.strip() == f"openid: {realm}")
+                        continue
+                    if in_section:
+                        parts = raw.strip().split(None, 1)
+                        if len(parts) == 2:
+                            current[parts[0]] = parts[1].strip()
+
+            drifted = False
+            for k, v in desired.items():
+                cur_val = current.get(k, "0" if k in bool_keys else "")
+                if cur_val != str(v):
+                    drifted = True
+                    break
+
+            if not drifted:
+                print("UNCHANGED")
+                sys.exit(0)
+
+            if not check_mode:
+                cmd = ["pveum", "realm", "modify", realm]
+                for k, v in desired.items():
+                    cmd.extend([f"--{k}", str(v)])
+                subprocess.run(cmd, check=True)
+            print("CHANGED")
           - "{{ pve_oidc_realm }}"
-          - --issuer-url
-          - "{{ pve_oidc_issuer_url }}"
-          - --client-id
-          - "{{ _pve_oidc_cid }}"
-          - --client-key
-          - "{{ _pve_oidc_csec }}"
-          - --autocreate
-          - "{{ '1' if pve_oidc_autocreate else '0' }}"
-          - --groups-claim
-          - "{{ pve_oidc_groups_claim }}"
-          - --groups-autocreate
-          - "{{ '1' if pve_oidc_groups_autocreate else '0' }}"
-          - --groups-overwrite
-          - "{{ '1' if pve_oidc_groups_overwrite else '0' }}"
-          - --scopes
-          - "{{ pve_oidc_scopes }}"
-          - --comment
-          - "{{ pve_oidc_comment }}"
-          - --default
-          - "{{ '1' if pve_oidc_default else '0' }}"
+          - >-
+            {{
+              {
+                'issuer-url': pve_oidc_issuer_url,
+                'client-id': _pve_oidc_cid,
+                'autocreate': '1' if pve_oidc_autocreate else '0',
+                'groups-claim': pve_oidc_groups_claim,
+                'groups-autocreate': '1' if pve_oidc_groups_autocreate else '0',
+                'groups-overwrite': '1' if pve_oidc_groups_overwrite else '0',
+                'scopes': pve_oidc_scopes,
+                'comment': pve_oidc_comment,
+                'default': '1' if pve_oidc_default else '0',
+              } | to_json
+            }}
+          - "{{ ansible_check_mode | string }}"
+      environment:
+        PVE_OIDC_CSEC: "{{ _pve_oidc_csec }}"
       when: _pve_oidc_realm_exists
+      register: _pve_oidc_mod
       no_log: true
-      changed_when: true
+      check_mode: false
+      changed_when: "'CHANGED' in _pve_oidc_mod.stdout"
 
     - name: List existing Proxmox users
       ansible.builtin.command:
         argv: [pveum, user, list, --output-format, json]
       register: _pve_users_raw
       changed_when: false
+      check_mode: false
       when: pve_oidc_admin_users | length > 0
 
     - name: Ensure OIDC admin users exist in Proxmox
@@ -189,6 +232,7 @@
         argv: [pveum, group, list, --output-format, json]
       register: _pve_groups_raw
       changed_when: false
+      check_mode: false
       when: pve_oidc_admin_groups | length > 0
 
     - name: Ensure OIDC admin groups exist in Proxmox (<group>-<realm>)

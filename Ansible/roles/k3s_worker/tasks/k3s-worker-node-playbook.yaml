@@ -10,17 +10,10 @@
         K3S_DATASTORE_ENDPOINT: "{{ k3s_datastore_endpoint }}"
       when: not k3s_binary.stat.exists
 
-    # Phase 3A blue/green k3s-lb cutover: existing agents (Shadow-Barbarian)
-    # were installed against the old data.swage endpoint; the agent reads
-    # K3S_URL from /etc/systemd/system/k3s-agent.service.env. NOTE: systemd
-    # EnvironmentFile= settings OVERRIDE the unit's Environment= directives
-    # (verified live 2026-12-25: a drop-in Environment= lost the merge), so
-    # the env file's K3S_URL line must be edited in place. lineinfile touches
-    # only that one line — the K3S_TOKEN/K3S_DATASTORE_ENDPOINT lines are
-    # never read or rewritten, so no token exposure in diffs. Fresh installs
-    # above already get the new URL, so this only manages existing agents.
-    # Restarting k3s-agent briefly NotReady's the worker node — expected
-    # during the cutover; it rejoins automatically.
+    # Keep k3s-agent pointed at the dedicated k3s-lb API endpoint.
+    # systemd EnvironmentFile= overrides unit Environment= directives, so
+    # K3S_URL is managed in place in k3s-agent.service.env (leaving K3S_TOKEN
+    # and K3S_DATASTORE_ENDPOINT untouched).
     - name: Point k3s-agent at the k3s-lb endpoint (env file K3S_URL)
       ansible.builtin.lineinfile:
         path: /etc/systemd/system/k3s-agent.service.env
@@ -30,13 +23,3 @@
         group: root
       when: k3s_binary.stat.exists
       notify: Reload systemd and restart k3s-agent
-
-    # Remove the superseded (ineffective) drop-in deployed by the first
-    # attempt of this cutover; it lost the EnvironmentFile= merge and is
-    # kept only for historical clarity. No restart needed — the env-file
-    # change above already notifies the restart handler.
-    - name: Remove superseded k3s-agent endpoint drop-in
-      ansible.builtin.file:
-        path: /etc/systemd/system/k3s-agent.service.d/10-k3s-lb-endpoint.conf
-        state: absent
-      when: k3s_binary.stat.exists

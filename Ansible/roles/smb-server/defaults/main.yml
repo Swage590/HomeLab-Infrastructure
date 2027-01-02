@@ -28,7 +28,7 @@ smb_kerberos_server: "ipa-1.id.swages.net"
 smb_packages: >-
   {{
     ['samba', 'samba-common-bin']
-    if ansible_os_family == 'Debian'
+    if ansible_facts['os_family'] == 'Debian'
     else ['samba', 'samba-common']
   }}
-smb_service_name: "{{ 'smbd' if ansible_os_family == 'Debian' else 'smb' }}"
+smb_service_name: "{{ 'smbd' if ansible_facts['os_family'] == 'Debian' else 'smb' }}"

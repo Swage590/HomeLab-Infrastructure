@@ -1,6 +1,6 @@
 # Initial Wave of Configuration
 
-# Universal trust anchors (safe on all hosts: Ubuntu, Arch, Debian/Proxmox)
+# Universal trust anchors (safe on all hosts: Ubuntu, Arch, Rocky, Debian/Proxmox, Termux)
 - hosts: all
   roles:
     - role: certificates
@@ -26,40 +26,34 @@
       become: true
       tags: proxmox
 
-# Physical Proxmox VE hypervisors (Vault Agent SSH+TLS, Authentik OIDC, splashscreen)
+# Physical Proxmox VE hypervisors (Vault Agent SSH+TLS, Authentik OIDC, branding)
 - hosts: pve_hosts
   roles:
     - role: pve_host
       tags: pve_host
 
-# Phase 3D: onepassword_connect added so op-connect (renamed from tavern) keeps
-# docker (1Password Connect stack) after leaving [general] (MariaDB/PostgreSQL/
-# nginx-lb migrated off; op-connect shrunk to 2c/2G, 1Password Connect only).
 - hosts: general, client-machines, onepassword_connect
   roles:
     - role: docker
       become: true
       tags: docker
-    
 
-# Phase 2B: `storage` removed from the sharedrive play — the smb LXC
-# gets CephFS via a Proxmox host `mp0` bind-mount (/mnt/sharedrive) instead of
-# an in-guest kernel/FUSE CephFS mount, so roles/sharedrive must not run on it.
+# Note: `storage` (smb LXC) receives CephFS via a Proxmox host mp0 bind-mount
+# at /mnt/sharedrive, so roles/sharedrive does not run on it.
 - hosts: general, client-machines, vault
   roles:
     - role: sharedrive
       become: true
       tags: sharedrive
 
-# Phase 2B: smb (formerly storehouse) is an unprivileged LXC (CT 100) with an
-# mp0 bind mount; smb-server configures FreeIPA Kerberos + NTLM SMB over CephFS.
+# smb (unprivileged LXC CT 100 with mp0 bind mount): FreeIPA Kerberos + NTLM SMB over CephFS.
 - hosts: storage
   become: true
   roles:
     - role: smb-server
       tags: smb-server
 
-# Dependant Configurations
+# Dependent Configurations
 
 - hosts: master_node
   roles:
@@ -73,9 +67,7 @@
       become: true
       tags: k3s_worker
 
-# Phase 3A: dedicated k3s API load balancer (blue/green cutover from the
-# tavern nginx-lb Docker stack). Native nginx stream proxy on :6443 ->
-# control-plane masters (k3s-lb.swage, 10.59.20.10).
+# Dedicated k3s API load balancer (native nginx stream proxy on :6443 -> masters).
 - hosts: k3s-lb
   become: true
   roles:
@@ -102,20 +94,13 @@
         name: k3s
         state: started
 
-# Host Specific Configurations
-
-# Phase 2A: `prince` VM retired (Space Engineers backed up to CephFS,
-# smtp2webhook migrated to the `smtp` LXC in Phase 1A, descry retired).
+# Host-Specific Configurations
 
 - hosts: onepassword_connect
   roles:
     - role: op-connect
       become: true
       tags: op-connect
-
-# Phase 3A–3D one-shot migration plays (nginx-lb-stop, postgres-stack-stop,
-# k3s-datastore-cutover, mariadb-stack-stop, tavern-cleanup) have all been
-# executed and removed; roles/op-connect now manages 1Password Connect only.
 
 - hosts: jumpbox
   roles:
@@ -124,8 +109,7 @@
       tags: jumpbox
 
 # Uniform Omarchy desktop configuration for client workstations (witch &
-# wizard, excluding headless mage). Runs after jumpbox, which already
-# manages antigravity-cli, 1password-cli, git, ssh, and kubeconfig.
+# wizard, excluding headless mage). Runs after jumpbox.
 - hosts: omarchy_clients
   roles:
     - role: omarchy-client
@@ -150,49 +134,27 @@
       become: true
       tags: obsidian-sync
 
-# Phase 1A: smtp2webhook migrated from prince to the dedicated `smtp` LXC
-# (smtp.swage, 10.59.20.15). base/certificates/auto_reboot apply via the
-# `hosts: all` play; hermes-user via `ubuntu`. This play deploys
-# only the SMTP-to-Discord-webhook service itself.
 - hosts: smtp
   roles:
     - role: smtp2webhook
       become: true
       tags: smtp2webhook
 
-# Phase 3B: native PostgreSQL 17 on postgres.swage (10.59.20.11) — replaces
-# tavern's PostgreSQL Docker Compose stack for Authentik & Windmill.
-# base/certificates/auto_reboot apply via the `hosts: all` / `managed_os`
-# plays; hermes-user via `ubuntu`. This play installs and tunes the
-# PG 17 cluster (PGDG), opens pg_hba for LAN + k3s CIDRs, and deploys the
-# daily pg_dumpall backup timer to /mnt/backups (CephFS mp0).
+# Native PostgreSQL 17 (Authentik & Windmill) + daily pg_dumpall backup timer to /mnt/backups.
 - hosts: postgres
   become: true
   roles:
     - role: postgres
       tags: postgres
 
-# Phase 3C: native MariaDB on mariadb.swage (10.59.20.13) — replaces tavern's
-# MariaDB Docker Compose stack (13.1.2) as the k3s control-plane datastore +
-# BookStack/PhotoPrism backing DB. base/certificates/auto_reboot
-# apply via the `hosts: all` / `managed_os` plays; hermes-user via `ubuntu`.
-# This play installs/tunes the server (bind 0.0.0.0, 300 max connections,
-# 768M InnoDB buffer pool for the 2 GB LXC) and deploys the daily per-DB dump
-# timer to /mnt/backups (CephFS mp0). App DB users/grants are migrated from
-# tavern during the cutover run (passwords preserved), not created here.
+# Native MariaDB (k3s datastore, BookStack, PhotoPrism) + daily per-DB dump timer to /mnt/backups.
 - hosts: mariadb
   become: true
   roles:
     - role: mariadb
       tags: mariadb
 
-# FreeIPA Phase 2A: Rocky 10 HA identity servers for the id.swages.net realm
-# (ipa-1/ipa-2). certificates apply via the `hosts: all` play (RedHat block);
-# this play adds the RedHat auto_reboot support (staggered 04:00/04:20) and
-# the FreeIPA server prerequisites (4 GB swapfile, chronyd, firewalld,
-# ipa-server + ipa-server-dns packages, nightly ipa-backup timer shipping to
-# smb CephFS). Cluster bootstrap (ipa-server-install / ipa-replica-install)
-# is Phase 2B and intentionally not part of this play.
+# Rocky 10 HA FreeIPA identity servers (id.swages.net: ipa-1/ipa-2).
 - hosts: freeipa
   become: true
   roles:
@@ -202,8 +164,6 @@
       tags: auto_reboot
     - role: freeipa-server
       tags: freeipa-server
-    # Phase 3 core identity & access policy. All tasks are run_once (execute on
-    # ipa-1 only) and replicate to ipa-2 via FreeIPA multi-master replication.
     - role: freeipa-policy
       tags: freeipa-policy
 
@@ -236,48 +196,25 @@
     - role: external-gatus
       tags: external-gatus
 
-# FreeIPA Phase 4A — break-glass `localadmin` across the Linux fleet.
-# The `ubuntu` group is the online Proxmox VMs/LXCs + lookout; `omarchy_clients`
-# and `mage` are also included (pve_hosts, ranger, and the Rocky IPA masters are
-# out of scope — Rocky IPA masters already provision localadmin via cloud-init).
-# Password source of truth: 1Password `Fleet Break-Glass: localadmin` (fetched
-# on the control node by the role; only a salted SHA-512 hash reaches the hosts).
+# Break-glass `localadmin` across Ubuntu/Arch hosts (Rocky IPA masters provision
+# localadmin via cloud-init). Password source of truth: 1Password.
 - hosts: ubuntu, omarchy_clients, mage
   become: true
   roles:
     - role: localadmin
       tags: localadmin
 
-# FreeIPA Phase 4A+ / 6C — client enrollment role for id.swages.net (Ubuntu +
-# Arch/Omarchy workstations). Tagged `never` so a full playbook run never
-# accidentally enrolls hosts — invoke explicitly with `--tags freeipa-client --limit <host>`.
+# FreeIPA client enrollment role for id.swages.net (Ubuntu + Arch/Omarchy).
+# Guarded at play level with `never` so full runs skip it entirely — invoke
+# explicitly with `--tags freeipa-client --limit <host>`.
 - hosts: ubuntu, mage, omarchy_clients
   become: true
+  tags: [never, freeipa-client]
   roles:
     - role: freeipa-client
-      tags: [never, freeipa-client]
 
-# Phase 5B: dedicated hermes OS user — Vault SSH client cert principal=hermes.
-# The decommissioned `overflow` VM was removed from the inventory in Phase 3D,
-# so the old `!overflow` exclusion workaround is gone; client workstations
-# (witch / wizard) are outside the `ubuntu` group and skipped.
-
-- hosts: ubuntu:!guest_vms
-  roles:
-    - role: hermes-user
-      become: true
-      tags: hermes-user
-
-- hosts: mage
-  roles:
-    - role: hermes-user
-      become: true
-      tags: hermes-user
-
-# CrowdSec Phase 1C — Host log agents (sshd) + nftables firewall bouncers
-# pointing at central k3s LAPI (http://10.59.20.73:8080/). k3s nodes hook BOTH
-# `input` and `forward` so MetalLB DNAT traffic (:443, :2222) is dropped at
-# kernel level; standalone Ubuntu VMs/bare-metal hook `input`.
+# CrowdSec host log agents (sshd) + nftables firewall bouncers pointing at
+# central k3s LAPI (http://10.59.20.73:8080/).
 - hosts: k8s, mage, general, vault, onepassword_connect
   become: true
   roles:

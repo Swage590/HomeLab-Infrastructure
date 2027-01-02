@@ -13,6 +13,7 @@
       - unzip
     state: present
     update_cache: true
+    cache_valid_time: 3600
 
 - name: Add HashiCorp official apt repository
   ansible.builtin.deb822_repository:
@@ -27,12 +28,14 @@
       - main
     signed_by: https://apt.releases.hashicorp.com/gpg
     state: present
+  register: _vault_apt_repo
 
 - name: Install HashiCorp Vault
   ansible.builtin.apt:
     name: vault
     state: present
     update_cache: true
+    cache_valid_time: "{{ 0 if _vault_apt_repo.changed else 3600 }}"
 
 - name: Allow binding to Keepalived floating VIP before it is assigned
   ansible.posix.sysctl:
@@ -60,85 +63,6 @@
     path: "{{ vault_backup_dir }}"
     state: directory
     mode: "0750"
-
-# --- Bootstrap TLS CA & Cluster Cert (replaced by Vault PKI in Phase 3) ---
-- name: Check if Vault TLS certificate already exists
-  ansible.builtin.stat:
-    path: "{{ vault_tls_dir }}/vault.crt"
-  register: vault_tls_cert_stat
-
-- name: Generate bootstrap CA and cluster TLS cert on Vault-1 (initial setup only)
-  ansible.builtin.shell: |
-    set -euo pipefail
-    cd "{{ vault_tls_dir }}"
-    if [ ! -f ca.crt ]; then
-      openssl genrsa -out ca.key 4096
-      openssl req -x509 -new -nodes -key ca.key -sha256 -days 365 \
-        -subj "/CN=Swage Vault Bootstrap CA" -out ca.crt
-    fi
-    cat > san.cnf <<'EOF'
-    [req]
-    distinguished_name = req_distinguished_name
-    req_extensions = v3_req
-    prompt = no
-    [req_distinguished_name]
-    CN = {{ vault_fqdn }}
-    [v3_req]
-    keyUsage = critical, digitalSignature, keyEncipherment
-    extendedKeyUsage = serverAuth, clientAuth
-    subjectAltName = @alt_names
-    [alt_names]
-    DNS.1 = {{ vault_fqdn }}
-    {% for peer in vault_cluster_nodes %}
-    DNS.{{ loop.index + 1 }} = {{ peer.fqdn }}
-    {% endfor %}
-    IP.1 = {{ vault_vip }}
-    IP.2 = 127.0.0.1
-    {% for peer in vault_cluster_nodes %}
-    IP.{{ loop.index + 2 }} = {{ peer.ip }}
-    {% endfor %}
-    EOF
-    openssl genrsa -out vault.key 4096
-    openssl req -new -key vault.key -out vault.csr -config san.cnf
-    openssl x509 -req -in vault.csr -CA ca.crt -CAkey ca.key -CAcreateserial \
-      -out vault.crt -days 365 -sha256 -extensions v3_req -extfile san.cnf
-    rm -f vault.csr san.cnf
-    chown vault:vault ca.key ca.crt vault.key vault.crt
-    chmod 0600 ca.key vault.key
-    chmod 0644 ca.crt vault.crt
-  args:
-    executable: /bin/bash
-    creates: "{{ vault_tls_dir }}/vault.crt"
-  delegate_to: "{{ groups['vault'][0] }}"
-  run_once: true
-  when: not ansible_check_mode
-
-- name: Slurp bootstrap TLS bundle from Vault-1 for peer nodes
-  ansible.builtin.slurp:
-    src: "{{ vault_tls_dir }}/{{ item }}"
-  loop:
-    - ca.crt
-    - vault.crt
-    - vault.key
-  register: vault_bootstrap_tls_slurp
-  delegate_to: "{{ groups['vault'][0] }}"
-  run_once: true
-  no_log: true
-  when: not ansible_check_mode
-
-- name: Distribute bootstrap TLS bundle to Vault peer nodes (only if missing)
-  ansible.builtin.copy:
-    content: "{{ item.content | b64decode }}"
-    dest: "{{ vault_tls_dir }}/{{ item.item }}"
-    owner: vault
-    group: vault
-    mode: "{{ '0600' if item.item == 'vault.key' else '0644' }}"
-  loop: "{{ vault_bootstrap_tls_slurp.results | default([]) }}"
-  no_log: true
-  when:
-    - not ansible_check_mode
-    - not vault_tls_cert_stat.stat.exists
-  notify: Restart vault
 
 # --- GCP Cloud KMS Auto-Unseal Credentials ---
 - name: Deploy GCP Cloud KMS service account credentials

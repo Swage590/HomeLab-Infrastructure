@@ -12,6 +12,7 @@
           - python3-debian
         state: present
         update_cache: true
+        cache_valid_time: 3600
 
     - name: Fetch latest stable Kubernetes release version
       ansible.builtin.uri:
@@ -38,12 +39,14 @@
         suites: ["/"]
         signed_by: "https://pkgs.k8s.io/core:/stable:/{{ kubectl_repo_version }}/deb/Release.key"
         state: present
+      register: _kubectl_apt_repo
 
     - name: Install kubectl
       ansible.builtin.apt:
         name: kubectl
         state: present
         update_cache: true
+        cache_valid_time: "{{ 0 if _kubectl_apt_repo.changed else 3600 }}"
 
 - name: Install kubectl (Arch Linux)
   community.general.pacman:

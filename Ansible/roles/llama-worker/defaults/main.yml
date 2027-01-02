@@ -11,8 +11,6 @@ llama_worker_system_service: false
 llama_worker_system_groups:
   - video
   - render
-llama_worker_migrate_from_user: ""
-llama_worker_migrate_from_dir: ""
 llama_worker_dir: "/home/{{ llama_worker_owner }}/llama-worker"
 llama_worker_bin_dir: "{{ llama_worker_dir }}/llama-cpp/current"
 llama_worker_model_dir: "{{ llama_worker_dir }}/models/Qwen4-35B-A3B"
@@ -60,11 +58,3 @@ llama_worker_busy_processes:
   - obs
   - blender
   - resolve
-
-# Legacy Hermes services to disable/retire when converting mage to a pure worker
-llama_worker_retire_legacy_hermes: false
-llama_worker_legacy_user_units:
-  - hermes-gateway.service
-  - obsidian-kanban-bridge.service
-  - hermes-assist-router.service
-  - obsidian-sync.service

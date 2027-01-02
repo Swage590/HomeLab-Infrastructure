@@ -34,38 +34,6 @@
     - "{{ servarr_config_dir }}/emby-bridge"
     - "{{ servarr_config_dir }}/emby-oauth2-proxy"
 
-- name: Check for legacy uid/gid 1000 files under /opt/servarr (excluding 65532 OIDC dirs)
-  ansible.builtin.shell:
-    cmd: |
-      set -euo pipefail
-      for d in "{{ servarr_config_dir }}" "{{ servarr_media_dir }}"; do
-        [[ -d "$d" ]] || continue
-        find "$d" \
-          -path "{{ servarr_config_dir }}/emby-bridge" -prune -o \
-          -path "{{ servarr_config_dir }}/emby-oauth2-proxy" -prune -o \
-          \( -uid 1000 -o -gid 1000 \) -print -quit
-      done
-    executable: /bin/bash
-  register: _servarr_legacy_1000
-  changed_when: false
-  check_mode: false
-
-- name: Migrate legacy uid/gid 1000 files under /opt/servarr to servarr ({{ servarr_uid }}:{{ servarr_gid }})
-  ansible.builtin.shell:
-    cmd: |
-      set -euo pipefail
-      for d in "{{ servarr_config_dir }}" "{{ servarr_media_dir }}"; do
-        [[ -d "$d" ]] || continue
-        find "$d" \
-          -path "{{ servarr_config_dir }}/emby-bridge" -prune -o \
-          -path "{{ servarr_config_dir }}/emby-oauth2-proxy" -prune -o \
-          \( -uid 1000 -o -gid 1000 \) -exec chown -h "{{ servarr_uid }}:{{ servarr_gid }}" {} +
-      done
-    executable: /bin/bash
-  when:
-    - (_servarr_legacy_1000.stdout | trim | length) > 0
-    - not ansible_check_mode
-
 - name: Deploy Emby oauth2-proxy configuration
   ansible.builtin.template:
     src: oauth2-proxy.cfg.j2
@@ -89,7 +57,7 @@
   community.docker.docker_compose_v2:
     project_src: /opt/servarr/
     state: present
-    pull: always
+    pull: missing
 
 - name: Deploy Servarr DOCKER-USER firewall script
   ansible.builtin.template:

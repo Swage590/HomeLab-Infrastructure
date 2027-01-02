@@ -10,6 +10,7 @@
           - python3-debian
         state: present
         update_cache: true
+        cache_valid_time: 3600
 
     - name: Add Google Cloud CLI repository
       ansible.builtin.deb822_repository:
@@ -20,12 +21,14 @@
         components: [main]
         signed_by: https://packages.cloud.google.com/apt/doc/apt-key.gpg
         state: present
+      register: _gcloud_apt_repo
 
     - name: Install Google Cloud CLI
       ansible.builtin.apt:
         name: google-cloud-cli
         state: present
         update_cache: true
+        cache_valid_time: "{{ 0 if _gcloud_apt_repo.changed else 3600 }}"
 
 - name: Install Google Cloud CLI (Arch Linux)
   community.general.pacman:

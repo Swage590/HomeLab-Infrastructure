@@ -113,14 +113,6 @@
           sys.stderr.write(f"mount(2) cephfs failed: {os.strerror(err)} (errno={err})\n")
           sys.exit(1)
 
-- name: Remove legacy systemd .mount unit (replaced by aes256k-capable service)
-  become: true
-  ansible.builtin.file:
-    path: "/etc/systemd/system/mnt-{{ cephfs_sharedrive_name }}.mount"
-    state: absent
-  notify:
-    - Reload systemd and start mount
-
 - name: Create systemd service unit for CephFS mount
   become: true
   notify:

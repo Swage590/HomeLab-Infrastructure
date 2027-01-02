@@ -7,7 +7,7 @@
     state: started
     restart_policy: unless-stopped
     detach: true
-    pull: always
+    pull: missing
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     env:

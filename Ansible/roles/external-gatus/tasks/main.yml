@@ -91,12 +91,21 @@
     mode: "0644"
   notify: Restart external-gatus
 
-- name: Pull pinned Gatus container image
-  ansible.builtin.command:
-    cmd: "podman pull {{ external_gatus_image }}"
+- name: Pull pinned Gatus container image if missing
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      if podman image exists '{{ external_gatus_image }}'; then
+        echo "UNCHANGED"
+      else
+        podman pull -q '{{ external_gatus_image }}' >/dev/null
+        echo "CHANGED"
+      fi
+    executable: /bin/bash
   register: _gatus_pull
-  changed_when: "'Trying to pull' in _gatus_pull.stderr or 'Copying blob' in _gatus_pull.stderr"
+  changed_when: "'CHANGED' in _gatus_pull.stdout"
   when: not ansible_check_mode
+  notify: Restart external-gatus
 
 - name: Deploy external-gatus systemd unit
   ansible.builtin.template:

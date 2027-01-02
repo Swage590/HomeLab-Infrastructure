@@ -10,6 +10,7 @@ import argparse
 import configparser
 import os
 import re
+import secrets
 import shlex
 import subprocess
 import sys
@@ -112,22 +113,103 @@ def fetch_op_item(uri: str, retries: int = 2, retry_delay: float = 1.0) -> str:
             raise
 
 
+def _is_op_inject_eligible(uri: str) -> bool:
+    """Return True if uri can be resolved safely in a batched `op inject` call."""
+    if not uri.startswith("op://"):
+        return False
+    if "{{" in uri or "}}" in uri or "\n" in uri or "\r" in uri:
+        return False
+    ref_parts = uri[len("op://"):].split("/")
+    # `op inject` / `op read` rejects ':' in item titles (e.g. "FreeIPA User: swage")
+    if len(ref_parts) >= 2 and ":" in ref_parts[1]:
+        return False
+    return True
+
+
+def _batch_fetch_op_inject(var_to_uri: dict[str, str]) -> dict[str, str] | None:
+    """Resolve multiple standard `op://` URIs in a single `op inject` invocation.
+
+    Uses a per-call random sentinel delimiter so multiline values (JSON, PEMs,
+    etc.) and special characters are extracted verbatim. Returns None on any
+    error so callers can transparently fall back to per-item fetches.
+    """
+    if not var_to_uri:
+        return {}
+
+    nonce = secrets.token_hex(16)
+    ordered_keys = list(var_to_uri.keys())
+    lines = []
+    for idx, var_name in enumerate(ordered_keys):
+        uri = var_to_uri[var_name]
+        lines.append(f"<<<START:{nonce}:{idx}>>>")
+        lines.append(f"{{{{ {uri} }}}}")
+        lines.append(f"<<<END:{nonce}:{idx}>>>")
+    template = "\n".join(lines) + "\n"
+
+    # Try with --no-warning first (op >= 2.25); fall back without flag on older CLI
+    cmd = ["op", "inject", "--no-warning"]
+    proc = subprocess.run(cmd, input=template, capture_output=True, text=True)
+    if proc.returncode != 0 and "unknown flag" in (proc.stderr or "").lower():
+        proc = subprocess.run(["op", "inject"], input=template, capture_output=True, text=True)
+    if proc.returncode != 0:
+        return None
+
+    output = proc.stdout
+    results: dict[str, str] = {}
+    pos = 0
+    for idx, var_name in enumerate(ordered_keys):
+        start_marker = f"<<<START:{nonce}:{idx}>>>\n"
+        end_marker = f"\n<<<END:{nonce}:{idx}>>>"
+        start_idx = output.find(start_marker, pos)
+        if start_idx == -1:
+            return None
+        val_start = start_idx + len(start_marker)
+        end_idx = output.find(end_marker, val_start)
+        if end_idx == -1:
+            return None
+        results[var_name] = output[val_start:end_idx].strip()
+        pos = end_idx + len(end_marker)
+
+    return results
+
+
 def fetch_mapping_parallel(var_to_uri: dict[str, str], max_workers: int = 8) -> dict[str, str]:
-    """Fetch multiple secrets from 1Password given a {var_name: uri} mapping."""
-    results = {}
+    """Fetch multiple secrets from 1Password given a {var_name: uri} mapping.
+
+    Standard `op://` references are batched into a single `op inject` call to
+    eliminate sequential Desktop CLI IPC overhead; `op-doc://` and item titles
+    containing ':' fall back to `fetch_op_item`.
+    """
+    results: dict[str, str] = {}
+    injectable = {k: v for k, v in var_to_uri.items() if _is_op_inject_eligible(v)}
+    remaining = {k: v for k, v in var_to_uri.items() if k not in injectable}
+
+    if len(injectable) >= 2:
+        batched = _batch_fetch_op_inject(injectable)
+        if batched is not None:
+            results.update(batched)
+        else:
+            # Fall back to individual fetches so the exact failing variable is reported
+            remaining = dict(var_to_uri)
+    else:
+        remaining = dict(var_to_uri)
+
+    if not remaining:
+        return results
+
     if max_workers <= 1:
-        for var_name, uri in var_to_uri.items():
+        for var_name, uri in remaining.items():
             try:
                 results[var_name] = fetch_op_item(uri)
             except Exception:
-                print(f"❌ Failed to fetch secret for variable: {var_name}", file=sys.stderr)
+                print(f"❌ Failed to fetch secret for variable: {var_name.replace(chr(0), '.')}", file=sys.stderr)
                 sys.exit(1)
         return results
 
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         future_to_var = {
             executor.submit(fetch_op_item, uri): var_name
-            for var_name, uri in var_to_uri.items()
+            for var_name, uri in remaining.items()
         }
         for future in as_completed(future_to_var):
             var_name = future_to_var[future]
@@ -355,15 +437,27 @@ def get_hosts_from_inventory(inventory_file: str) -> list[str]:
 # -----------------------------------------------------------------------------
 
 def sync_group_vars(manifest: dict, vault_password_file: str, max_workers: int):
-    """Synchronize group variables defined in the manifest."""
+    """Synchronize all group variables defined in the manifest in a single batch."""
     groups_config = manifest.get("groups", {})
     if not groups_config:
         print("ℹ️  No group variables configured in manifest.")
         return
 
+    flat_lookup: dict[str, str] = {}
+    total_vars = 0
     for group_name, var_mappings in groups_config.items():
-        print(f"\n📦 Fetching secrets for group: {group_name} ({len(var_mappings)} variables)...")
-        fetched_vars = fetch_mapping_parallel(var_mappings, max_workers=max_workers)
+        for var_name, uri in var_mappings.items():
+            flat_lookup[f"{group_name}\x00{var_name}"] = uri
+            total_vars += 1
+
+    print(f"\n📦 Fetching {total_vars} secrets across {len(groups_config)} group(s)...")
+    fetched_all = fetch_mapping_parallel(flat_lookup, max_workers=max_workers)
+
+    for group_name, var_mappings in groups_config.items():
+        fetched_vars = {
+            var_name: fetched_all[f"{group_name}\x00{var_name}"]
+            for var_name in var_mappings
+        }
         output_path = ANSIBLE_DIR / "group_vars" / group_name / "vault.yml"
         write_encrypted_vault_yaml(output_path, fetched_vars, vault_password_file)
 
@@ -502,7 +596,7 @@ def main():
     if args.workers is None:
         args.workers = default_op_workers()
         if args.workers == 1:
-            print("ℹ️  Using sequential 1Password lookups (Desktop CLI integration). Source inject-op-token.sh for parallel fetches.")
+            print("ℹ️  Using batched `op inject` for standard secrets (Desktop CLI integration).")
 
     manifest_path = Path(args.config).resolve()
     manifest = load_manifest(manifest_path)

@@ -13,6 +13,7 @@
           - python3-debian
         state: present
         update_cache: true
+        cache_valid_time: 3600
 
     - name: Add HashiCorp official apt repository
       ansible.builtin.deb822_repository:
@@ -27,12 +28,14 @@
           - main
         signed_by: https://apt.releases.hashicorp.com/gpg
         state: present
+      register: _jumpbox_vault_apt_repo
 
     - name: Install HashiCorp Vault CLI
       ansible.builtin.apt:
         name: vault
         state: present
         update_cache: true
+        cache_valid_time: "{{ 0 if _jumpbox_vault_apt_repo.changed else 3600 }}"
 
 - name: Install HashiCorp Vault CLI (Arch Linux)
   community.general.pacman:

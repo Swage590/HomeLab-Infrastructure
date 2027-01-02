@@ -6,8 +6,6 @@ vault_password:
 # Group variables mapping: group_name -> { ansible_var_name: "op://<vault>/<item>/<field>" }
 groups:
   all:
-    MARIADB_ROOT_PASSWORD: "op://Home Lab/MARIADB_ROOT_PASSWORD/password"
-    AUTHENTIK_PG_PASSWORD: "op://Home Lab/Authentik/pg_password"
     # 1Password item "Notification Webhook: Watchtower" (UUID required because op:// rejects ':')
     watchtower_webhook_url: "op://Home Lab/cqufwq4ze6q6uvaocsd6zpns3y/credential"
     k3s_datastore_endpoint: "op://Home Lab/K3s/password"
