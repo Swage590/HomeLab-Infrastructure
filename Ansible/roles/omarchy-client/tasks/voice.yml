@@ -46,11 +46,17 @@
       become: true
       notify: Restart user PipeWire
 
-    - name: Deploy ~/.local/bin/mage-voice toggle helper
+    - name: Deploy /usr/local/bin/mage-voice toggle helper (available on all shells)
       ansible.builtin.template:
         src: mage-voice.sh.j2
-        dest: "{{ _omarchy_home }}/.local/bin/mage-voice"
-        owner: "{{ omarchy_client_user }}"
-        group: "{{ omarchy_client_user }}"
+        dest: /usr/local/bin/mage-voice
+        owner: root
+        group: root
         mode: "0755"
+      become: true
+
+    - name: Remove legacy ~/.local/bin/mage-voice duplicate
+      ansible.builtin.file:
+        path: "{{ _omarchy_home }}/.local/bin/mage-voice"
+        state: absent
       become: true

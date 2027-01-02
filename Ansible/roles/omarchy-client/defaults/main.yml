@@ -200,8 +200,16 @@ omarchy_client_syncthing_hub_addresses:
   - "dynamic"
 
 # Local DeepFilterNet 3 clean mic + Mage network AI Voice Changer (VBAN)
+# Tuned for close-talk directional headset mics (e.g. Razer BlackShark V3 Pro):
+# 80 Hz HPF + 18 dB attenuation limit + lowered ERB/DF ceilings preserve vocal
+# warmth and consonants while cutting fans/keyboards (100 dB is too aggressive).
 omarchy_client_voice_enabled: true
-omarchy_client_deepfilternet_attenuation_db: 100
+omarchy_client_deepfilternet_hpf_hz: 80.0
+omarchy_client_deepfilternet_attenuation_db: 18.0
+omarchy_client_deepfilternet_min_thresh_db: -15.0
+omarchy_client_deepfilternet_max_erb_thresh_db: 20.0
+omarchy_client_deepfilternet_max_df_thresh_db: 18.0
+omarchy_client_deepfilternet_post_filter_beta: 0.0
 omarchy_client_voice_mage_ssh_host: "mage"
 omarchy_client_voice_mage_host: "mage.swage"
 omarchy_client_voice_mage_ip: "10.59.20.30"

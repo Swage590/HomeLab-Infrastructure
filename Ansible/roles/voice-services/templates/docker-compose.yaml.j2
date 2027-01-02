@@ -14,6 +14,7 @@ services:
       STT_MODEL_TTL: "{{ voice_speaches_stt_ttl }}"
       TTS_MODEL_TTL: "{{ voice_speaches_tts_ttl }}"
       VAD_MODEL_TTL: "{{ voice_speaches_vad_ttl }}"
+      WHISPER__TTL: "{{ voice_speaches_stt_ttl }}"
       WHISPER__INFERENCE_DEVICE: "cuda"
       WHISPER__COMPUTE_TYPE: "{{ voice_speaches_whisper_compute_type }}"
       PRELOAD_MODELS: '["{{ voice_speaches_stt_model }}", "{{ voice_speaches_tts_model }}"]'

@@ -1,6 +1,8 @@
 # Managed by Ansible (roles/omarchy-client) — do not edit manually.
 # Local real-time DeepFilterNet 3 noise-canceling virtual microphone (CPU, 0 MiB VRAM).
-# Select "DeepFilterNet Clean Mic" in Discord, Fluxer, OBS, browsers, or games.
+# Tuned for natural close-mic headset clarity (80 Hz HPF -> gentle DeepFilterNet 3).
+# Tip: Disable built-in noise suppression in Fluxer/Discord when using this mic to
+# avoid double-denoising artifacts.
 
 context.modules = [
     {
@@ -8,20 +10,40 @@ context.modules = [
         args = {
             node.description = "DeepFilterNet Clean Mic"
             media.name       = "DeepFilterNet Clean Mic"
+            node.latency     = "480/48000"
             filter.graph = {
                 nodes = [
                     {
-                        type   = ladspa
-                        name   = "DeepFilter Mono"
-                        plugin = /usr/lib/ladspa/libdeep_filter_ladspa.so
-                        label  = deep_filter_mono
+                        type    = builtin
+                        name    = hpf
+                        label   = bq_highpass
                         control = {
-                            "Attenuation Limit (dB)" {{ omarchy_client_deepfilternet_attenuation_db }}
+                            "Freq" = {{ omarchy_client_deepfilternet_hpf_hz }}
+                            "Q"    = 0.707
+                        }
+                    }
+                    {
+                        type    = ladspa
+                        name    = deepfilter
+                        plugin  = /usr/lib/ladspa/libdeep_filter_ladspa.so
+                        label   = deep_filter_mono
+                        control = {
+                            "Attenuation Limit (dB)"            = {{ omarchy_client_deepfilternet_attenuation_db }}
+                            "Min processing threshold (dB)"     = {{ omarchy_client_deepfilternet_min_thresh_db }}
+                            "Max ERB processing threshold (dB)" = {{ omarchy_client_deepfilternet_max_erb_thresh_db }}
+                            "Max DF processing threshold (dB)"  = {{ omarchy_client_deepfilternet_max_df_thresh_db }}
+                            "Min Processing Buffer (frames)"    = 0
+                            "Post Filter Beta"                  = {{ omarchy_client_deepfilternet_post_filter_beta }}
                         }
                     }
                 ]
+                links = [
+                    { output = "hpf:Out" input = "deepfilter:Audio In" }
+                ]
+                inputs  = [ "hpf:In" ]
+                outputs = [ "deepfilter:Audio Out" ]
             }
-            audio.rate = 48000
+            audio.rate     = 48000
             audio.channels = 1
             audio.position = [ MONO ]
             capture.props = {
