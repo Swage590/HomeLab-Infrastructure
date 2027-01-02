@@ -1,0 +1,28 @@
+# Managed by Ansible (roles/voice-services) — do not edit manually.
+# On-demand Real-Time AI Voice Changer (deiteris/voice-changer CUDA).
+# Kept stopped when idle (0 MiB VRAM); start/stop via `voice-changer-ctl` or `mage-voice`.
+
+[Unit]
+Description=Real-Time AI Voice Changer (deiteris/voice-changer CUDA)
+After=network-online.target user@{{ _voice_uid }}.service
+Wants=network-online.target user@{{ _voice_uid }}.service
+
+[Service]
+Type=simple
+User={{ voice_services_user }}
+Group={{ voice_services_group }}
+WorkingDirectory={{ voice_changer_dir }}/app
+Environment="HOME={{ voice_services_home }}"
+Environment="XDG_RUNTIME_DIR=/run/user/{{ _voice_uid }}"
+Environment="PULSE_SERVER=unix:/run/user/{{ _voice_uid }}/pulse/native"
+Environment="HOST=0.0.0.0"
+Environment="PORT={{ voice_changer_port }}"
+Environment="ALLOWED_ORIGINS=*"
+Environment="MODEL_DIR={{ voice_changer_dir }}/models"
+ExecStart={{ voice_changer_dir }}/app/MMVCServerSIO --log-level info
+Restart=on-failure
+RestartSec=5
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

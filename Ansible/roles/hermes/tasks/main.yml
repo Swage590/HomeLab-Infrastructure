@@ -441,9 +441,36 @@
             failure_limit: "{{ hermes_kanban_failure_limit | int }}"
             dispatch_stale_timeout_seconds: "{{ hermes_kanban_dispatch_stale_timeout_seconds | int }}"
           hooks: "{{ _root_hooks }}"
+        _speech_patch: >-
+          {{
+            {
+              'stt': {
+                'enabled': true,
+                'provider': 'openai',
+                'language': 'en',
+                'openai': {
+                  'api_key': 'local-speaches',
+                  'base_url': hermes_speech_base_url,
+                  'model': hermes_speech_stt_model,
+                  'timeout': 60,
+                  'max_retries': 1,
+                },
+              },
+              'tts': {
+                'provider': 'openai',
+                'openai': {
+                  'api_key': 'local-speaches',
+                  'base_url': hermes_speech_base_url,
+                  'model': hermes_speech_tts_model,
+                  'voice': hermes_speech_tts_voice,
+                },
+              },
+            } if (hermes_speech_enabled | bool) else {}
+          }}
+        _root_merged_patch: "{{ _root_patch | combine(_speech_patch, recursive=true) }}"
         _helper_script: "{{ (hermes_homelab_dir ~ '/ansible-helpers/patch_hermes_config.py') if _patch_helper_stat.stat.exists else (role_path ~ '/files/patch_hermes_config.py') }}"
       ansible.builtin.command:
-        argv: "{{ _hermes_runuser_prefix + ['/usr/bin/python3', _helper_script, '--config', hermes_home ~ '/config.yaml', '--patch-json', (_root_patch | to_json)] + (['--check'] if ansible_check_mode else []) }}"
+        argv: "{{ _hermes_runuser_prefix + ['/usr/bin/python3', _helper_script, '--config', hermes_home ~ '/config.yaml', '--patch-json', (_root_merged_patch | to_json)] + (['--check'] if ansible_check_mode else []) }}"
       check_mode: false
       register: _root_cfg_patch
       changed_when: "'CHANGED' in _root_cfg_patch.stdout"

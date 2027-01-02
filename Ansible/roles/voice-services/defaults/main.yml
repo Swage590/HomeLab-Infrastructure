@@ -1,0 +1,71 @@
+---
+# Voice Services on `mage` (RTX 3060 12 GB, Ryzen 9 3900X):
+#   1. Always-hot Speech stack (`/opt/voice-services`, Docker Compose):
+#      - `speaches` (CUDA): OpenAI-compatible STT (faster-distil-whisper-large-v3)
+#        + TTS (Kokoro-82M-v1.0-ONNX) pinned hot in VRAM (`TTL=-1`) for instant
+#        Home Assistant & Hermes responses (~2.0-2.5 GiB VRAM).
+#      - `wyoming_openai`: Wyoming STT+TTS bridge (:10300) for Home Assistant.
+#      - `wyoming-openwakeword`: CPU wake word engine (:10400) for Home Assistant.
+#   2. On-demand Real-Time AI Voice Changer (`/opt/voice-changer`, native systemd):
+#      - `deiteris/voice-changer` (RVC v2 + Beatrice v2, CUDA) running as dedicated
+#        system user `voice` on `:18888`, stopped at idle (0 MiB VRAM) and woken
+#        on demand via `voice-changer-ctl` / `mage-voice`.
+#   3. Headless PipeWire VBAN Bridge (running under `voice` systemd --user):
+#      - Receives denoised client mic audio via VBAN UDP :6980 (`VoiceIn`) ->
+#        persistent `"VBAN Voice Input"` source for the voice changer.
+#      - Fans `"Voice Changer Output"` sink out via VBAN UDP :6981 (`VoiceOut`)
+#        to configured clients (`witch`/`witch-w`, `wizard`/`wizard-w`).
+
+voice_services_user: "voice"
+voice_services_group: "voice"
+voice_services_home: "/var/lib/voice"
+voice_services_extra_groups:
+  - audio
+  - video
+  - render
+
+voice_services_dir: "/opt/voice-services"
+voice_changer_dir: "/opt/voice-changer"
+
+# Always-hot Speech stack (HA Assist + Hermes shared OpenAI audio API)
+voice_speaches_image: "ghcr.io/speaches-ai/speaches:latest-cuda"
+voice_speaches_port: 8000
+voice_speaches_stt_model: "Systran/faster-distil-whisper-large-v3"
+voice_speaches_tts_model: "speaches-ai/Kokoro-82M-v1.0-ONNX"
+voice_speaches_whisper_compute_type: "int8"
+voice_speaches_stt_ttl: -1
+voice_speaches_tts_ttl: -1
+voice_speaches_vad_ttl: -1
+
+voice_wyoming_openai_image: "ghcr.io/roryeckel/wyoming_openai:latest"
+voice_wyoming_openai_port: 10300
+voice_wyoming_languages: "en"
+
+voice_wyoming_openwakeword_image: "rhasspy/wyoming-openwakeword:latest"
+voice_wyoming_openwakeword_port: 10400
+voice_wyoming_openwakeword_preload_model: "hey_jarvis"
+
+# On-demand AI Voice Changer (deiteris/voice-changer CUDA prebuilt release)
+voice_changer_enabled: true
+voice_changer_release: "b2332"
+voice_changer_asset_parts:
+  - "voice-changer-linux-amd64-cuda.tar.gz.aa"
+  - "voice-changer-linux-amd64-cuda.tar.gz.ab"
+voice_changer_port: 18888
+voice_changer_autostart: false
+
+# Headless PipeWire VBAN bridge
+voice_vban_recv_port: 6980
+voice_vban_recv_stream_name: "VoiceIn"
+voice_vban_recv_latency_msec: 20
+voice_vban_send_stream_name: "VoiceOut"
+voice_vban_clients:
+  - name: "witch"
+    ip: "10.59.20.31"
+    port: 6981
+  - name: "wizard"
+    ip: "10.59.21.5"
+    port: 6981
+
+# Operator user granted passwordless sudo for voice-changer-ctl
+voice_services_operator_user: "swage"

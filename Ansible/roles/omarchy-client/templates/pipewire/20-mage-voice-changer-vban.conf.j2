@@ -1,0 +1,80 @@
+# Managed by Ansible (roles/omarchy-client) — do not edit manually.
+# Network AI Voice Changer virtual microphone backed by `mage` over native VBAN:
+#   - Select "Mage Voice Changer" as your microphone in any app.
+#   - Run `mage-voice on` to wake the on-demand voice changer on mage and link
+#     your DeepFilterNet-cleaned mic into the VBAN uplink (`vban_to_mage`).
+#   - Run `mage-voice off` to unlink and release mage's GPU VRAM.
+
+context.modules = [
+    # 1. Persistent virtual microphone that stays selectable even while mage is idle
+    {
+        name = libpipewire-module-loopback
+        args = {
+            node.description = "Mage Voice Changer"
+            audio.rate = 48000
+            audio.channels = 1
+            audio.position = [ MONO ]
+            capture.props = {
+                node.name        = "mage_voice_changer_in"
+                node.description = "Mage Voice Changer (Return Sink)"
+                media.class      = "Audio/Sink"
+                node.passive     = true
+            }
+            playback.props = {
+                node.name        = "mage_voice_changer_mic"
+                node.description = "Mage Voice Changer"
+                media.class      = "Audio/Source"
+            }
+        }
+    }
+
+    # 2. VBAN UDP receiver: catches "{{ omarchy_client_voice_vban_recv_stream }}" from mage -> virtual mic
+    {
+        name = libpipewire-module-vban-recv
+        args = {
+            source.ip = "0.0.0.0"
+            source.port = {{ omarchy_client_voice_vban_recv_port }}
+            sess.latency.msec = {{ omarchy_client_voice_vban_latency_msec }}
+            stream.rules = [
+                {
+                    matches = [
+                        { sess.name = "{{ omarchy_client_voice_vban_recv_stream }}" }
+                    ]
+                    actions = {
+                        create-stream = {
+                            node.name     = "vban_from_mage"
+                            media.class   = "Stream/Output/Audio"
+                            target.object = "mage_voice_changer_in"
+                            audio.rate     = 48000
+                            audio.channels = 1
+                            audio.position = [ MONO ]
+                        }
+                    }
+                }
+            ]
+        }
+    }
+
+    # 3. VBAN UDP sender sink: idle/0-packet until `mage-voice on` links clean mic into it
+    {
+        name = libpipewire-module-vban-send
+        args = {
+            source.ip = "0.0.0.0"
+            destination.ip = "{{ omarchy_client_voice_mage_ip }}"
+            destination.port = {{ omarchy_client_voice_vban_send_port }}
+            sess.min-ptime = 2
+            sess.max-ptime = 10
+            sess.name = "{{ omarchy_client_voice_vban_send_stream }}"
+            sess.media = "audio"
+            audio.format = "S16LE"
+            audio.rate = 48000
+            audio.channels = 1
+            audio.position = [ MONO ]
+            stream.props = {
+                node.name        = "vban_to_mage"
+                node.description = "Send Mic to Mage Voice Changer"
+                media.class      = "Audio/Sink"
+            }
+        }
+    }
+]

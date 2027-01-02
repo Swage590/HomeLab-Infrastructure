@@ -1,0 +1,409 @@
+---
+# Deploy Voice Services on `mage`:
+#   1. NVIDIA Container Toolkit for CUDA Docker workloads
+#   2. Always-hot Speech stack (`/opt/voice-services`: speaches + wyoming-openai + openWakeWord)
+#   3. Dedicated `voice` user + headless PipeWire VBAN audio bridge
+#   4. On-demand `deiteris/voice-changer` (CUDA) native systemd service + `voice-changer-ctl`
+
+- name: Assert target is Debian/Ubuntu (mage)
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['os_family'] == 'Debian'
+    fail_msg: "roles/voice-services only supports Debian/Ubuntu GPU hosts."
+
+# ---------------------------------------------------------------------------
+# 1. NVIDIA Container Toolkit (for CUDA containers like speaches)
+# ---------------------------------------------------------------------------
+- name: Check whether NVIDIA Container Toolkit keyring exists
+  ansible.builtin.stat:
+    path: /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg
+  register: _nvidia_ctk_keyring
+
+- name: Download and dearmor NVIDIA Container Toolkit GPG key
+  ansible.builtin.shell: |
+    set -euo pipefail
+    curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey \
+      | gpg --dearmor -o /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg
+  args:
+    executable: /bin/bash
+    creates: /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg
+  when: not _nvidia_ctk_keyring.stat.exists
+
+- name: Add NVIDIA Container Toolkit apt repository
+  ansible.builtin.copy:
+    content: |
+      deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://nvidia.github.io/libnvidia-container/stable/deb/$(ARCH) /
+    dest: /etc/apt/sources.list.d/nvidia-container-toolkit.list
+    owner: root
+    group: root
+    mode: "0644"
+  register: _nvidia_ctk_repo
+
+- name: Update apt cache after adding NVIDIA Container Toolkit repo
+  ansible.builtin.apt:
+    update_cache: true
+  when: _nvidia_ctk_repo.changed and not ansible_check_mode
+
+- name: Install NVIDIA Container Toolkit and headless PipeWire / audio runtime packages
+  ansible.builtin.apt:
+    name:
+      - nvidia-container-toolkit
+      - pipewire
+      - pipewire-pulse
+      - pipewire-alsa
+      - pipewire-jack
+      - wireplumber
+      - libspa-0.2-modules
+      - pulseaudio-utils
+      - alsa-utils
+      - libportaudio2
+      - ffmpeg
+      - curl
+    state: present
+  when: not ansible_check_mode or _nvidia_ctk_keyring.stat.exists
+
+- name: Check whether Docker daemon already has NVIDIA runtime active
+  ansible.builtin.command:
+    argv:
+      - docker
+      - info
+      - --format
+      - "{{ '{{' }}json .Runtimes{{ '}}' }}"
+  register: _docker_runtimes
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Configure Docker daemon for NVIDIA Container Runtime
+  ansible.builtin.command:
+    argv:
+      - nvidia-ctk
+      - runtime
+      - configure
+      - --runtime=docker
+  when: not ansible_check_mode and ('"nvidia"' not in (_docker_runtimes.stdout | default('')))
+  notify: Restart docker
+
+- name: Flush handlers so Docker NVIDIA runtime is live before starting speaches
+  ansible.builtin.meta: flush_handlers
+
+# ---------------------------------------------------------------------------
+# 2. Always-Hot Speech Stack (/opt/voice-services: speaches + Wyoming)
+# ---------------------------------------------------------------------------
+- name: Ensure /opt/voice-services directories exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ voice_services_dir }}"
+    - "{{ voice_services_dir }}/wakeword-custom"
+
+- name: Ensure Hugging Face cache directory is writable by speaches container (uid 1000)
+  ansible.builtin.file:
+    path: "{{ voice_services_dir }}/hf-cache"
+    state: directory
+    owner: "1000"
+    group: "1000"
+    mode: "0775"
+
+- name: Deploy /opt/voice-services/docker-compose.yaml
+  ansible.builtin.template:
+    src: docker-compose.yaml.j2
+    dest: "{{ voice_services_dir }}/docker-compose.yaml"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Bring up always-hot Speech stack (speaches + wyoming-openai + openwakeword)
+  community.docker.docker_compose_v2:
+    project_src: "{{ voice_services_dir }}"
+    state: present
+    pull: missing
+  when: not ansible_check_mode
+
+- name: Wait for speaches API to respond on /health
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ voice_speaches_port }}/health"
+    status_code: 200
+  register: _speaches_health
+  retries: 24
+  delay: 5
+  until: _speaches_health.status == 200
+  when: not ansible_check_mode
+
+- name: Query currently downloaded speaches models
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ voice_speaches_port }}/v1/models"
+    return_content: true
+  register: _speaches_models_resp
+  when: not ansible_check_mode
+
+- name: Download required STT and TTS models into speaches cache
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ voice_speaches_port }}/v1/models/{{ item | urlencode }}"
+    method: POST
+    status_code: [200, 201]
+    timeout: 600
+  loop:
+    - "{{ voice_speaches_stt_model }}"
+    - "{{ voice_speaches_tts_model }}"
+  when:
+    - not ansible_check_mode
+    - item not in (_speaches_models_resp.json.data | default([]) | map(attribute='id') | list)
+  register: _speaches_model_downloads
+  changed_when: true
+
+- name: Restart speaches and wyoming-openai after downloading new models so PRELOAD_MODELS pins them hot
+  ansible.builtin.command:
+    argv:
+      - docker
+      - compose
+      - restart
+      - speaches
+      - wyoming-openai
+    chdir: "{{ voice_services_dir }}"
+  when:
+    - not ansible_check_mode
+    - _speaches_model_downloads is changed
+
+# ---------------------------------------------------------------------------
+# 3. Dedicated `voice` user + Headless PipeWire VBAN Bridge
+# ---------------------------------------------------------------------------
+- name: Ensure dedicated voice group exists
+  ansible.builtin.group:
+    name: "{{ voice_services_group }}"
+    system: true
+    state: present
+
+- name: Ensure dedicated voice system user exists
+  ansible.builtin.user:
+    name: "{{ voice_services_user }}"
+    group: "{{ voice_services_group }}"
+    groups: "{{ voice_services_extra_groups }}"
+    append: true
+    home: "{{ voice_services_home }}"
+    create_home: true
+    shell: /bin/bash
+    system: true
+    state: present
+
+- name: Resolve voice user UID for systemd --user and PipeWire runtime dir
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ voice_services_user }}"
+  register: _voice_passwd
+  failed_when: false
+
+- name: Set _voice_uid fact
+  ansible.builtin.set_fact:
+    _voice_uid: "{{ ansible_facts.getent_passwd[voice_services_user][1] if (voice_services_user in (ansible_facts.getent_passwd | default({}))) else '999' }}"
+
+- name: Ensure voice user PipeWire config directory exists
+  ansible.builtin.file:
+    path: "{{ voice_services_home }}/.config/pipewire/pipewire.conf.d"
+    state: directory
+    owner: "{{ voice_services_user }}"
+    group: "{{ voice_services_group }}"
+    mode: "0755"
+  when: not ansible_check_mode or (voice_services_user in (ansible_facts.getent_passwd | default({})))
+
+- name: Deploy headless PipeWire VBAN bridge configuration on mage
+  ansible.builtin.template:
+    src: pipewire-vban.conf.j2
+    dest: "{{ voice_services_home }}/.config/pipewire/pipewire.conf.d/10-vban-voice-changer.conf"
+    owner: "{{ voice_services_user }}"
+    group: "{{ voice_services_group }}"
+    mode: "0644"
+  when: not ansible_check_mode or (voice_services_user in (ansible_facts.getent_passwd | default({})))
+  notify: Restart voice user PipeWire stack
+
+- name: Enable systemd user lingering for headless PipeWire under voice user
+  ansible.builtin.command:
+    argv:
+      - loginctl
+      - enable-linger
+      - "{{ voice_services_user }}"
+  args:
+    creates: "/var/lib/systemd/linger/{{ voice_services_user }}"
+  when: not ansible_check_mode
+
+- name: Ensure voice user PipeWire/WirePlumber user units are enabled and running
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - "{{ voice_services_user }}"
+      - --
+      - env
+      - "XDG_RUNTIME_DIR=/run/user/{{ _voice_uid }}"
+      - "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{{ _voice_uid }}/bus"
+      - systemctl
+      - --user
+      - enable
+      - --now
+      - pipewire.socket
+      - pipewire.service
+      - pipewire-pulse.socket
+      - pipewire-pulse.service
+      - wireplumber.service
+  when: not ansible_check_mode
+  changed_when: false
+
+- name: Check whether VBAN virtual source vban_voice_in is active in voice PipeWire
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - "{{ voice_services_user }}"
+      - --
+      - env
+      - "XDG_RUNTIME_DIR=/run/user/{{ _voice_uid }}"
+      - pactl
+      - list
+      - short
+      - sources
+  register: _voice_pw_sources
+  changed_when: false
+  failed_when: false
+  when: not ansible_check_mode
+
+- name: Restart voice user PipeWire stack if vban_voice_in is not yet loaded
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - "{{ voice_services_user }}"
+      - --
+      - env
+      - "XDG_RUNTIME_DIR=/run/user/{{ _voice_uid }}"
+      - "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{{ _voice_uid }}/bus"
+      - systemctl
+      - --user
+      - restart
+      - pipewire.service
+      - pipewire-pulse.service
+      - wireplumber.service
+  when:
+    - not ansible_check_mode
+    - "'vban_voice_in' not in (_voice_pw_sources.stdout | default(''))"
+
+- name: Flush PipeWire handlers before configuring voice-changer
+  ansible.builtin.meta: flush_handlers
+
+# ---------------------------------------------------------------------------
+# 4. On-Demand AI Voice Changer (deiteris/voice-changer CUDA)
+# ---------------------------------------------------------------------------
+- name: Install and configure on-demand AI Voice Changer
+  when: voice_changer_enabled | bool
+  block:
+    - name: Ensure /opt/voice-changer directories exist
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: "{{ voice_services_user }}"
+        group: "{{ voice_services_group }}"
+        mode: "0755"
+      loop:
+        - "{{ voice_changer_dir }}"
+        - "{{ voice_changer_dir }}/app"
+        - "{{ voice_changer_dir }}/models"
+        - "{{ voice_changer_dir }}/downloads"
+      when: not ansible_check_mode or (voice_services_user in (ansible_facts.getent_passwd | default({})))
+
+    - name: Check installed deiteris/voice-changer release stamp
+      ansible.builtin.stat:
+        path: "{{ voice_changer_dir }}/app/.release-{{ voice_changer_release }}"
+      register: _vc_release_stamp
+
+    - name: Download and extract deiteris/voice-changer {{ voice_changer_release }} CUDA bundle
+      when: not _vc_release_stamp.stat.exists and not ansible_check_mode
+      block:
+        - name: Download split CUDA release archives
+          ansible.builtin.get_url:
+            url: "https://github.com/deiteris/voice-changer/releases/download/{{ voice_changer_release }}/{{ item }}"
+            dest: "{{ voice_changer_dir }}/downloads/{{ item }}"
+            owner: "{{ voice_services_user }}"
+            group: "{{ voice_services_group }}"
+            mode: "0644"
+            timeout: 300
+          loop: "{{ voice_changer_asset_parts }}"
+
+        - name: Reassemble and extract CUDA bundle into /opt/voice-changer/app
+          ansible.builtin.shell: |
+            set -euo pipefail
+            STAGE="{{ voice_changer_dir }}/downloads/stage"
+            rm -rf "$STAGE" "{{ voice_changer_dir }}/app"
+            mkdir -p "$STAGE"
+            cat {% for part in voice_changer_asset_parts %}"{{ voice_changer_dir }}/downloads/{{ part }}" {% endfor %} \
+              | tar -xzf - -C "$STAGE"
+            BIN_PATH="$(find "$STAGE" -maxdepth 3 -type f -name 'MMVCServerSIO' | head -n 1)"
+            if [ -z "$BIN_PATH" ]; then
+              echo "MMVCServerSIO binary not found inside extracted archive" >&2
+              exit 1
+            fi
+            mv "$(dirname "$BIN_PATH")" "{{ voice_changer_dir }}/app"
+            rm -rf "$STAGE"
+            chown -R "{{ voice_services_user }}:{{ voice_services_group }}" "{{ voice_changer_dir }}/app"
+            chmod +x "{{ voice_changer_dir }}/app/MMVCServerSIO"
+            touch "{{ voice_changer_dir }}/app/.release-{{ voice_changer_release }}"
+            rm -f {% for part in voice_changer_asset_parts %}"{{ voice_changer_dir }}/downloads/{{ part }}" {% endfor %}
+          args:
+            executable: /bin/bash
+
+    - name: Remove stale bundled glibc/gcc core libs so Ubuntu 26.04 system libs load cleanly
+      ansible.builtin.file:
+        path: "{{ voice_changer_dir }}/app/_internal/{{ item }}"
+        state: absent
+      loop:
+        - libgcc_s.so.1
+        - libmvec.so.1
+        - libstdc++.so.6
+        - libz.so.1
+      when: not ansible_check_mode
+
+    - name: Deploy voice-changer.service systemd unit
+      ansible.builtin.template:
+        src: voice-changer.service.j2
+        dest: /etc/systemd/system/voice-changer.service
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Reload systemd daemon
+
+    - name: Ensure voice-changer.service enablement matches voice_changer_autostart
+      ansible.builtin.systemd:
+        name: voice-changer.service
+        enabled: "{{ voice_changer_autostart | bool }}"
+        daemon_reload: true
+      when: not ansible_check_mode
+
+    - name: Deploy /usr/local/bin/voice-changer-ctl helper
+      ansible.builtin.template:
+        src: voice-changer-ctl.sh.j2
+        dest: /usr/local/bin/voice-changer-ctl
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Remove legacy sudoers drop-in (superseded by polkit rule)
+      ansible.builtin.file:
+        path: /etc/sudoers.d/50-voice-changer-ctl
+        state: absent
+
+    - name: Allow operator user to manage voice-changer.service via polkit (passwordless, no sudo)
+      ansible.builtin.copy:
+        content: |
+          polkit.addRule(function(action, subject) {
+              if (action.id == "org.freedesktop.systemd1.manage-units" &&
+                  action.lookup("unit") == "voice-changer.service" &&
+                  subject.user == "{{ voice_services_operator_user }}") {
+                  return polkit.Result.YES;
+              }
+          });
+        dest: /etc/polkit-1/rules.d/50-voice-changer.rules
+        owner: root
+        group: root
+        mode: "0644"

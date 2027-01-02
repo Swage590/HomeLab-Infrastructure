@@ -19,6 +19,8 @@ omarchy_client_pacman_packages:
   - xorg-xprop
   - psmisc
   - zenity
+  # Local real-time DeepFilterNet 3 PipeWire noise suppression plugin
+  - deepfilternet-ladspa
 
 # AUR packages (installed via kewlfft.aur.aur / yay with short-lived sudoers).
 # Uses prebuilt `orca-slicer-bin` (Provides: orca-slicer) to avoid a 30+ min C++
@@ -196,3 +198,16 @@ omarchy_client_syncthing_hub_addresses:
   - "tcp://10.59.20.72:22000"
   - "quic://10.59.20.72:22000"
   - "dynamic"
+
+# Local DeepFilterNet 3 clean mic + Mage network AI Voice Changer (VBAN)
+omarchy_client_voice_enabled: true
+omarchy_client_deepfilternet_attenuation_db: 100
+omarchy_client_voice_mage_ssh_host: "mage"
+omarchy_client_voice_mage_host: "mage.swage"
+omarchy_client_voice_mage_ip: "10.59.20.30"
+omarchy_client_voice_changer_port: 18888
+omarchy_client_voice_vban_send_port: 6980
+omarchy_client_voice_vban_send_stream: "VoiceIn"
+omarchy_client_voice_vban_recv_port: 6981
+omarchy_client_voice_vban_recv_stream: "VoiceOut"
+omarchy_client_voice_vban_latency_msec: "{{ 40 if inventory_hostname == 'wizard' else 20 }}"

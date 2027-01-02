@@ -1,0 +1,56 @@
+---
+# Out-of-the-box voice options for Omarchy workstations (`witch` & `wizard`):
+#   1. Local DeepFilterNet 3 PipeWire virtual mic ("DeepFilterNet Clean Mic")
+#   2. Network AI Voice Changer virtual mic ("Mage Voice Changer") via VBAN -> mage
+#   3. `~/.local/bin/mage-voice` CLI helper (`on|off|link|unlink|status|ui`)
+
+- name: Configure PipeWire DeepFilterNet & Mage Voice Changer VBAN options
+  when: omarchy_client_voice_enabled | bool
+  block:
+    - name: Ensure deepfilternet-ladspa package is installed
+      community.general.pacman:
+        name: deepfilternet-ladspa
+        state: present
+      become: true
+
+    - name: Ensure PipeWire pipewire.conf.d and ~/.local/bin directories exist
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: "{{ omarchy_client_user }}"
+        group: "{{ omarchy_client_user }}"
+        mode: "0755"
+      loop:
+        - "{{ _omarchy_home }}/.config/pipewire"
+        - "{{ _omarchy_home }}/.config/pipewire/pipewire.conf.d"
+        - "{{ _omarchy_home }}/.local/bin"
+      become: true
+
+    - name: Deploy DeepFilterNet 3 local noise-canceling mic PipeWire config
+      ansible.builtin.template:
+        src: pipewire/10-deepfilternet-mic.conf.j2
+        dest: "{{ _omarchy_home }}/.config/pipewire/pipewire.conf.d/10-deepfilternet-mic.conf"
+        owner: "{{ omarchy_client_user }}"
+        group: "{{ omarchy_client_user }}"
+        mode: "0644"
+      become: true
+      notify: Restart user PipeWire
+
+    - name: Deploy Mage Voice Changer VBAN PipeWire config
+      ansible.builtin.template:
+        src: pipewire/20-mage-voice-changer-vban.conf.j2
+        dest: "{{ _omarchy_home }}/.config/pipewire/pipewire.conf.d/20-mage-voice-changer-vban.conf"
+        owner: "{{ omarchy_client_user }}"
+        group: "{{ omarchy_client_user }}"
+        mode: "0644"
+      become: true
+      notify: Restart user PipeWire
+
+    - name: Deploy ~/.local/bin/mage-voice toggle helper
+      ansible.builtin.template:
+        src: mage-voice.sh.j2
+        dest: "{{ _omarchy_home }}/.local/bin/mage-voice"
+        owner: "{{ omarchy_client_user }}"
+        group: "{{ omarchy_client_user }}"
+        mode: "0755"
+      become: true

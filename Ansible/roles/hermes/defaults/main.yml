@@ -18,6 +18,13 @@ hermes_skills_dir: "{{ hermes_obsidian_link }}/Hermes Skills"
 hermes_llm_pool_url: "http://llm.swage/v1"
 hermes_local_llama_model_alias: "qwen4-35b-a3b"
 
+# Shared always-hot Speech endpoint on mage (speaches: Whisper STT + Kokoro TTS)
+hermes_speech_enabled: true
+hermes_speech_base_url: "http://mage.swage:8000/v1"
+hermes_speech_stt_model: "Systran/faster-distil-whisper-large-v3"
+hermes_speech_tts_model: "speaches-ai/Kokoro-82M-v1.0-ONNX"
+hermes_speech_tts_voice: "af_heart"
+
 # Webapp / Kanban REST API listener (proxied via Traefik `hermes.swages.net`)
 hermes_webapp_host: "0.0.0.0"
 hermes_webapp_port: 9120

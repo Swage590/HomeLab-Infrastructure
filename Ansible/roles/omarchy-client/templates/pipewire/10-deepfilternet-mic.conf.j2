@@ -1,0 +1,38 @@
+# Managed by Ansible (roles/omarchy-client) — do not edit manually.
+# Local real-time DeepFilterNet 3 noise-canceling virtual microphone (CPU, 0 MiB VRAM).
+# Select "DeepFilterNet Clean Mic" in Discord, Fluxer, OBS, browsers, or games.
+
+context.modules = [
+    {
+        name = libpipewire-module-filter-chain
+        args = {
+            node.description = "DeepFilterNet Clean Mic"
+            media.name       = "DeepFilterNet Clean Mic"
+            filter.graph = {
+                nodes = [
+                    {
+                        type   = ladspa
+                        name   = "DeepFilter Mono"
+                        plugin = /usr/lib/ladspa/libdeep_filter_ladspa.so
+                        label  = deep_filter_mono
+                        control = {
+                            "Attenuation Limit (dB)" {{ omarchy_client_deepfilternet_attenuation_db }}
+                        }
+                    }
+                ]
+            }
+            audio.rate = 48000
+            audio.channels = 1
+            audio.position = [ MONO ]
+            capture.props = {
+                node.name    = "deepfilternet_mic_in"
+                node.passive = true
+            }
+            playback.props = {
+                node.name        = "deepfilternet_mic"
+                node.description = "DeepFilterNet Clean Mic"
+                media.class      = "Audio/Source"
+            }
+        }
+    }
+]

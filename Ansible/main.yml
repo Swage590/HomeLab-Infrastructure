@@ -122,6 +122,9 @@
     - role: servarr
       become: true
       tags: servarr
+    - role: voice-services
+      become: true
+      tags: voice-services
 
 - hosts: hermes_mgmt
   roles:

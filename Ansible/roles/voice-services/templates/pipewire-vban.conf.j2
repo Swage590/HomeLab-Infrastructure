@@ -1,0 +1,122 @@
+# Managed by Ansible (roles/voice-services) — do not edit manually.
+# Headless PipeWire VBAN audio graph on `mage` for real-time AI voice changing:
+#   - Client denoised mics arrive on UDP :{{ voice_vban_recv_port }} (stream "{{ voice_vban_recv_stream_name }}")
+#     and feed persistent source "VBAN Voice Input" (`vban_voice_in`).
+#   - Voice changer writes to persistent sink "Voice Changer Output" (`voice_changer_out`),
+#     which fans out over VBAN UDP to each configured client (auto-suspends when idle).
+
+context.properties = {
+    default.clock.rate = 48000
+    default.clock.allowed-rates = [ 48000 ]
+    default.clock.quantum = 256
+    default.clock.min-quantum = 128
+}
+
+context.modules = [
+    # 1. Persistent virtual microphone fed by incoming client VBAN audio
+    {
+        name = libpipewire-module-loopback
+        args = {
+            node.description = "VBAN Voice Input"
+            audio.rate = 48000
+            audio.channels = 1
+            audio.position = [ MONO ]
+            capture.props = {
+                node.name = "vban_voice_in_sink"
+                node.description = "VBAN Voice Input (Sink)"
+                media.class = "Audio/Sink"
+                node.passive = true
+            }
+            playback.props = {
+                node.name = "vban_voice_in"
+                node.description = "VBAN Voice Input"
+                media.class = "Audio/Source"
+            }
+        }
+    }
+
+    # 2. VBAN UDP receiver: routes incoming "{{ voice_vban_recv_stream_name }}" into vban_voice_in_sink
+    {
+        name = libpipewire-module-vban-recv
+        args = {
+            source.ip = "0.0.0.0"
+            source.port = {{ voice_vban_recv_port }}
+            sess.latency.msec = {{ voice_vban_recv_latency_msec }}
+            stream.rules = [
+                {
+                    matches = [
+                        { sess.name = "{{ voice_vban_recv_stream_name }}" }
+                    ]
+                    actions = {
+                        create-stream = {
+                            node.name = "vban_recv_voice_in"
+                            media.class = "Stream/Output/Audio"
+                            target.object = "vban_voice_in_sink"
+                            audio.rate = 48000
+                            audio.channels = 1
+                            audio.position = [ MONO ]
+                        }
+                    }
+                }
+            ]
+        }
+    }
+
+    # 3. Per-client VBAN UDP senders (each is a sink that suspends when idle)
+{% for client in voice_vban_clients %}
+    {
+        name = libpipewire-module-vban-send
+        args = {
+            source.ip = "0.0.0.0"
+            destination.ip = "{{ client.ip }}"
+            destination.port = {{ client.port }}
+            sess.min-ptime = 2
+            sess.max-ptime = 10
+            sess.name = "{{ voice_vban_send_stream_name }}"
+            sess.media = "audio"
+            audio.format = "S16LE"
+            audio.rate = 48000
+            audio.channels = 1
+            audio.position = [ MONO ]
+            stream.props = {
+                node.name = "vban_out_{{ client.name }}"
+                node.description = "VBAN Out ({{ client.name }})"
+                media.class = "Audio/Sink"
+            }
+        }
+    }
+{% endfor %}
+
+    # 4. Combined output sink: voice changer selects "Voice Changer Output" and fans out to all clients
+    {
+        name = libpipewire-module-combine-stream
+        args = {
+            combine.mode = sink
+            node.name = "voice_changer_out"
+            node.description = "Voice Changer Output"
+            combine.latency-compensate = false
+            combine.props = {
+                audio.rate = 48000
+                audio.channels = 1
+                audio.position = [ MONO ]
+            }
+            stream.props = {
+                audio.rate = 48000
+                audio.channels = 1
+                audio.position = [ MONO ]
+            }
+            stream.rules = [
+{% for client in voice_vban_clients %}
+                {
+                    matches = [
+                        { node.name = "vban_out_{{ client.name }}" }
+                    ]
+                    actions = {
+                        create-stream = {}
+                    }
+                }
+{% endfor %}
+            ]
+        }
+    }
+]

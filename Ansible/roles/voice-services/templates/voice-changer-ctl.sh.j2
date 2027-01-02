@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Managed by Ansible (roles/voice-services) — do not edit manually.
+# Operator helper to start, stop, and inspect the on-demand voice changer on mage.
+set -euo pipefail
+
+UNIT="voice-changer.service"
+PORT="{{ voice_changer_port }}"
+ACTION="${1:-status}"
+
+case "$ACTION" in
+  start)
+    systemctl start "$UNIT"
+    echo "Starting $UNIT on port $PORT..."
+    for _ in $(seq 1 45); do
+      if curl -fsS --max-time 2 "http://127.0.0.1:${PORT}/" >/dev/null 2>&1; then
+        echo "Voice Changer READY at http://mage.swage:${PORT}/"
+        exit 0
+      fi
+      sleep 1
+    done
+    echo "Voice Changer started, still warming up (check: journalctl -u $UNIT -n 40)"
+    ;;
+  stop)
+    systemctl stop "$UNIT"
+    echo "Stopped $UNIT (VRAM released)."
+    ;;
+  restart)
+    systemctl restart "$UNIT"
+    echo "Restarted $UNIT."
+    ;;
+  status)
+    state="$(systemctl is-active "$UNIT" 2>/dev/null || true)"
+    echo "voice-changer: ${state}"
+    echo "ui: http://mage.swage:${PORT}/"
+    if command -v nvidia-smi >/dev/null 2>&1; then
+      echo "gpu:"
+      nvidia-smi --query-gpu=name,memory.used,memory.total,utilization.gpu --format=csv,noheader
+    fi
+    ;;
+  *)
+    echo "Usage: voice-changer-ctl {start|stop|restart|status}" >&2
+    exit 2
+    ;;
+esac

@@ -22,3 +22,22 @@
   become_user: "{{ omarchy_client_user }}"
   changed_when: false
   failed_when: false
+
+- name: Restart user PipeWire
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - --user
+      - restart
+      - pipewire.service
+      - pipewire-pulse.service
+      - wireplumber.service
+  become: true
+  become_user: "{{ omarchy_client_user }}"
+  environment:
+    HOME: "{{ _omarchy_home }}"
+    XDG_RUNTIME_DIR: "/run/user/{{ _omarchy_uid }}"
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ _omarchy_uid }}/bus"
+  when: not ansible_check_mode
+  changed_when: false
+  failed_when: false

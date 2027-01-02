@@ -22,6 +22,7 @@
     - omarchy-reboot-windows
     - omarchy-howdy
     - omarchy-syncthing
+    - omarchy-voice
 
 - name: Resolve target Omarchy user passwd entry
   ansible.builtin.getent:
@@ -42,6 +43,7 @@
     - omarchy-reboot-windows
     - omarchy-howdy
     - omarchy-syncthing
+    - omarchy-voice
 
 - name: Set Omarchy user path facts
   ansible.builtin.set_fact:
@@ -68,6 +70,7 @@
     - omarchy-reboot-windows
     - omarchy-howdy
     - omarchy-syncthing
+    - omarchy-voice
 
 - name: Install Omarchy client packages (pacman, Steam lib32, AUR)
   ansible.builtin.include_tasks:
@@ -152,3 +155,10 @@
     apply:
       tags: [omarchy-client, omarchy-syncthing]
   tags: [omarchy-client, omarchy-syncthing]
+
+- name: Configure DeepFilterNet clean mic & Mage Voice Changer VBAN options
+  ansible.builtin.include_tasks:
+    file: voice.yml
+    apply:
+      tags: [omarchy-client, omarchy-voice]
+  tags: [omarchy-client, omarchy-voice]

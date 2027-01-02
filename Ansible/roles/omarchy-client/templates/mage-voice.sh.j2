@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Managed by Ansible (roles/omarchy-client) — do not edit manually.
+# Toggle the on-demand AI Voice Changer on mage and link/unlink local clean mic audio.
+set -euo pipefail
+
+MAGE_SSH_HOST="{{ omarchy_client_voice_mage_ssh_host }}"
+MAGE_UI_URL="http://{{ omarchy_client_voice_mage_host }}:{{ omarchy_client_voice_changer_port }}/"
+SRC_PORT="deepfilternet_mic:capture_MONO"
+DST_PORT="vban_to_mage:send_MONO"
+
+link_mic() {
+  if pw-link -l | grep -Fq "$DST_PORT"; then
+    if pw-link -l | awk -v s="$SRC_PORT" -v d="$DST_PORT" '$0 == s { in_src=1; next } /^[^ ]/ { in_src=0 } in_src && index($0, d) { found=1 } END { exit !found }'; then
+      echo "Local mic link already active ($SRC_PORT -> $DST_PORT)."
+      return 0
+    fi
+  fi
+  pw-link "$SRC_PORT" "$DST_PORT"
+  echo "Linked $SRC_PORT -> $DST_PORT."
+}
+
+unlink_mic() {
+  pw-link -d "$SRC_PORT" "$DST_PORT" 2>/dev/null && echo "Unlinked $SRC_PORT -> $DST_PORT." || echo "Local mic link was not active."
+}
+
+ACTION="${1:-status}"
+case "$ACTION" in
+  on|start)
+    ssh "$MAGE_SSH_HOST" "/usr/local/bin/voice-changer-ctl start"
+    link_mic
+    echo "Select 'Mage Voice Changer' as your mic and control models at $MAGE_UI_URL"
+    ;;
+  off|stop)
+    unlink_mic
+    ssh "$MAGE_SSH_HOST" "/usr/local/bin/voice-changer-ctl stop"
+    ;;
+  link)
+    link_mic
+    ;;
+  unlink)
+    unlink_mic
+    ;;
+  ui)
+    xdg-open "$MAGE_UI_URL" >/dev/null 2>&1 &
+    ;;
+  status)
+    if pw-link -l | awk -v s="$SRC_PORT" -v d="$DST_PORT" '$0 == s { in_src=1; next } /^[^ ]/ { in_src=0 } in_src && index($0, d) { found=1 } END { exit !found }'; then
+      echo "local-link: active ($SRC_PORT -> $DST_PORT)"
+    else
+      echo "local-link: inactive"
+    fi
+    ssh -o ConnectTimeout=3 "$MAGE_SSH_HOST" "/usr/local/bin/voice-changer-ctl status" 2>/dev/null || echo "mage: unreachable"
+    ;;
+  *)
+    echo "Usage: mage-voice {on|off|link|unlink|status|ui}" >&2
+    exit 2
+    ;;
+esac

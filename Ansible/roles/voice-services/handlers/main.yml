@@ -1,0 +1,31 @@
+---
+- name: Restart docker
+  ansible.builtin.systemd:
+    name: docker
+    state: restarted
+  when: not ansible_check_mode
+
+- name: Reload systemd daemon
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when: not ansible_check_mode
+
+- name: Restart voice user PipeWire stack
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - "{{ voice_services_user }}"
+      - --
+      - env
+      - "XDG_RUNTIME_DIR=/run/user/{{ _voice_uid }}"
+      - "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{{ _voice_uid }}/bus"
+      - systemctl
+      - --user
+      - restart
+      - pipewire.service
+      - pipewire-pulse.service
+      - wireplumber.service
+  when: not ansible_check_mode and (_voice_uid is defined)
+  changed_when: false
+  failed_when: false
