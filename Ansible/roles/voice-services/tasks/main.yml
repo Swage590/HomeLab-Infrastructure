@@ -311,7 +311,65 @@
         - "{{ voice_changer_dir }}/app"
         - "{{ voice_changer_dir }}/models"
         - "{{ voice_changer_dir }}/downloads"
+        - "{{ voice_changer_tls_dir }}"
       when: not ansible_check_mode or (voice_services_user in (ansible_facts.getent_passwd | default({})))
+
+    - name: Ensure Vault PKI TLS certificate exists for voice-changer HTTPS UI
+      when: voice_changer_https | bool
+      block:
+        - name: Check whether voice-changer TLS cert is present and valid for >30 days
+          ansible.builtin.command:
+            argv:
+              - openssl
+              - x509
+              - -checkend
+              - "2592000"
+              - -noout
+              - -in
+              - "{{ voice_changer_tls_dir }}/{{ voice_changer_tls_cn }}.crt"
+          register: _vc_cert_valid
+          changed_when: false
+          failed_when: false
+          check_mode: false
+
+        - name: Issue 1-year Vault PKI certificate for {{ voice_changer_tls_cn }} from control node
+          ansible.builtin.command:
+            argv:
+              - vault
+              - write
+              - -format=json
+              - "pki_int/issue/{{ voice_changer_vault_pki_role }}"
+              - "common_name={{ voice_changer_tls_cn }}"
+              - "ip_sans={{ voice_changer_tls_ip_san }}"
+              - "ttl=8760h"
+          delegate_to: localhost
+          become: false
+          environment:
+            VAULT_ADDR: "{{ voice_changer_vault_addr }}"
+            VAULT_CACERT: "{{ lookup('env', 'HOME') }}/.vault-ca.crt"
+          register: _vc_pki_issue
+          no_log: true
+          when: _vc_cert_valid.rc != 0 and not ansible_check_mode
+
+        - name: Install Vault PKI full-chain certificate for voice-changer
+          ansible.builtin.copy:
+            content: "{{ (_vc_pki_issue.stdout | from_json).data.certificate }}\n{{ (_vc_pki_issue.stdout | from_json).data.issuing_ca }}\n"
+            dest: "{{ voice_changer_tls_dir }}/{{ voice_changer_tls_cn }}.crt"
+            owner: "{{ voice_services_user }}"
+            group: "{{ voice_services_group }}"
+            mode: "0644"
+          no_log: true
+          when: _vc_cert_valid.rc != 0 and not ansible_check_mode
+
+        - name: Install Vault PKI private key for voice-changer
+          ansible.builtin.copy:
+            content: "{{ (_vc_pki_issue.stdout | from_json).data.private_key }}\n"
+            dest: "{{ voice_changer_tls_dir }}/{{ voice_changer_tls_cn }}.key"
+            owner: "{{ voice_services_user }}"
+            group: "{{ voice_services_group }}"
+            mode: "0600"
+          no_log: true
+          when: _vc_cert_valid.rc != 0 and not ansible_check_mode
 
     - name: Check installed deiteris/voice-changer release stamp
       ansible.builtin.stat:

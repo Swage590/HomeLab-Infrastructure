@@ -52,6 +52,12 @@ voice_changer_asset_parts:
   - "voice-changer-linux-amd64-cuda.tar.gz.aa"
   - "voice-changer-linux-amd64-cuda.tar.gz.ab"
 voice_changer_port: 18888
+voice_changer_https: true
+voice_changer_tls_dir: "{{ voice_changer_dir }}/tls"
+voice_changer_tls_cn: "mage.swage"
+voice_changer_tls_ip_san: "10.59.20.30"
+voice_changer_vault_addr: "https://vault.swage:8200"
+voice_changer_vault_pki_role: "infra-appliance"
 voice_changer_autostart: false
 
 # Headless PipeWire VBAN bridge
