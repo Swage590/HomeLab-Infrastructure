@@ -1,44 +1,128 @@
 #!/usr/bin/env bash
 # Managed by Ansible (roles/omarchy-client) — do not edit manually.
 # Toggle the on-demand AI Voice Changer on mage (v1 CUDA or v3 native Rust/C++)
-# and link/unlink local clean mic audio into the VBAN uplink.
+# and link/unlink the local hardware microphone directly into the VBAN uplink
+# (bypassing DeepFilterNet by default for cleaner RVC/RMVPE pitch tracking).
 set -euo pipefail
 
 MAGE_SSH_HOST="{{ omarchy_client_voice_mage_ssh_host }}"
 MAGE_V1_URL="https://{{ omarchy_client_voice_mage_host }}:{{ omarchy_client_voice_changer_port }}/"
 MAGE_V3_URL="https://{{ omarchy_client_voice_mage_host }}:{{ omarchy_client_vcclient_v3_port }}/"
-SRC_PORT="deepfilternet_mic:capture_MONO"
 DST_PORT="vban_to_mage:send_MONO"
+USE_CLEAN=0
 
-is_linked() {
-  pw-link -l | awk -v s="$SRC_PORT" -v d="$DST_PORT" '
-    $0 == s { in_src=1; next }
-    /^[^[:space:]]/ { in_src=0 }
-    in_src && index($0, d) { found=1 }
-    END { exit !found }
+# Parse optional flags anywhere in arguments
+POSITIONAL=()
+for arg in "$@"; do
+  case "$arg" in
+    --clean|--deepfilternet)
+      USE_CLEAN=1
+      ;;
+    *)
+      POSITIONAL+=("$arg")
+      ;;
+  esac
+done
+
+linked_sources() {
+  pw-link -l | awk -v d="$DST_PORT" '
+    $0 == d { in_dst=1; next }
+    /^[^[:space:]]/ { in_dst=0 }
+    in_dst && /\|<-/ {
+      sub(/^[[:space:]]*\|<-[[:space:]]*/, "")
+      print
+    }
   '
 }
 
-link_mic() {
-  if is_linked; then
-    echo "Local mic link already active ($SRC_PORT -> $DST_PORT)."
+is_linked() {
+  [[ -n "$(linked_sources)" ]]
+}
+
+resolve_src_ports() {
+  if [[ "$USE_CLEAN" -eq 1 ]]; then
+    echo "deepfilternet_mic:capture_MONO"
     return 0
   fi
-  pw-link "$SRC_PORT" "$DST_PORT" 2>/dev/null || true
-  if is_linked; then
-    echo "Linked $SRC_PORT -> $DST_PORT."
+
+  local src=""
+  local def_src
+  def_src="$(pactl get-default-source 2>/dev/null || true)"
+  if [[ -n "$def_src" \
+     && "$def_src" != "deepfilternet_mic" \
+     && "$def_src" != "mage_voice_changer_mic" \
+     && "$def_src" != *.monitor ]]; then
+    src="$def_src"
   else
-    echo "Warning: could not link $SRC_PORT -> $DST_PORT" >&2
+    # Fall back to the first real hardware capture source
+    src="$(pactl list short sources 2>/dev/null \
+      | awk '$2 !~ /\.monitor$/ && $2 != "deepfilternet_mic" && $2 != "mage_voice_changer_mic" && $2 !~ /^vban_/ { print $2; exit }')"
+  fi
+
+  if [[ -z "$src" ]]; then
+    echo "Error: could not determine a hardware microphone source." >&2
+    return 1
+  fi
+
+  local ports
+  ports="$(pw-link -o 2>/dev/null | grep -F "${src}:capture_" || true)"
+  if [[ -z "$ports" ]]; then
+    echo "Error: no PipeWire capture ports found for source '${src}'." >&2
+    return 1
+  fi
+  printf '%s\n' "$ports"
+}
+
+unlink_mic() {
+  local current
+  current="$(linked_sources)"
+  if [[ -z "$current" ]]; then
+    echo "Local mic link was not active."
+    return 0
+  fi
+  local p
+  while IFS= read -r p; do
+    [[ -n "$p" ]] || continue
+    pw-link -d "$p" "$DST_PORT" 2>/dev/null || true
+    echo "Unlinked $p -> $DST_PORT."
+  done <<< "$current"
+}
+
+link_mic() {
+  local desired
+  desired="$(resolve_src_ports)"
+  local current
+  current="$(linked_sources)"
+
+  if [[ -n "$current" && "$current" == "$desired" ]]; then
+    echo "Local mic link already active:"
+    printf '  %s -> %s\n' "$current" "$DST_PORT"
+    return 0
+  fi
+
+  if [[ -n "$current" ]]; then
+    unlink_mic >/dev/null
+  fi
+
+  local p
+  while IFS= read -r p; do
+    [[ -n "$p" ]] || continue
+    pw-link "$p" "$DST_PORT" 2>/dev/null || true
+  done <<< "$desired"
+
+  if is_linked; then
+    while IFS= read -r p; do
+      [[ -n "$p" ]] || continue
+      echo "Linked $p -> $DST_PORT."
+    done <<< "$(linked_sources)"
+  else
+    echo "Warning: could not link mic into $DST_PORT" >&2
     return 1
   fi
 }
 
-unlink_mic() {
-  pw-link -d "$SRC_PORT" "$DST_PORT" 2>/dev/null && echo "Unlinked $SRC_PORT -> $DST_PORT." || echo "Local mic link was not active."
-}
-
-ACTION="${1:-status}"
-ENGINE="${2:-v1}"
+ACTION="${POSITIONAL[0]:-status}"
+ENGINE="${POSITIONAL[1]:-v1}"
 case "$ACTION" in
   on|start)
     ssh "$MAGE_SSH_HOST" "/usr/local/bin/voice-changer-ctl start $ENGINE"
@@ -72,15 +156,20 @@ case "$ACTION" in
     fi
     ;;
   status)
-    if is_linked; then
-      echo "local-link: active ($SRC_PORT -> $DST_PORT)"
+    local_links="$(linked_sources)"
+    if [[ -n "$local_links" ]]; then
+      echo "local-link: active"
+      while IFS= read -r p; do
+        [[ -n "$p" ]] || continue
+        echo "  $p -> $DST_PORT"
+      done <<< "$local_links"
     else
       echo "local-link: inactive"
     fi
     ssh -o ConnectTimeout=3 "$MAGE_SSH_HOST" "/usr/local/bin/voice-changer-ctl status" 2>/dev/null || echo "mage: unreachable"
     ;;
   *)
-    echo "Usage: mage-voice {on [v1|v3]|v3|off|link|unlink|status|ui [v1|v3]}" >&2
+    echo "Usage: mage-voice {on [v1|v3]|v3|off|link|unlink|status|ui [v1|v3]} [--clean]" >&2
     exit 2
     ;;
 esac
