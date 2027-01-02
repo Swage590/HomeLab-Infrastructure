@@ -65,12 +65,14 @@ ipa_groups:
   - { name: k8s-admins,        desc: "k3s cluster-admin via Authentik OIDC", members: [swage] }
   - { name: homelab-users,     desc: "General web SSO / ForwardAuth apps", members: [swage] }
   - { name: smb-users,         desc: "SMB /mnt/sharedrive read-write (+ hermes/obsidian-sync for backups & vault sync)", members: [swage, hermes, obsidian-sync] }
+  - { name: guest-users,       desc: "Isolated guest VM users (Warpgate portal only; denied on all homelab apps and SMB)", members: [] }
 
 # --- Hostgroups --------------------------------------------------------------
 ipa_hostgroups:
   - { name: ipa-servers,   desc: "FreeIPA servers", hosts: [ipa-1.id.swages.net, ipa-2.id.swages.net] }
   - { name: managed-fleet, desc: "Ansible-managed fleet (populated in later phases)", hosts: [] }
   - { name: workstations,  desc: "Client workstations (populated in later phases)", hosts: [] }
+  - { name: guest-vms,     desc: "Isolated friend VMs on Sandbox VLAN 99", hosts: [] }
 
 # --- HBAC rules --------------------------------------------------------------
 # usercat/hostcat/servicecat: 'all' = category-wide; specific members added via
@@ -156,11 +158,27 @@ ipa_human_pwpolicy_minclasses: 2
 ipa_human_pwpolicy_history: 5
 
 # Scoped Authentik -> FreeIPA password writeback (RFC 3062 modify_password).
-# Restricted strictly to members of `homelab-users` (never admin/hermes/ipa-enroll).
+# Restricted strictly to members of `homelab-users` and `guest-users` (never admin/hermes/ipa-enroll).
 ipa_authentik_bind_dn: "uid=authentik-bind,cn=users,cn=accounts,dc=id,dc=swages,dc=net"
 ipa_authentik_pw_writeback_permission: "Authentik Change Human User Password"
+ipa_authentik_guest_pw_writeback_permission: "Authentik Change Guest User Password"
 ipa_authentik_pw_writeback_privilege: "Authentik Password Writeback"
 ipa_authentik_pw_writeback_role: "Authentik Password Writeback"
+
+# Matching non-expiring password policy for `guest-users` (priority 15)
+ipa_guest_pwpolicy_group: "guest-users"
+ipa_guest_pwpolicy_priority: 15
+
+# Declarative isolated friend/guest VM accounts (Phase 6 onboarding):
+# Each entry creates: user, per-friend group `guest-<login>`, `guest-users`
+# membership, HBAC rule `guest-<login>-vm` (sshd/sudo/sudo-i on `vm_fqdn` only),
+# and password-required `sudo ALL` rule `guest-<login>-sudo` on `vm_fqdn` only.
+ipa_guest_users: []
+# Example:
+#   - login: friend1
+#     first: Friend
+#     last: One
+#     vm_fqdn: friend1-vm.swage
 
 # --- Kerberos service principals (managed by their respective IPA hosts) -----
 ipa_services:

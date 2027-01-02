@@ -971,6 +971,136 @@
   changed_when: "'Number of permissions added 1' in _ak_pw_priv_perm.stdout"
   run_once: true
 
+# --- Matching non-expiring pwpolicy + Authentik password writeback for guest-users ---
+- name: Inspect FreeIPA password policy for {{ ipa_guest_pwpolicy_group }}
+  ansible.builtin.command:
+    cmd: ipa pwpolicy-show {{ ipa_guest_pwpolicy_group }}
+  register: _guest_pwpol_show
+  failed_when: false
+  changed_when: false
+  run_once: true
+  check_mode: false
+
+- name: Create non-expiring FreeIPA password policy for {{ ipa_guest_pwpolicy_group }}
+  ansible.builtin.command:
+    cmd: >-
+      ipa pwpolicy-add {{ ipa_guest_pwpolicy_group }}
+      --priority={{ ipa_guest_pwpolicy_priority }}
+      --maxlife={{ ipa_human_pwpolicy_maxlife }}
+      --minlife={{ ipa_human_pwpolicy_minlife }}
+      --minlength={{ ipa_human_pwpolicy_minlength }}
+      --minclasses={{ ipa_human_pwpolicy_minclasses }}
+      --history={{ ipa_human_pwpolicy_history }}
+  when: _guest_pwpol_show.rc != 0
+  register: _guest_pwpol_add
+  changed_when: _guest_pwpol_add.rc == 0
+  run_once: true
+
+- name: Inspect Authentik guest password writeback permission
+  ansible.builtin.command:
+    cmd: ipa permission-show '{{ ipa_authentik_guest_pw_writeback_permission }}'
+  register: _ak_guest_pw_perm_show
+  failed_when: false
+  changed_when: false
+  run_once: true
+  check_mode: false
+
+- name: Create scoped Authentik password writeback permission (guest-users)
+  ansible.builtin.command:
+    cmd: >-
+      ipa permission-add '{{ ipa_authentik_guest_pw_writeback_permission }}'
+      --type=user
+      --memberof={{ ipa_guest_pwpolicy_group }}
+      --right=write
+      --attrs=userpassword
+      --attrs=krbprincipalkey
+      --attrs=krbpasswordexpiration
+      --attrs=passwordhistory
+      --attrs=sambalmpassword
+      --attrs=sambantpassword
+  when: _ak_guest_pw_perm_show.rc != 0
+  register: _ak_guest_pw_perm_add
+  failed_when: _ak_guest_pw_perm_add.rc != 0 and 'already exists' not in (_ak_guest_pw_perm_add.stderr | default(''))
+  changed_when: "'Added permission' in _ak_guest_pw_perm_add.stdout"
+  run_once: true
+
+- name: Attach guest password writeback permission to Authentik privilege
+  ansible.builtin.command:
+    cmd: >-
+      ipa privilege-add-permission '{{ ipa_authentik_pw_writeback_privilege }}'
+      --permissions='{{ ipa_authentik_guest_pw_writeback_permission }}'
+  register: _ak_guest_pw_priv_perm
+  failed_when: false
+  changed_when: "'Number of permissions added 1' in _ak_guest_pw_priv_perm.stdout"
+  run_once: true
+
+# --- Parameterized guest/friend VM accounts (Phase 6+) ---
+- name: Provision declarative guest users, per-guest groups, HBAC, and scoped sudo
+  when: (ipa_guest_users | default([]) | length) > 0
+  run_once: true
+  block:
+    - name: Ensure guest user exists
+      ansible.builtin.command:
+        cmd: >-
+          ipa user-add {{ item.login }}
+          --first='{{ item.first }}'
+          --last='{{ item.last }}'
+          --shell=/bin/bash
+          --homedir=/home/{{ item.login }}
+      loop: "{{ ipa_guest_users }}"
+      loop_control:
+        label: "{{ item.login }}"
+      register: _guest_u_add
+      failed_when: _guest_u_add.rc != 0 and 'already exists' not in (_guest_u_add.stderr | default(''))
+      changed_when: "'Added user' in _guest_u_add.stdout"
+
+    - name: Ensure per-guest FreeIPA group exists
+      ansible.builtin.command:
+        cmd: >-
+          ipa group-add guest-{{ item.login }}
+          --desc='Warpgate & HBAC access for {{ item.login }} on {{ item.vm_fqdn }}'
+      loop: "{{ ipa_guest_users }}"
+      loop_control:
+        label: "guest-{{ item.login }}"
+      register: _guest_g_add
+      failed_when: _guest_g_add.rc != 0 and 'already exists' not in (_guest_g_add.stderr | default(''))
+      changed_when: "'Added group' in _guest_g_add.stdout"
+
+    - name: Add guest user to guest-users and guest-<login>
+      ansible.builtin.shell: |
+        set -euo pipefail
+        ipa group-add-member guest-users --users={{ item.login }} || true
+        ipa group-add-member guest-{{ item.login }} --users={{ item.login }} || true
+      loop: "{{ ipa_guest_users }}"
+      loop_control:
+        label: "{{ item.login }}"
+      changed_when: false
+
+    - name: Ensure per-guest HBAC rule exists (scoped strictly to guest VM)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        ipa hbacrule-show guest-{{ item.login }}-vm >/dev/null 2>&1 || \
+          ipa hbacrule-add guest-{{ item.login }}-vm --desc='Allow {{ item.login }} SSH/sudo on {{ item.vm_fqdn }} only'
+        ipa hbacrule-add-user guest-{{ item.login }}-vm --groups=guest-{{ item.login }} || true
+        ipa hbacrule-add-host guest-{{ item.login }}-vm --hosts={{ item.vm_fqdn }} || true
+        ipa hbacrule-add-service guest-{{ item.login }}-vm --hbacsvcs=sshd --hbacsvcs=sudo --hbacsvcs=sudo-i || true
+      loop: "{{ ipa_guest_users }}"
+      loop_control:
+        label: "guest-{{ item.login }}-vm"
+      changed_when: false
+
+    - name: Ensure per-guest sudo ALL rule exists (password required, scoped to guest VM)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        ipa sudorule-show guest-{{ item.login }}-sudo >/dev/null 2>&1 || \
+          ipa sudorule-add guest-{{ item.login }}-sudo --cmdcat=all --desc='Unrestricted password-required sudo ALL for {{ item.login }} on {{ item.vm_fqdn }}'
+        ipa sudorule-add-user guest-{{ item.login }}-sudo --groups=guest-{{ item.login }} || true
+        ipa sudorule-add-host guest-{{ item.login }}-sudo --hosts={{ item.vm_fqdn }} || true
+      loop: "{{ ipa_guest_users }}"
+      loop_control:
+        label: "guest-{{ item.login }}-sudo"
+      changed_when: false
+
 - name: Ensure Authentik password writeback role exists
   ansible.builtin.command:
     cmd: >-
