@@ -174,10 +174,10 @@ ipa_guest_pwpolicy_priority: 15
 # membership, HBAC rule `guest-<login>-vm` (sshd/sudo/sudo-i on `vm_fqdn` only),
 # and password-required `sudo ALL` rule `guest-<login>-sudo` on `vm_fqdn` only.
 ipa_guest_users:
-  - login: friend1
+  - login: friend2
     first: Friend
-    last: One
-    vm_fqdn: friend1-vm.swage
+    last: Two
+    vm_fqdn: friend2-vm.swage
 
 # --- Kerberos service principals (managed by their respective IPA hosts) -----
 ipa_services:
