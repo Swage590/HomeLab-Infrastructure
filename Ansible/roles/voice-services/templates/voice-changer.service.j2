@@ -11,15 +11,16 @@ Wants=network-online.target user@{{ _voice_uid }}.service
 Type=simple
 User={{ voice_services_user }}
 Group={{ voice_services_group }}
-WorkingDirectory={{ voice_changer_dir }}/app
+WorkingDirectory={{ voice_changer_dir }}/src/server
 Environment="HOME={{ voice_services_home }}"
 Environment="XDG_RUNTIME_DIR=/run/user/{{ _voice_uid }}"
 Environment="PULSE_SERVER=unix:/run/user/{{ _voice_uid }}/pulse/native"
+Environment="LD_LIBRARY_PATH={{ voice_changer_dir }}/venv/lib/python{{ voice_changer_python_version }}/site-packages/nvidia/cublas/lib:{{ voice_changer_dir }}/venv/lib/python{{ voice_changer_python_version }}/site-packages/nvidia/cudnn/lib:{{ voice_changer_dir }}/venv/lib/python{{ voice_changer_python_version }}/site-packages/nvidia/cuda_runtime/lib:{{ voice_changer_dir }}/venv/lib/python{{ voice_changer_python_version }}/site-packages/nvidia/cufft/lib:{{ voice_changer_dir }}/venv/lib/python{{ voice_changer_python_version }}/site-packages/nvidia/curand/lib:{{ voice_changer_dir }}/venv/lib/python{{ voice_changer_python_version }}/site-packages/nvidia/cusolver/lib:{{ voice_changer_dir }}/venv/lib/python{{ voice_changer_python_version }}/site-packages/nvidia/cusparse/lib"
 Environment="HOST=0.0.0.0"
 Environment="PORT={{ voice_changer_port }}"
 Environment="ALLOWED_ORIGINS=*"
 Environment="MODEL_DIR={{ voice_changer_dir }}/models"
-ExecStart=/usr/bin/pw-jack {{ voice_changer_dir }}/app/MMVCServerSIO --log-level info{% if voice_changer_https | bool %} --https true --https-self-signed false --https-cert {{ voice_changer_tls_dir }}/{{ voice_changer_tls_cn }}.crt --https-key {{ voice_changer_tls_dir }}/{{ voice_changer_tls_cn }}.key{% endif %}
+ExecStart=/usr/bin/pw-jack {{ voice_changer_dir }}/venv/bin/python {{ voice_changer_dir }}/src/server/main.py --log-level info{% if voice_changer_https | bool %} --https true --https-self-signed false --https-cert {{ voice_changer_tls_dir }}/{{ voice_changer_tls_cn }}.crt --https-key {{ voice_changer_tls_dir }}/{{ voice_changer_tls_cn }}.key{% endif %}
 
 Restart=on-failure
 RestartSec=5

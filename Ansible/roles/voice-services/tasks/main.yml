@@ -422,6 +422,111 @@
         - libz.so.1
       when: not ansible_check_mode
 
+    - name: Check whether uv is installed on mage
+      ansible.builtin.stat:
+        path: /usr/local/bin/uv
+      register: _uv_bin
+
+    - name: Install uv binary for isolated Python {{ voice_changer_python_version }} voice-changer venv
+      ansible.builtin.shell: |
+        set -euo pipefail
+        curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin UV_NO_MODIFY_PATH=1 sh
+      args:
+        executable: /bin/bash
+        creates: /usr/local/bin/uv
+      when: not _uv_bin.stat.exists and not ansible_check_mode
+
+    - name: Clone deiteris/voice-changer source ({{ voice_changer_repo_version }})
+      ansible.builtin.git:
+        repo: "{{ voice_changer_repo_url }}"
+        dest: "{{ voice_changer_dir }}/src"
+        version: "{{ voice_changer_repo_version }}"
+        depth: 1
+        update: false
+      become_user: "{{ voice_services_user }}"
+      when: not ansible_check_mode
+
+    - name: Patch PipelineGenerator.py to keep FAISS index on CPU (avoids faiss-gpu CUDA 13 hang)
+      ansible.builtin.replace:
+        path: "{{ voice_changer_dir }}/src/server/voice_changer/RVC/pipeline/PipelineGenerator.py"
+        regexp: "if sys\\.platform == 'linux' and '\\+cu' in torch\\.__version__ and dev\\.type == 'cuda':"
+        replace: "if False:  # faiss-cpu on Linux avoids faiss-gpu CUDA 13 hang"
+      when: not ansible_check_mode
+
+    - name: Patch Pipeline.py to run FAISS index search on CPU (index_reconstruct stays on CUDA)
+      ansible.builtin.replace:
+        path: "{{ voice_changer_dir }}/src/server/voice_changer/RVC/pipeline/Pipeline.py"
+        regexp: "self\\.use_gpu_index = sys\\.platform == 'linux' and '\\+cu' in torch\\.__version__ and self\\.device\\.type == 'cuda'"
+        replace: "self.use_gpu_index = False  # faiss-cpu on Linux avoids faiss-gpu CUDA 13 hang"
+      when: not ansible_check_mode
+
+    - name: Symlink cached pretrain weights into source server directory
+      ansible.builtin.file:
+        src: "{{ voice_changer_dir }}/app/pretrain"
+        dest: "{{ voice_changer_dir }}/src/server/pretrain"
+        state: link
+        owner: "{{ voice_services_user }}"
+        group: "{{ voice_services_group }}"
+        force: true
+      when: not ansible_check_mode
+
+    - name: Seed stored_setting.json from previous prebuilt install if absent
+      ansible.builtin.copy:
+        src: "{{ voice_changer_dir }}/app/stored_setting.json"
+        dest: "{{ voice_changer_dir }}/src/server/stored_setting.json"
+        remote_src: true
+        owner: "{{ voice_services_user }}"
+        group: "{{ voice_services_group }}"
+        mode: "0644"
+        force: false
+      failed_when: false
+      when: not ansible_check_mode
+
+    - name: Check voice-changer Python {{ voice_changer_python_version }} venv stamp
+      ansible.builtin.stat:
+        path: "{{ voice_changer_dir }}/venv/.deps-faiss-cpu-v3"
+      register: _vc_venv_stamp
+
+    - name: Build Python {{ voice_changer_python_version }} CUDA + faiss-cpu venv for voice-changer
+      ansible.builtin.shell: |
+        set -euo pipefail
+        if [ ! -x "{{ voice_changer_dir }}/venv/bin/python" ]; then
+          /usr/local/bin/uv venv --python "{{ voice_changer_python_version }}" "{{ voice_changer_dir }}/venv"
+        fi
+        /usr/local/bin/uv pip install --python "{{ voice_changer_dir }}/venv/bin/python" \
+          --index-url "{{ voice_changer_torch_index_url }}" \
+          "torch>=2.4.0" torchaudio
+        /usr/local/bin/uv pip install --python "{{ voice_changer_dir }}/venv/bin/python" \
+          "numpy<2" \
+          faiss-cpu \
+          "onnxruntime-gpu==1.22.0" \
+          torchcrepe \
+          torchfcpe \
+          safetensors \
+          onnxscript \
+          onnxsim \
+          uvicorn \
+          pyOpenSSL \
+          python-socketio \
+          fastapi \
+          python-multipart \
+          scipy \
+          librosa \
+          "sounddevice<0.5.0" \
+          python-dotenv \
+          pydantic-settings \
+          xxhash \
+          aiohttp \
+          certifi \
+          msgspec
+        touch "{{ voice_changer_dir }}/venv/.deps-faiss-cpu-v3"
+      args:
+        executable: /bin/bash
+      become_user: "{{ voice_services_user }}"
+      environment:
+        HOME: "{{ voice_services_home }}"
+      when: not _vc_venv_stamp.stat.exists and not ansible_check_mode
+
     - name: Deploy voice-changer.service systemd unit
       ansible.builtin.template:
         src: voice-changer.service.j2

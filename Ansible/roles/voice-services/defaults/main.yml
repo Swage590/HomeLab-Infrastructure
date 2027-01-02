@@ -45,9 +45,15 @@ voice_wyoming_openwakeword_image: "rhasspy/wyoming-openwakeword:latest"
 voice_wyoming_openwakeword_port: 10400
 voice_wyoming_openwakeword_preload_model: "hey_jarvis"
 
-# On-demand AI Voice Changer (deiteris/voice-changer CUDA prebuilt release)
+# On-demand AI Voice Changer (deiteris/voice-changer CUDA via clean Python 3.11 venv + faiss-cpu)
+# Using source + uv Python 3.11 venv with faiss-cpu avoids PyInstaller's stale glibc/gcc libs
+# and fixes the faiss-gpu CUDA 13 hang so RVC v2 .index retrieval works at <2ms on CPU.
 voice_changer_enabled: true
 voice_changer_release: "b2332"
+voice_changer_repo_url: "https://github.com/deiteris/voice-changer.git"
+voice_changer_repo_version: "master-custom"
+voice_changer_python_version: "3.11"
+voice_changer_torch_index_url: "https://download.pytorch.org/whl/cu126"
 voice_changer_asset_parts:
   - "voice-changer-linux-amd64-cuda.tar.gz.aa"
   - "voice-changer-linux-amd64-cuda.tar.gz.ab"
