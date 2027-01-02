@@ -5,5 +5,8 @@ hl.config({
   input = {
     kb_options = "{{ omarchy_client_kb_options }}",
     accel_profile = "{{ omarchy_client_accel_profile }}",
+    touchpad = {
+      natural_scroll = {{ omarchy_client_touchpad_natural_scroll | bool | lower }},
+    },
   },
 })

@@ -151,6 +151,7 @@ omarchy_client_border_size: 1
 # Hyprland input overrides
 omarchy_client_kb_options: ""
 omarchy_client_accel_profile: "flat"
+omarchy_client_touchpad_natural_scroll: true
 
 # Omarchy shell (bar / dock / idle)
 omarchy_client_bar_position: "top"
