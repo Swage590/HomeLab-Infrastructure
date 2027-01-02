@@ -1,0 +1,13 @@
+-- Managed by Ansible (roles/omarchy-client). Do not edit manually.
+-- Extra autostart processes loaded by ~/.config/hypr/hyprland.lua.
+{% if omarchy_client_wallpaperengine_enabled | bool and omarchy_client_wallpaperengine_autostart | bool %}
+
+-- Start Linux Wallpaper Engine GUI minimized to tray after Omarchy shell & monitors initialize.
+o.exec_on_start("sleep 2 && " .. o.launch("linux-wallpaperengine-gui --minimized"))
+{% endif %}
+{% if omarchy_client_hypr_autostart | length > 0 %}
+
+{% for cmd in omarchy_client_hypr_autostart %}
+o.launch_on_start({{ cmd | to_json }})
+{% endfor %}
+{% endif %}

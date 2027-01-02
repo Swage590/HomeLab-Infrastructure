@@ -25,6 +25,7 @@
     - looknfeel.lua
     - input.lua
     - bindings.lua
+    - autostart.lua
   become: true
   notify: Reload Hyprland
 

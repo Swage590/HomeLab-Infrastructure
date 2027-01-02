@@ -1,0 +1,98 @@
+---
+# Configure Linux Wallpaper Engine GUI user settings
+# (~/.config/linux-wallpaperengine-gui/config.json) idempotently, preserving
+# per-screen wallpapers, playlists, and Workshop filters chosen in the GUI.
+# Note: Steam login + enabling Proton compatibility for Wallpaper Engine
+# (AppID 431960) is a one-time manual step per host so Steam syncs assets
+# and Workshop subscriptions.
+
+- name: Configure Linux Wallpaper Engine GUI settings
+  when: omarchy_client_wallpaperengine_enabled | bool
+  block:
+    - name: Ensure ~/.config/linux-wallpaperengine-gui directory exists
+      ansible.builtin.file:
+        path: "{{ _omarchy_home }}/.config/linux-wallpaperengine-gui"
+        state: directory
+        owner: "{{ omarchy_client_user }}"
+        group: "{{ omarchy_client_user }}"
+        mode: "0755"
+      become: true
+
+    - name: Check whether ~/.config/linux-wallpaperengine-gui/config.json exists
+      ansible.builtin.stat:
+        path: "{{ _omarchy_home }}/.config/linux-wallpaperengine-gui/config.json"
+      register: _omarchy_wpe_config_stat
+      become: true
+      check_mode: false
+
+    - name: Read existing ~/.config/linux-wallpaperengine-gui/config.json if present
+      ansible.builtin.slurp:
+        src: "{{ _omarchy_home }}/.config/linux-wallpaperengine-gui/config.json"
+      register: _omarchy_wpe_config_raw
+      become: true
+      check_mode: false
+      when: _omarchy_wpe_config_stat.stat.exists
+
+    - name: Parse existing Linux Wallpaper Engine GUI config
+      ansible.builtin.set_fact:
+        _omarchy_wpe_existing: >-
+          {{
+            (_omarchy_wpe_config_raw.content | b64decode | from_json)
+            if (_omarchy_wpe_config_stat.stat.exists and (_omarchy_wpe_config_raw.content | b64decode | trim | length > 0))
+            else {}
+          }}
+
+    - name: Merge managed Wallpaper Engine GUI settings with existing user config
+      ansible.builtin.set_fact:
+        _omarchy_wpe_merged: >-
+          {{
+            (
+              _omarchy_wpe_existing
+              if (_omarchy_wpe_existing | length > 0)
+              else {
+                'steamPaths': [
+                  '.local/share/Steam',
+                  '.var/app/com.valvesoftware.Steam/.local/share/Steam',
+                  '.steam/steam',
+                  '.steam/root'
+                ],
+                'screens': [],
+                'cloneMode': false,
+                'dynamicUiTheme': true,
+                'dynamicSidebarTheme': true,
+                'transparentUi': true,
+                'uiTransparency': 90,
+                'enableScrollMask': true,
+                'scrollSpeed': 1,
+                'enableGridWarpAnimation': true,
+                'screenshotDelay': 5
+              }
+            )
+            | combine({
+                'engineOptions': {
+                  '--fps': (omarchy_client_wallpaperengine_fps | int),
+                  '--layer': omarchy_client_wallpaperengine_layer,
+                  '--silent': (omarchy_client_wallpaperengine_silent | bool),
+                  '--volume': (omarchy_client_wallpaperengine_volume | int)
+                },
+                'noFullscreenPause': (omarchy_client_wallpaperengine_no_fullscreen_pause | bool),
+                'autostart': false
+              }, recursive=True)
+          }}
+
+    - name: Write merged ~/.config/linux-wallpaperengine-gui/config.json
+      ansible.builtin.copy:
+        content: "{{ _omarchy_wpe_merged | to_nice_json(indent=2, sort_keys=False) }}\n"
+        dest: "{{ _omarchy_home }}/.config/linux-wallpaperengine-gui/config.json"
+        owner: "{{ omarchy_client_user }}"
+        group: "{{ omarchy_client_user }}"
+        mode: "0644"
+      become: true
+      when: not _omarchy_wpe_config_stat.stat.exists or (_omarchy_wpe_existing != _omarchy_wpe_merged)
+
+    - name: Remove duplicate XDG autostart entry when Hyprland autostart.lua manages startup
+      ansible.builtin.file:
+        path: "{{ _omarchy_home }}/.config/autostart/linux-wallpaperengine-gui.desktop"
+        state: absent
+      become: true
+      when: omarchy_client_wallpaperengine_autostart | bool

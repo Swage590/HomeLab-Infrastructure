@@ -14,6 +14,7 @@
     - omarchy-defaults
     - omarchy-browser
     - omarchy-fluxer
+    - omarchy-wallpaperengine
     - omarchy-webapps
     - omarchy-hyprland
     - omarchy-theme
@@ -32,6 +33,7 @@
     - omarchy-defaults
     - omarchy-browser
     - omarchy-fluxer
+    - omarchy-wallpaperengine
     - omarchy-webapps
     - omarchy-hyprland
     - omarchy-theme
@@ -56,6 +58,7 @@
     - omarchy-defaults
     - omarchy-browser
     - omarchy-fluxer
+    - omarchy-wallpaperengine
     - omarchy-webapps
     - omarchy-hyprland
     - omarchy-theme
@@ -90,6 +93,13 @@
     apply:
       tags: [omarchy-client, omarchy-fluxer]
   tags: [omarchy-client, omarchy-fluxer]
+
+- name: Configure Linux Wallpaper Engine GUI settings
+  ansible.builtin.include_tasks:
+    file: wallpaperengine.yml
+    apply:
+      tags: [omarchy-client, omarchy-wallpaperengine]
+  tags: [omarchy-client, omarchy-wallpaperengine]
 
 - name: Deploy custom Omarchy web apps and icons
   ansible.builtin.include_tasks:

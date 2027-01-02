@@ -11,6 +11,11 @@ omarchy_client_pacman_packages:
   - 1password
   - vlc
   - vlc-plugins-all
+  # Optional runtime dependencies for linux-wallpaperengine + GUI
+  - qt6-webengine
+  - xorg-xprop
+  - psmisc
+  - zenity
 
 # AUR packages (installed via kewlfft.aur.aur / yay with short-lived sudoers).
 # Uses prebuilt `orca-slicer-bin` (Provides: orca-slicer) to avoid a 30+ min C++
@@ -20,6 +25,27 @@ omarchy_client_aur_packages:
   - { name: antigravity-ide, provides: antigravity-ide }
   - { name: orca-slicer-bin, provides: orca-slicer }
   - { name: fluxer-bin, provides: fluxer }
+  - { name: linux-wallpaperengine-azpepoze-bin, provides: linux-wallpaperengine }
+  - { name: linux-wallpaperengine-gui-bin, provides: linux-wallpaperengine-gui }
+
+# Wallpaper Engine GUI + AzPepoze Vulkan backend (~/.config/linux-wallpaperengine-gui/config.json).
+# Note: Steam login + enabling Proton compatibility on Wallpaper Engine (AppID 431960)
+# is a one-time manual step per host so Steam syncs assets and Workshop subscriptions.
+# Managed keys are merged into config.json so per-screen wallpapers and playlists
+# picked in the GUI are preserved across Ansible runs.
+# Autostart is handled via ~/.config/hypr/autostart.lua (`--minimized`) after
+# omarchy-shell and Hyprland monitors initialize; the GUI's own XDG autostart is kept off
+# to prevent double-launching.
+omarchy_client_wallpaperengine_enabled: true
+omarchy_client_wallpaperengine_autostart: true
+omarchy_client_wallpaperengine_fps: 60
+omarchy_client_wallpaperengine_layer: "bottom"
+omarchy_client_wallpaperengine_silent: true
+omarchy_client_wallpaperengine_volume: 100
+omarchy_client_wallpaperengine_no_fullscreen_pause: false
+
+# Extra Hyprland startup commands for ~/.config/hypr/autostart.lua (wrapped via o.launch_on_start)
+omarchy_client_hypr_autostart: []
 
 # Fluxer Desktop client configuration (~/.config/fluxer/settings.json).
 # Note: Packaged Fluxer builds intentionally block pre-seeding a custom instance
