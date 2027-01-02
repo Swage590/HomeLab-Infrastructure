@@ -25,6 +25,16 @@ hermes_speech_stt_model: "Systran/faster-distil-whisper-large-v3"
 hermes_speech_tts_model: "speaches-ai/Kokoro-82M-v1.0-ONNX"
 hermes_speech_tts_voice: "af_heart"
 
+# OpenAI-compatible API server for Home Assistant Assist voice fallback
+# Exposes model aliases `hermes-local` (witch/mage GPU pool) and `hermes-gemini`
+# (low-cost Gemini Flash-Lite) with full Hermes toolsets (GitHub, Obsidian, skills, memory).
+hermes_api_server_enabled: true
+hermes_api_server_host: "0.0.0.0"
+hermes_api_server_port: 8642
+hermes_api_server_gemini_model: "gemini-3.5-flash-lite"
+hermes_api_server_gemini_provider: "gemini"
+hermes_api_server_gemini_base_url: "https://generativelanguage.googleapis.com/v1beta"
+
 # Webapp / Kanban REST API listener (proxied via Traefik `hermes.swages.net`)
 hermes_webapp_host: "0.0.0.0"
 hermes_webapp_port: 9120

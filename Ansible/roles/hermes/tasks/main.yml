@@ -467,7 +467,32 @@
               },
             } if (hermes_speech_enabled | bool) else {}
           }}
-        _root_merged_patch: "{{ _root_patch | combine(_speech_patch, recursive=true) }}"
+        _api_server_patch: >-
+          {{
+            {
+              'platforms': {
+                'api_server': {
+                  'enabled': true,
+                  'host': hermes_api_server_host,
+                  'port': (hermes_api_server_port | int),
+                  'tool_progress_events': false,
+                  'model_routes': {
+                    'hermes-local': {
+                      'model': hermes_local_llama_model_alias,
+                      'provider': 'custom',
+                      'base_url': hermes_llm_pool_url,
+                    },
+                    'hermes-gemini': {
+                      'model': hermes_api_server_gemini_model,
+                      'provider': hermes_api_server_gemini_provider,
+                      'base_url': hermes_api_server_gemini_base_url,
+                    },
+                  },
+                },
+              },
+            } if (hermes_api_server_enabled | bool) else {}
+          }}
+        _root_merged_patch: "{{ _root_patch | combine(_speech_patch, recursive=true) | combine(_api_server_patch, recursive=true) }}"
         _helper_script: "{{ (hermes_homelab_dir ~ '/ansible-helpers/patch_hermes_config.py') if _patch_helper_stat.stat.exists else (role_path ~ '/files/patch_hermes_config.py') }}"
       ansible.builtin.command:
         argv: "{{ _hermes_runuser_prefix + ['/usr/bin/python3', _helper_script, '--config', hermes_home ~ '/config.yaml', '--patch-json', (_root_merged_patch | to_json)] + (['--check'] if ansible_check_mode else []) }}"
@@ -694,6 +719,20 @@
     - 10.59.20.0/24
     - 10.42.0.0/16
   when: "'Status: active' in (_ufw_status.stdout | default(''))"
+
+- name: Allow Home Assistant & LAN access to Hermes OpenAI API server if UFW is active
+  community.general.ufw:
+    rule: allow
+    port: "{{ hermes_api_server_port | string }}"
+    proto: tcp
+    from_ip: "{{ item }}"
+    comment: "Hermes OpenAI API server (Home Assistant Assist)"
+  loop:
+    - 10.59.30.12
+    - 10.59.20.0/24
+  when:
+    - hermes_api_server_enabled | bool
+    - "'Status: active' in (_ufw_status.stdout | default(''))"
 
 # --- Lookout Dead-Man's-Switch Heartbeat (distinguishes K3s-only vs house/ISP outage) ---
 - name: Deploy Hermes -> Lookout dead-man's-switch heartbeat environment
