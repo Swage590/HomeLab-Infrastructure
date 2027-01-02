@@ -276,3 +276,172 @@
         }
       }
   check_mode: false
+
+# --- TranslucentTB Configuration & Startup ----------------------------------
+- name: Configure TranslucentTB settings, startup, and live launch
+  when: windows_client_translucenttb_enabled | bool
+  block:
+    - name: Resolve TranslucentTB MSIX PackageFamilyName
+      ansible.windows.win_powershell:
+        script: |
+          $pkg = Get-AppxPackage | Where-Object {
+            $_.Name -like '*TranslucentTB*' -or $_.PackageFamilyName -like '*TranslucentTB*'
+          } | Select-Object -First 1
+          $Ansible.Result.pfn = if ($pkg) { $pkg.PackageFamilyName } else { "" }
+      register: _win_ttb_pfn
+      changed_when: false
+      check_mode: false
+
+    - name: Ensure TranslucentTB RoamingState directory exists
+      ansible.windows.win_file:
+        path: "{{ windows_client_user_profile }}\\AppData\\Local\\Packages\\{{ _win_ttb_pfn.result.pfn }}\\RoamingState"
+        state: directory
+      when: (_win_ttb_pfn.result.pfn | default('')) | length > 0
+
+    - name: Deploy declarative TranslucentTB settings.json
+      ansible.windows.win_template:
+        src: translucenttb-settings.json.j2
+        dest: "{{ windows_client_user_profile }}\\AppData\\Local\\Packages\\{{ _win_ttb_pfn.result.pfn }}\\RoamingState\\settings.json"
+      when: (_win_ttb_pfn.result.pfn | default('')) | length > 0
+
+    - name: Enable TranslucentTB startup task and ensure it is running in interactive desktop
+      when: (_win_ttb_pfn.result.pfn | default('')) | length > 0
+      ansible.windows.win_powershell:
+        parameters:
+          Pfn: "{{ _win_ttb_pfn.result.pfn }}"
+          TargetUser: "{{ windows_client_user }}"
+          CheckMode: "{{ ansible_check_mode | bool }}"
+        script: |
+          param($Pfn, $TargetUser, $CheckMode)
+          $Ansible.Changed = $false
+
+          # Enable MSIX StartupTask (State = 2 means Enabled by user)
+          $startupTaskPath = "HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData\$Pfn\TranslucentTB"
+          $curState = $null
+          if (Test-Path $startupTaskPath) {
+            $props = Get-ItemProperty -Path $startupTaskPath -ErrorAction SilentlyContinue
+            if ($props -and ($props.PSObject.Properties.Name -contains 'State')) { $curState = $props.State }
+          }
+          if ($curState -ne 2) {
+            if (-not $CheckMode) {
+              if (-not (Test-Path $startupTaskPath)) { New-Item -Path $startupTaskPath -Force | Out-Null }
+              Set-ItemProperty -Path $startupTaskPath -Name State -Value 2 -Type DWord
+            }
+            $Ansible.Changed = $true
+          }
+
+          # Launch TranslucentTB inside the active desktop session if not already running
+          $explorerProc = Get-Process -Name explorer -ErrorAction SilentlyContinue | Select-Object -First 1
+          $ttbProc = Get-Process -Name TranslucentTB -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($explorerProc -and -not $ttbProc) {
+            if (-not $CheckMode) {
+              $id = [guid]::NewGuid().ToString("N")
+              $taskName = "Ansible-Launch-TTB-$id"
+              try {
+                $appId = (Get-StartApps | Where-Object { $_.AppID -like "$Pfn*" } | Select-Object -ExpandProperty AppID -First 1)
+                if (-not $appId) { $appId = "$Pfn!TranslucentTB" }
+                $action = New-ScheduledTaskAction -Execute 'explorer.exe' -Argument "shell:AppsFolder\$appId"
+                $principal = New-ScheduledTaskPrincipal -UserId $TargetUser -LogonType Interactive -RunLevel Limited
+                $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+                Register-ScheduledTask -TaskName $taskName -Action $action -Principal $principal -Settings $settings -Force | Out-Null
+                Start-ScheduledTask -TaskName $taskName
+                Start-Sleep -Seconds 2
+              } finally {
+                Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+              }
+            }
+            $Ansible.Changed = $true
+          }
+      check_mode: false
+
+# --- Authentik / Fluxer Profile Picture Sync --------------------------------
+- name: Configure Windows Account Picture sync from Authentik/Fluxer avatar asset
+  when: windows_client_avatar_sync_enabled | bool
+  block:
+    - name: Ensure ~/.local/bin directory exists for avatar sync script
+      ansible.windows.win_file:
+        path: "{{ windows_client_user_profile }}\\.local\\bin"
+        state: directory
+
+    - name: Deploy sync-windows-avatar.ps1 script
+      ansible.windows.win_template:
+        src: sync-windows-avatar.ps1.j2
+        dest: "{{ windows_client_user_profile }}\\.local\\bin\\sync-windows-avatar.ps1"
+
+    - name: Register silent SYSTEM Scheduled Task for ongoing Authentik avatar sync
+      ansible.windows.win_powershell:
+        parameters:
+          ScriptPath: "{{ windows_client_user_profile }}\\.local\\bin\\sync-windows-avatar.ps1"
+          TargetUser: "{{ windows_client_user }}"
+          IntervalHours: "{{ windows_client_avatar_sync_interval_hours | int }}"
+          CheckMode: "{{ ansible_check_mode | bool }}"
+        script: |
+          param($ScriptPath, $TargetUser, $IntervalHours, $CheckMode)
+          $Ansible.Changed = $false
+          $taskName = 'Swage-Authentik-Avatar-Sync'
+          $desiredArgs = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$ScriptPath`""
+          $existing = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+          $needsUpdate = $true
+          if ($existing) {
+            $act = $existing.Actions | Select-Object -First 1
+            if ($act -and $act.Execute -eq 'powershell.exe' -and $act.Arguments -eq $desiredArgs -and $existing.Principal.UserId -eq 'SYSTEM') {
+              $needsUpdate = $false
+            }
+          }
+          if ($needsUpdate) {
+            if (-not $CheckMode) {
+              $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $desiredArgs
+              $triggers = @(
+                (New-ScheduledTaskTrigger -AtLogOn -User $TargetUser),
+                (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(5) -RepetitionInterval (New-TimeSpan -Hours $IntervalHours))
+              )
+              $principal = New-ScheduledTaskPrincipal -UserId 'NT AUTHORITY\SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+              $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 5)
+              Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $triggers -Principal $principal -Settings $settings -Force | Out-Null
+            }
+            $Ansible.Changed = $true
+          }
+      check_mode: false
+
+    - name: Run Authentik avatar sync now (via SYSTEM Scheduled Task when changed)
+      ansible.windows.win_powershell:
+        parameters:
+          ScriptPath: "{{ windows_client_user_profile }}\\.local\\bin\\sync-windows-avatar.ps1"
+          CheckMode: "{{ ansible_check_mode | bool }}"
+        script: |
+          param($ScriptPath, $CheckMode)
+          $Ansible.Changed = $false
+          if (-not (Test-Path $ScriptPath)) {
+            if ($CheckMode) {
+              $Ansible.Changed = $true
+              return
+            }
+            throw "Avatar sync script not found at $ScriptPath"
+          }
+          $checkOut = (& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $ScriptPath -CheckOnly 2>&1 | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0) {
+            throw "Avatar sync check failed (exit $LASTEXITCODE): $checkOut"
+          }
+          if ($checkOut -notmatch 'WOULD_CHANGE') {
+            return
+          }
+          if (-not $CheckMode) {
+            $taskName = 'Swage-Authentik-Avatar-Sync'
+            Start-ScheduledTask -TaskName $taskName
+            for ($i = 0; $i -lt 40; $i++) {
+              Start-Sleep -Milliseconds 500
+              $t = Get-ScheduledTask -TaskName $taskName
+              if ($t.State -ne 'Running') { break }
+            }
+            $info = Get-ScheduledTaskInfo -TaskName $taskName
+            if ($info.LastTaskResult -ne 0) {
+              throw "Scheduled Task '$taskName' failed with LastTaskResult=$($info.LastTaskResult)"
+            }
+            # Verify post-run state is now converged
+            $postOut = (& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $ScriptPath -CheckOnly 2>&1 | Out-String).Trim()
+            if ($postOut -notmatch 'UNCHANGED') {
+              throw "Avatar sync task completed but state is still not converged: $postOut"
+            }
+          }
+          $Ansible.Changed = $true
+      check_mode: false

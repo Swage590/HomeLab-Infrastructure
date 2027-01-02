@@ -126,6 +126,13 @@
   check_mode: false
 
 # --- PowerShell vault-ssh Helper (~/.local/bin/vault-ssh.ps1 + $PROFILE) ----
+- name: Allow local PowerShell profile scripts (CurrentUser ExecutionPolicy = RemoteSigned)
+  ansible.windows.win_regedit:
+    path: 'HKCU:\Software\Microsoft\PowerShell\1\ShellIds\Microsoft.PowerShell'
+    name: ExecutionPolicy
+    data: RemoteSigned
+    type: string
+
 - name: Install Windows PowerShell vault-ssh helper
   when: windows_client_vault_ssh_enabled | bool
   block:

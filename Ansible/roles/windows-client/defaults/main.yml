@@ -49,14 +49,36 @@ windows_client_winget_packages:
   - Google.AntigravityCLI
 
 # Packages that must be uninstalled if present (e.g. regular Antigravity 2.x app;
-# workstations use Antigravity IDE + Antigravity CLI instead).
+# StartAllBack replaced by open-source declarative TranslucentTB).
 windows_client_winget_absent_packages:
   - Google.Antigravity
+  - StartIsBack.StartAllBack
 
 # Native Microsoft Store / Appx desktop apps (checked via Get-AppxPackage first
 # so already-installed Store builds are skipped idempotently).
 windows_client_install_whatsapp_desktop: true
 windows_client_whatsapp_store_id: "9NKSQGP7F2NH"
+
+# TranslucentTB (open-source Windows 11 translucent taskbar, 100% JSON-configured)
+windows_client_translucenttb_enabled: true
+windows_client_translucenttb_store_id: "9PF4KZ2VN4W9"
+windows_client_translucenttb_desktop_accent: "clear"
+windows_client_translucenttb_desktop_color: "#00000000"
+windows_client_translucenttb_desktop_show_line: false
+windows_client_translucenttb_maximized_enabled: true
+windows_client_translucenttb_maximized_accent: "acrylic"
+windows_client_translucenttb_maximized_color: "#00000000"
+windows_client_translucenttb_maximized_show_line: false
+windows_client_translucenttb_start_enabled: true
+windows_client_translucenttb_start_accent: "acrylic"
+windows_client_translucenttb_start_color: "#00000000"
+windows_client_translucenttb_start_show_line: false
+
+# Sync Windows account profile picture from Homelab Authentik/Fluxer avatar asset
+# (published every 5m by Windmill `sync_fluxer_avatars.py` -> assets.swages.net).
+windows_client_avatar_sync_enabled: true
+windows_client_avatar_url: "https://assets.swages.net/avatars/{{ windows_client_user | lower }}.png"
+windows_client_avatar_sync_interval_hours: 6
 
 # Native Hermes Desktop (NousResearch/hermes-agent Windows x64 MSIX bundle, or
 # Microsoft Store Appx `NousResearchInc.HermesAgent`). Leave URL empty to

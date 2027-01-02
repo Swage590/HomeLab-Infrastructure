@@ -1,0 +1,115 @@
+<#
+.SYNOPSIS
+    Syncs the Windows user account picture from the Homelab Authentik/Fluxer
+    master avatar URL (`https://assets.swages.net/avatars/<user>.png`).
+    Idempotent via SHA-256 check; safe to run via Ansible or a SYSTEM Scheduled Task.
+#>
+[CmdletBinding()]
+param(
+    [string]$TargetUser = "{{ windows_client_user }}",
+    [string]$AvatarUrl  = "{{ windows_client_avatar_url }}",
+    [switch]$CheckOnly
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
+
+try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.SecurityProtocolType]::Tls13
+} catch {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+}
+
+$ntAccount = New-Object System.Security.Principal.NTAccount($TargetUser)
+$sid = $ntAccount.Translate([System.Security.Principal.SecurityIdentifier]).Value
+
+$sizes = @(32, 40, 48, 64, 96, 192, 208, 240, 424, 448, 1080)
+$picDir = Join-Path "C:\ProgramData\SwageAccountPictures" $sid
+$markerPath = Join-Path $picDir ".swage-avatar-sha256"
+$regPath = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AccountPicture\Users\$sid"
+$utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+
+# Download authoritative avatar PNG into memory
+$tmpPng = Join-Path $env:TEMP ("swage-avatar-" + [guid]::NewGuid().ToString("N") + ".png")
+try {
+    Invoke-WebRequest -Uri $AvatarUrl -OutFile $tmpPng -UseBasicParsing -TimeoutSec 20
+    $sha = (Get-FileHash -Path $tmpPng -Algorithm SHA256).Hash.ToLowerInvariant()
+    $shortSha = $sha.Substring(0, 12)
+
+    $currentSha = if (Test-Path $markerPath) { ([System.IO.File]::ReadAllText($markerPath)).Trim().ToLowerInvariant() } else { "" }
+    $regOk = $false
+    if (($currentSha -eq $sha) -and (Test-Path $regPath)) {
+        $props = Get-ItemProperty -Path $regPath -ErrorAction SilentlyContinue
+        $regOk = $true
+        foreach ($sz in $sizes) {
+            $k = "Image$sz"
+            $v = if ($props -and ($props.PSObject.Properties.Name -contains $k)) { $props.$k } else { $null }
+            if (-not $v -or -not (Test-Path $v)) {
+                $regOk = $false
+                break
+            }
+        }
+    }
+
+    if ($regOk) {
+        Write-Output "UNCHANGED"
+        exit 0
+    }
+
+    if ($CheckOnly) {
+        Write-Output "WOULD_CHANGE"
+        exit 0
+    }
+
+    Add-Type -AssemblyName System.Drawing
+    if (-not (Test-Path $picDir)) {
+        New-Item -ItemType Directory -Path $picDir -Force | Out-Null
+    }
+    if (-not (Test-Path $regPath)) {
+        New-Item -Path $regPath -Force | Out-Null
+    }
+
+    $jpegCodec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1
+    $encParams = New-Object System.Drawing.Imaging.EncoderParameters(1)
+    $encParams.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]95)
+
+    $srcImg = [System.Drawing.Image]::FromFile($tmpPng)
+    try {
+        foreach ($sz in $sizes) {
+            $destFile = Join-Path $picDir "swage-$shortSha-Image$sz.jpg"
+            $bmp = New-Object System.Drawing.Bitmap($sz, $sz)
+            try {
+                $g = [System.Drawing.Graphics]::FromImage($bmp)
+                try {
+                    $g.CompositingMode = [System.Drawing.Drawing2D.CompositingMode]::SourceCopy
+                    $g.CompositingQuality = [System.Drawing.Drawing2D.CompositingQuality]::HighQuality
+                    $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+                    $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
+                    $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+                    $g.DrawImage($srcImg, 0, 0, $sz, $sz)
+                } finally {
+                    $g.Dispose()
+                }
+                $bmp.Save($destFile, $jpegCodec, $encParams)
+            } finally {
+                $bmp.Dispose()
+            }
+            Set-ItemProperty -Path $regPath -Name "Image$sz" -Value $destFile -Type String
+        }
+    } finally {
+        $srcImg.Dispose()
+    }
+
+    # Remove older generated swage-*-Image*.jpg files to keep directory clean
+    Get-ChildItem -Path $picDir -Filter "swage-*-Image*.jpg" -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -notlike "swage-$shortSha-*" } |
+        Remove-Item -Force -ErrorAction SilentlyContinue
+
+    # Ensure Lock Screen (LogonUI / SYSTEM) and local users can read the account pictures
+    $null = & icacls.exe $picDir /grant "*S-1-5-18:(OI)(CI)(F)" /grant "*S-1-5-32-544:(OI)(CI)(F)" /grant "*S-1-5-32-545:(OI)(CI)(RX)"
+
+    [System.IO.File]::WriteAllText($markerPath, $sha + "`n", $utf8NoBom)
+    Write-Output "CHANGED"
+} finally {
+    if (Test-Path $tmpPng) { Remove-Item $tmpPng -Force -ErrorAction SilentlyContinue }
+}

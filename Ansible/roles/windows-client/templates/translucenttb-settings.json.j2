@@ -1,0 +1,53 @@
+{
+  "$schema": "https://TranslucentTB.github.io/settings.schema.json",
+  "desktop_appearance": {
+    "accent": "{{ windows_client_translucenttb_desktop_accent }}",
+    "color": "{{ windows_client_translucenttb_desktop_color }}",
+    "show_peek": true,
+    "show_line": {{ windows_client_translucenttb_desktop_show_line | bool | to_json }}
+  },
+  "visible_window_appearance": {
+    "enabled": false,
+    "accent": "{{ windows_client_translucenttb_desktop_accent }}",
+    "color": "{{ windows_client_translucenttb_desktop_color }}",
+    "show_peek": true,
+    "show_line": {{ windows_client_translucenttb_desktop_show_line | bool | to_json }}
+  },
+  "maximized_window_appearance": {
+    "enabled": {{ windows_client_translucenttb_maximized_enabled | bool | to_json }},
+    "accent": "{{ windows_client_translucenttb_maximized_accent }}",
+    "color": "{{ windows_client_translucenttb_maximized_color }}",
+    "show_peek": true,
+    "show_line": {{ windows_client_translucenttb_maximized_show_line | bool | to_json }}
+  },
+  "start_opened_appearance": {
+    "enabled": {{ windows_client_translucenttb_start_enabled | bool | to_json }},
+    "accent": "{{ windows_client_translucenttb_start_accent }}",
+    "color": "{{ windows_client_translucenttb_start_color }}",
+    "show_peek": true,
+    "show_line": {{ windows_client_translucenttb_start_show_line | bool | to_json }}
+  },
+  "search_opened_appearance": {
+    "enabled": {{ windows_client_translucenttb_start_enabled | bool | to_json }},
+    "accent": "{{ windows_client_translucenttb_start_accent }}",
+    "color": "{{ windows_client_translucenttb_start_color }}",
+    "show_peek": true,
+    "show_line": {{ windows_client_translucenttb_start_show_line | bool | to_json }}
+  },
+  "task_view_opened_appearance": {
+    "enabled": false,
+    "accent": "normal",
+    "color": "#00000000",
+    "show_peek": true,
+    "show_line": true
+  },
+  "battery_saver_appearance": {
+    "enabled": false,
+    "accent": "opaque",
+    "color": "#00000000",
+    "show_peek": true,
+    "show_line": false
+  },
+  "hide_tray": false,
+  "disable_saving": false
+}
