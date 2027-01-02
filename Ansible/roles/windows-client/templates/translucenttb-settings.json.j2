@@ -35,18 +35,18 @@
     "show_line": {{ windows_client_translucenttb_start_show_line | bool | to_json }}
   },
   "task_view_opened_appearance": {
-    "enabled": false,
-    "accent": "normal",
-    "color": "#00000000",
+    "enabled": true,
+    "accent": "{{ windows_client_translucenttb_desktop_accent }}",
+    "color": "{{ windows_client_translucenttb_desktop_color }}",
     "show_peek": true,
-    "show_line": true
+    "show_line": {{ windows_client_translucenttb_desktop_show_line | bool | to_json }}
   },
   "battery_saver_appearance": {
     "enabled": false,
-    "accent": "opaque",
-    "color": "#00000000",
+    "accent": "{{ windows_client_translucenttb_desktop_accent }}",
+    "color": "{{ windows_client_translucenttb_desktop_color }}",
     "show_peek": true,
-    "show_line": false
+    "show_line": {{ windows_client_translucenttb_desktop_show_line | bool | to_json }}
   },
   "hide_tray": false,
   "disable_saving": false

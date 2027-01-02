@@ -1,0 +1,29 @@
+<#
+.SYNOPSIS
+    Sets UEFI one-time BootNext to Windows Boot Manager ({bootmgr}) and reboots
+    straight back into Windows on Linux-default dual-boot workstations.
+#>
+[CmdletBinding()]
+param()
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
+
+$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+    [Security.Principal.WindowsBuiltInRole]::Administrator
+)
+
+if (-not $isAdmin) {
+    Start-Process -FilePath (Join-Path $env:WINDIR "System32\WindowsPowerShell\v1.0\powershell.exe") `
+        -ArgumentList @("-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", "`"$PSCommandPath`"") `
+        -Verb RunAs
+    exit 0
+}
+
+$bcdedit = Join-Path $env:WINDIR "System32\bcdedit.exe"
+$out = (& $bcdedit /set "{fwbootmgr}" bootsequence "{bootmgr}" 2>&1 | Out-String).Trim()
+if ($LASTEXITCODE -ne 0) {
+    throw "bcdedit failed (exit $LASTEXITCODE): $out"
+}
+
+& (Join-Path $env:WINDIR "System32\shutdown.exe") /r /t 0 /c "Rebooting straight back into Windows (one-time UEFI BootNext)"

@@ -66,13 +66,18 @@ windows_client_translucenttb_desktop_accent: "clear"
 windows_client_translucenttb_desktop_color: "#00000000"
 windows_client_translucenttb_desktop_show_line: false
 windows_client_translucenttb_maximized_enabled: true
-windows_client_translucenttb_maximized_accent: "acrylic"
+windows_client_translucenttb_maximized_accent: "clear"
 windows_client_translucenttb_maximized_color: "#00000000"
 windows_client_translucenttb_maximized_show_line: false
 windows_client_translucenttb_start_enabled: true
-windows_client_translucenttb_start_accent: "acrylic"
+windows_client_translucenttb_start_accent: "clear"
 windows_client_translucenttb_start_color: "#00000000"
 windows_client_translucenttb_start_show_line: false
+
+# One-time "Reboot to Windows" Start Menu shortcut & PowerShell command
+# (sets UEFI BootNext to {bootmgr} via bcdedit so dual-boot PCs reboot straight
+# back into Windows instead of the default Linux bootloader).
+windows_client_reboot_windows_enabled: true
 
 # Sync Windows account profile picture from Homelab Authentik/Fluxer avatar asset
 # (published every 5m by Windmill `sync_fluxer_avatars.py` -> assets.swages.net).

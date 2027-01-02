@@ -158,9 +158,11 @@
           $begin = '# BEGIN SWAGE HOMELAB PROFILE'
           $end   = '# END SWAGE HOMELAB PROFILE'
           $scriptPath = Join-Path $UserProfileDir '.local\bin\vault-ssh.ps1'
+          $rebootScript = Join-Path $UserProfileDir '.local\bin\reboot-to-windows.ps1'
           $block = @(
             $begin
             "function vault-ssh { & '$scriptPath' @args }"
+            "function reboot-to-windows { & '$rebootScript' @args }"
             $end
           ) -join "`r`n"
 

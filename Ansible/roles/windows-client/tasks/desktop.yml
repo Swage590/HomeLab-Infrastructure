@@ -445,3 +445,56 @@
           }
           $Ansible.Changed = $true
       check_mode: false
+
+# --- One-Time "Reboot to Windows" Shortcut (UEFI BootNext -> {bootmgr}) -----
+- name: Configure "Reboot to Windows" script and Start Menu shortcut
+  when: windows_client_reboot_windows_enabled | bool
+  block:
+    - name: Ensure ~/.local/bin directory exists for reboot-to-windows script
+      ansible.windows.win_file:
+        path: "{{ windows_client_user_profile }}\\.local\\bin"
+        state: directory
+
+    - name: Deploy reboot-to-windows.ps1 helper script
+      ansible.windows.win_template:
+        src: reboot-to-windows.ps1.j2
+        dest: "{{ windows_client_user_profile }}\\.local\\bin\\reboot-to-windows.ps1"
+
+    - name: Create Start Menu shortcut for "Reboot to Windows"
+      ansible.windows.win_powershell:
+        parameters:
+          UserProfileDir: "{{ windows_client_user_profile }}"
+          CheckMode: "{{ ansible_check_mode | bool }}"
+        script: |
+          param($UserProfileDir, $CheckMode)
+          $Ansible.Changed = $false
+          $scriptPath = Join-Path $UserProfileDir '.local\bin\reboot-to-windows.ps1'
+          $lnkPath = Join-Path $UserProfileDir 'AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Reboot to Windows.lnk'
+          $targetExe = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+          $desiredArgs = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$scriptPath`""
+          $desiredIcon = (Join-Path $env:WINDIR 'System32\shell32.dll') + ',238'
+          $desiredDesc = 'Set UEFI BootNext to Windows Boot Manager and reboot straight back into Windows'
+
+          $wsh = New-Object -ComObject WScript.Shell
+          $needsUpdate = $true
+          if (Test-Path $lnkPath) {
+            $cur = $wsh.CreateShortcut($lnkPath)
+            if (($cur.TargetPath -eq $targetExe) -and ($cur.Arguments -eq $desiredArgs) -and
+                ($cur.IconLocation -eq $desiredIcon) -and ($cur.Description -eq $desiredDesc) -and
+                ($cur.WindowStyle -eq 7)) {
+              $needsUpdate = $false
+            }
+          }
+          if ($needsUpdate) {
+            if (-not $CheckMode) {
+              $sc = $wsh.CreateShortcut($lnkPath)
+              $sc.TargetPath = $targetExe
+              $sc.Arguments = $desiredArgs
+              $sc.IconLocation = $desiredIcon
+              $sc.Description = $desiredDesc
+              $sc.WindowStyle = 7
+              $sc.Save()
+            }
+            $Ansible.Changed = $true
+          }
+      check_mode: false
