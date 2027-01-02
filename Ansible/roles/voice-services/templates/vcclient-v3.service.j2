@@ -1,0 +1,25 @@
+# Managed by Ansible (roles/voice-services) — do not edit manually.
+# On-demand w-okada VCClient v3 (native Rust/C++ engine: AstraF0 + RMVPE + FAISS .index).
+# Runs on CPU (~40ms/chunk, 0 MiB VRAM) or TensorRT; toggle via `voice-changer-ctl` / `mage-voice on v3`.
+
+[Unit]
+Description=w-okada VCClient v3 Real-Time Voice Changer (Native Rust/C++ Engine)
+After=network-online.target user@{{ _voice_uid }}.service
+Wants=network-online.target user@{{ _voice_uid }}.service
+
+[Service]
+Type=simple
+User={{ voice_services_user }}
+Group={{ voice_services_group }}
+WorkingDirectory={{ vcclient_v3_dir }}/app
+Environment="HOME={{ voice_services_home }}"
+Environment="XDG_RUNTIME_DIR=/run/user/{{ _voice_uid }}"
+Environment="PULSE_SERVER=unix:/run/user/{{ _voice_uid }}/pulse/native"
+ExecStart={{ vcclient_v3_dir }}/app/vcclient-server --listen 0.0.0.0 --allow-lan --port {{ vcclient_v3_port }} --data-dir {{ vcclient_v3_dir }}/data --import-dir {{ voice_changer_dir }}/models --device-rate 48000 --allow-origin {{ 'https' if (voice_changer_https | bool) else 'http' }}://{{ voice_changer_tls_cn }}:{{ vcclient_v3_port }}{% if voice_changer_https | bool %} --https --tls-cert {{ voice_changer_tls_dir }}/{{ voice_changer_tls_cn }}.crt --tls-key {{ voice_changer_tls_dir }}/{{ voice_changer_tls_cn }}.key{% endif %}
+
+Restart=on-failure
+RestartSec=5
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

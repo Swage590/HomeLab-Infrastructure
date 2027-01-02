@@ -214,6 +214,7 @@ omarchy_client_voice_mage_ssh_host: "mage"
 omarchy_client_voice_mage_host: "mage.swage"
 omarchy_client_voice_mage_ip: "10.59.20.30"
 omarchy_client_voice_changer_port: 18888
+omarchy_client_vcclient_v3_port: 18889
 omarchy_client_voice_vban_send_port: 6980
 omarchy_client_voice_vban_send_stream: "VoiceIn"
 omarchy_client_voice_vban_recv_port: 6981

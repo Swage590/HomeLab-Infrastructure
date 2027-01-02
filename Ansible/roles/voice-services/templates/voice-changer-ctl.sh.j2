@@ -1,46 +1,81 @@
 #!/usr/bin/env bash
 # Managed by Ansible (roles/voice-services) — do not edit manually.
-# Operator helper to start, stop, and inspect the on-demand voice changer on mage.
+# Operator helper to start, stop, switch, and inspect voice changer engines on mage:
+#   - `deiteris` (default, :{{ voice_changer_port }}): Python CUDA RVC v2 + faiss-cpu
+#   - `v3`       (:{{ vcclient_v3_port }}):            w-okada VCClient v3 native Rust/C++ (AstraF0 + FAISS)
 set -euo pipefail
 
-UNIT="voice-changer.service"
-PORT="{{ voice_changer_port }}"
+UNIT_V1="voice-changer.service"
+UNIT_V3="vcclient-v3.service"
+PORT_V1="{{ voice_changer_port }}"
+PORT_V3="{{ vcclient_v3_port }}"
 PROTO="{{ 'https' if (voice_changer_https | bool) else 'http' }}"
-UI_URL="${PROTO}://{{ voice_changer_tls_cn }}:${PORT}/"
+HOST_CN="{{ voice_changer_tls_cn }}"
+
 ACTION="${1:-status}"
+ENGINE="${2:-v1}"
+
+wait_ready() {
+  local unit="$1" port="$2" label="$3"
+  echo "Starting ${label} (${unit}) on ${PROTO}://0.0.0.0:${port}..."
+  for _ in $(seq 1 45); do
+    if curl -fsS -k --max-time 2 "${PROTO}://127.0.0.1:${port}/" >/dev/null 2>&1; then
+      echo "${label} READY at ${PROTO}://${HOST_CN}:${port}/"
+      return 0
+    fi
+    sleep 1
+  done
+  echo "${label} started, still warming up (check: journalctl -u ${unit} -n 40)"
+}
 
 case "$ACTION" in
   start)
-    systemctl start "$UNIT"
-    echo "Starting $UNIT on ${PROTO}://0.0.0.0:${PORT}..."
-    for _ in $(seq 1 45); do
-      if curl -fsS -k --max-time 2 "${PROTO}://127.0.0.1:${PORT}/" >/dev/null 2>&1; then
-        echo "Voice Changer READY at ${UI_URL}"
-        exit 0
-      fi
-      sleep 1
-    done
-    echo "Voice Changer started, still warming up (check: journalctl -u $UNIT -n 40)"
+    case "$ENGINE" in
+      v3|vcclient|vcclient-v3)
+        systemctl stop "$UNIT_V1" 2>/dev/null || true
+        systemctl start "$UNIT_V3"
+        wait_ready "$UNIT_V3" "$PORT_V3" "VCClient v3"
+        ;;
+      v1|rvc|deiteris|"")
+        systemctl stop "$UNIT_V3" 2>/dev/null || true
+        systemctl start "$UNIT_V1"
+        wait_ready "$UNIT_V1" "$PORT_V1" "Voice Changer (deiteris CUDA)"
+        ;;
+      *)
+        echo "Unknown engine '$ENGINE' (use: v1 | v3)" >&2
+        exit 2
+        ;;
+    esac
     ;;
   stop)
-    systemctl stop "$UNIT"
-    echo "Stopped $UNIT (VRAM released)."
+    systemctl stop "$UNIT_V1" 2>/dev/null || true
+    systemctl stop "$UNIT_V3" 2>/dev/null || true
+    echo "Stopped voice changer engines (VRAM released)."
     ;;
   restart)
-    systemctl restart "$UNIT"
-    echo "Restarted $UNIT."
+    case "$ENGINE" in
+      v3|vcclient|vcclient-v3)
+        systemctl restart "$UNIT_V3"
+        echo "Restarted $UNIT_V3."
+        ;;
+      *)
+        systemctl restart "$UNIT_V1"
+        echo "Restarted $UNIT_V1."
+        ;;
+    esac
     ;;
   status)
-    state="$(systemctl is-active "$UNIT" 2>/dev/null || true)"
-    echo "voice-changer: ${state}"
-    echo "ui: ${UI_URL}"
+    s1="$(systemctl is-active "$UNIT_V1" 2>/dev/null || true)"
+    s3="$(systemctl is-active "$UNIT_V3" 2>/dev/null || true)"
+    echo "voice-changer (v1 CUDA): ${s1}  (${PROTO}://${HOST_CN}:${PORT_V1}/)"
+    echo "vcclient-v3   (Rust/C++): ${s3}  (${PROTO}://${HOST_CN}:${PORT_V3}/)"
     if command -v nvidia-smi >/dev/null 2>&1; then
       echo "gpu:"
       nvidia-smi --query-gpu=name,memory.used,memory.total,utilization.gpu --format=csv,noheader
     fi
     ;;
   *)
-    echo "Usage: voice-changer-ctl {start|stop|restart|status}" >&2
+    echo "Usage: voice-changer-ctl {start [v1|v3]|stop|restart [v1|v3]|status}" >&2
     exit 2
     ;;
 esac

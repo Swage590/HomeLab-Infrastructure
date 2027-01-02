@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Managed by Ansible (roles/omarchy-client) — do not edit manually.
-# Toggle the on-demand AI Voice Changer on mage and link/unlink local clean mic audio.
+# Toggle the on-demand AI Voice Changer on mage (v1 CUDA or v3 native Rust/C++)
+# and link/unlink local clean mic audio into the VBAN uplink.
 set -euo pipefail
 
 MAGE_SSH_HOST="{{ omarchy_client_voice_mage_ssh_host }}"
-MAGE_UI_URL="https://{{ omarchy_client_voice_mage_host }}:{{ omarchy_client_voice_changer_port }}/"
+MAGE_V1_URL="https://{{ omarchy_client_voice_mage_host }}:{{ omarchy_client_voice_changer_port }}/"
+MAGE_V3_URL="https://{{ omarchy_client_voice_mage_host }}:{{ omarchy_client_vcclient_v3_port }}/"
 SRC_PORT="deepfilternet_mic:capture_MONO"
 DST_PORT="vban_to_mage:send_MONO"
 
@@ -36,11 +38,21 @@ unlink_mic() {
 }
 
 ACTION="${1:-status}"
+ENGINE="${2:-v1}"
 case "$ACTION" in
   on|start)
-    ssh "$MAGE_SSH_HOST" "/usr/local/bin/voice-changer-ctl start"
+    ssh "$MAGE_SSH_HOST" "/usr/local/bin/voice-changer-ctl start $ENGINE"
     link_mic
-    echo "Select 'Mage Voice Changer' as your mic and control models at $MAGE_UI_URL"
+    if [[ "$ENGINE" == "v3" || "$ENGINE" == "vcclient" || "$ENGINE" == "vcclient-v3" ]]; then
+      echo "Select 'Mage Voice Changer' as your mic and control VCClient v3 at $MAGE_V3_URL"
+    else
+      echo "Select 'Mage Voice Changer' as your mic and control Voice Changer at $MAGE_V1_URL"
+    fi
+    ;;
+  v3)
+    ssh "$MAGE_SSH_HOST" "/usr/local/bin/voice-changer-ctl start v3"
+    link_mic
+    echo "Select 'Mage Voice Changer' as your mic and control VCClient v3 at $MAGE_V3_URL"
     ;;
   off|stop)
     unlink_mic
@@ -53,10 +65,14 @@ case "$ACTION" in
     unlink_mic
     ;;
   ui)
-    xdg-open "$MAGE_UI_URL" >/dev/null 2>&1 &
+    if [[ "$ENGINE" == "v3" || "$ENGINE" == "vcclient" || "$ENGINE" == "vcclient-v3" ]]; then
+      xdg-open "$MAGE_V3_URL" >/dev/null 2>&1 &
+    else
+      xdg-open "$MAGE_V1_URL" >/dev/null 2>&1 &
+    fi
     ;;
   status)
-    if pw-link -l | awk -v s="$SRC_PORT" -v d="$DST_PORT" '$0 == s { in_src=1; next } /^[^ ]/ { in_src=0 } in_src && index($0, d) { found=1 } END { exit !found }'; then
+    if is_linked; then
       echo "local-link: active ($SRC_PORT -> $DST_PORT)"
     else
       echo "local-link: inactive"
@@ -64,7 +80,7 @@ case "$ACTION" in
     ssh -o ConnectTimeout=3 "$MAGE_SSH_HOST" "/usr/local/bin/voice-changer-ctl status" 2>/dev/null || echo "mage: unreachable"
     ;;
   *)
-    echo "Usage: mage-voice {on|off|link|unlink|status|ui}" >&2
+    echo "Usage: mage-voice {on [v1|v3]|v3|off|link|unlink|status|ui [v1|v3]}" >&2
     exit 2
     ;;
 esac

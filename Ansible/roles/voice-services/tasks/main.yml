@@ -556,12 +556,13 @@
         path: /etc/sudoers.d/50-voice-changer-ctl
         state: absent
 
-    - name: Allow operator user to manage voice-changer.service via polkit (passwordless, no sudo)
+    - name: Allow operator user to manage voice-changer and vcclient-v3 services via polkit (passwordless, no sudo)
       ansible.builtin.copy:
         content: |
           polkit.addRule(function(action, subject) {
               if (action.id == "org.freedesktop.systemd1.manage-units" &&
-                  action.lookup("unit") == "voice-changer.service" &&
+                  (action.lookup("unit") == "voice-changer.service" ||
+                   action.lookup("unit") == "vcclient-v3.service") &&
                   subject.user == "{{ voice_services_operator_user }}") {
                   return polkit.Result.YES;
               }
@@ -570,6 +571,68 @@
         owner: root
         group: root
         mode: "0644"
+
+# ---------------------------------------------------------------------------
+# 4b. Second Engine: w-okada VCClient v3 (native Rust/C++ AstraF0 + FAISS)
+# ---------------------------------------------------------------------------
+- name: Install and configure w-okada VCClient v3 on mage
+  when: vcclient_v3_enabled | bool
+  block:
+    - name: Ensure /opt/vcclient-v3 directories exist
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: "{{ voice_services_user }}"
+        group: "{{ voice_services_group }}"
+        mode: "0755"
+      loop:
+        - "{{ vcclient_v3_dir }}"
+        - "{{ vcclient_v3_dir }}/app"
+        - "{{ vcclient_v3_dir }}/data"
+      when: not ansible_check_mode or (voice_services_user in (ansible_facts.getent_passwd | default({})))
+
+    - name: Check installed VCClient v3 release stamp
+      ansible.builtin.stat:
+        path: "{{ vcclient_v3_dir }}/app/.release-v{{ vcclient_v3_version }}"
+      register: _vc3_release_stamp
+
+    - name: Download and extract w-okada VCClient v{{ vcclient_v3_version }} Linux binary
+      ansible.builtin.shell: |
+        set -euo pipefail
+        STAGE="/tmp/vcclient-v3-stage"
+        rm -rf "$STAGE" "{{ vcclient_v3_dir }}/app"
+        mkdir -p "$STAGE"
+        curl -fsSL "https://github.com/w-okada/voice-changer/releases/download/v.{{ vcclient_v3_version }}/vcclient-{{ vcclient_v3_version }}-linux-x86_64.tar.gz" \
+          | tar -xzf - -C "$STAGE"
+        BIN_PATH="$(find "$STAGE" -maxdepth 3 -type f -name 'vcclient-server' | head -n 1)"
+        if [ -z "$BIN_PATH" ]; then
+          echo "vcclient-server binary not found inside archive" >&2
+          exit 1
+        fi
+        mv "$(dirname "$BIN_PATH")" "{{ vcclient_v3_dir }}/app"
+        rm -rf "$STAGE"
+        chown -R "{{ voice_services_user }}:{{ voice_services_group }}" "{{ vcclient_v3_dir }}/app"
+        chmod +x "{{ vcclient_v3_dir }}/app/vcclient-server"
+        touch "{{ vcclient_v3_dir }}/app/.release-v{{ vcclient_v3_version }}"
+      args:
+        executable: /bin/bash
+      when: not _vc3_release_stamp.stat.exists and not ansible_check_mode
+
+    - name: Deploy vcclient-v3.service systemd unit
+      ansible.builtin.template:
+        src: vcclient-v3.service.j2
+        dest: /etc/systemd/system/vcclient-v3.service
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Reload systemd daemon
+
+    - name: Ensure vcclient-v3.service enablement matches vcclient_v3_autostart
+      ansible.builtin.systemd:
+        name: vcclient-v3.service
+        enabled: "{{ vcclient_v3_autostart | bool }}"
+        daemon_reload: true
+      when: not ansible_check_mode
 
 # ---------------------------------------------------------------------------
 # 5. Firewall (UFW) — allow LAN/VPN/HA subnets for Speech, Wyoming, VBAN & UI
@@ -591,6 +654,7 @@
   loop: "{{ [
       {'proto': 'udp', 'port': voice_vban_recv_port | string, 'comment': 'VBAN voice changer uplink'},
       {'proto': 'tcp', 'port': voice_changer_port | string, 'comment': 'Voice changer HTTPS UI'},
+      {'proto': 'tcp', 'port': vcclient_v3_port | string, 'comment': 'VCClient v3 HTTPS UI'},
       {'proto': 'tcp', 'port': voice_speaches_port | string, 'comment': 'Speaches OpenAI audio API'},
       {'proto': 'tcp', 'port': voice_wyoming_openai_port | string, 'comment': 'Wyoming STT/TTS'},
       {'proto': 'tcp', 'port': voice_wyoming_openwakeword_port | string, 'comment': 'Wyoming openWakeWord'}

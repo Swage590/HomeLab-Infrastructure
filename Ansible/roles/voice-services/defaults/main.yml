@@ -66,6 +66,13 @@ voice_changer_vault_addr: "https://vault.swage:8200"
 voice_changer_vault_pki_role: "infra-appliance"
 voice_changer_autostart: false
 
+# Second voice changer engine: w-okada VCClient v3 (native Rust/C++ AstraF0 + FAISS .index)
+vcclient_v3_enabled: true
+vcclient_v3_version: "3.0.5"
+vcclient_v3_dir: "/opt/vcclient-v3"
+vcclient_v3_port: 18889
+vcclient_v3_autostart: false
+
 # Headless PipeWire VBAN bridge
 voice_vban_recv_port: 6980
 voice_vban_recv_stream_name: "VoiceIn"
