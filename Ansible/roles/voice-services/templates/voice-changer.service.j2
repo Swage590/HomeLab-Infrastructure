@@ -19,7 +19,7 @@ Environment="HOST=0.0.0.0"
 Environment="PORT={{ voice_changer_port }}"
 Environment="ALLOWED_ORIGINS=*"
 Environment="MODEL_DIR={{ voice_changer_dir }}/models"
-ExecStart={{ voice_changer_dir }}/app/MMVCServerSIO --log-level info{% if voice_changer_https | bool %} --https true --https-self-signed false --https-cert {{ voice_changer_tls_dir }}/{{ voice_changer_tls_cn }}.crt --https-key {{ voice_changer_tls_dir }}/{{ voice_changer_tls_cn }}.key{% endif %}
+ExecStart=/usr/bin/pw-jack {{ voice_changer_dir }}/app/MMVCServerSIO --log-level info{% if voice_changer_https | bool %} --https true --https-self-signed false --https-cert {{ voice_changer_tls_dir }}/{{ voice_changer_tls_cn }}.crt --https-key {{ voice_changer_tls_dir }}/{{ voice_changer_tls_cn }}.key{% endif %}
 
 Restart=on-failure
 RestartSec=5
